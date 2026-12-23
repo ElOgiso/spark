@@ -1,0 +1,31 @@
+# Spark internal LTX GPU provider (staging; disabled by default)
+
+This is an internal Spark production provider, not a separate product, dashboard, or permanent GPU server. The existing production executor submits and polls an owner-scoped asynchronous job. The existing private Spark bucket holds the first frame and candidate output. The small auxiliary queue provides durable GPU job IDs and status; the production executor remains authoritative for selection, creative QC, approval and publishing.
+
+## Verified model profile
+
+The actual earlier L4 inference test used `diffusers/LTX-2.3-Distilled-Diffusers` at revision `432e0d3c2d1769aaa4d295f9243f7062bf6b47ee`, 4-bit NF4 transformer/text encoder, BF16, model CPU offload, eight distilled denoising steps, and one first-frame reference. It generated 121 H.264 frames at 512×288, 24 fps, AAC native 48 kHz audio, approximately 5.04 seconds. This is the only enabled profile; no 3s, arbitrary duration, prompt-only, multi-reference, or higher-resolution claims. The new private Spark integration is **not** yet verified with a live GPU.
+
+Initial weights require substantial disk (~95 GB), initialization and installation time. Actual machine availability and compute-unit burn vary. The worker refuses non-CUDA runtime and validates the actual output with FFprobe, full FFmpeg decode, SHA-256, duration, resolution, video and AAC stream. Server verifies the byte checksum and FFprobe profile independently, retains the output only as a review candidate, and records the production asset lineage. Native-audio presence does not certify dialogue, accent, lip sync, acting, identity or creative quality.
+
+## Installation and opt-in
+
+1. Review the additive migration `supabase/migrations/20261223143500_gpu_render_jobs.sql`. Apply only to an explicitly authorized staging environment, verify service-role-only queue RLS, private Spark storage, and existing workspace/production ownership checks. No live migration was performed by this change.
+2. On the app server, configure `SPARK_GPU_OWNER_ID` (the actual authorized Supabase user UUID) and a random secret of at least 32 characters as `SPARK_GPU_SUPERVISOR_TOKEN`. Keep them server-side (never VITE variables or client config). `SPARK_GPU_ENABLED=false` until authorization, staging smoke test, and review. No paid provider fallback is configured.
+3. Prepare one durable, owner-authorized CPU host. Install official Google CLI at an explicitly verified release; authenticate once via its supported OAuth human login. Do not copy Google cookies, refresh tokens or service-role keys into Colab. Confirm the account has a paid entitlement with positive compute units and that the intended usage is permitted; check `colab whoami` and `colab usage`. Free managed runtimes are **not** used for the app. See [Google Colab FAQ](https://research.google.com/colaboratory/faq.html) and [official one-shot CLI](https://github.com/googlecolab/google-colab-cli/blob/main/docs/05_run_command.md).
+4. Configure CPU-host environment secrets `SPARK_SITE_URL`, `SPARK_GPU_SUPERVISOR_TOKEN`, `SPARK_COLAB_ACCOUNT_EMAIL` (the exact authorized compute account, not hardcoded in source), and `SPARK_GPU_SUPERVISOR_ENABLED=true` only after approval. The worker injected into Colab receives only the site origin and expiring, job-specific token; the CPU host retains the supervisor secret and authenticated CLI session. Do not run this in a web request or Vercel function.
+5. Existing executor submits its explicit experimental GPU job. The CPU host invokes the supervisor once for the job via an authorized dispatcher or scheduler (not installed or enabled by this change):
+   ```sh
+   python worker/supervisor.py --state-dir /path/to/private/state --min-units 10 --wall-seconds 1800
+   ```
+   The state directory must be private mode 0700. No queue means no GPU. It requires exact authorized account and positive balance, initially no active assignments, and exclusively requests L4. It never buys compute, allocates a different accelerator, retries generation automatically, requests paid API fallback, keeps a GPU warm or starts a public tunnel.
+6. The supervisor uses the official `colab run --gpu L4 -s spark-gpu-<uuid>` lifecycle (without `--keep`). Exit, timeout, or interruption triggers named teardown; it verifies zero account assignments before removing its local recovery marker. If teardown or identity verification is inconclusive, it preserves the marker and refuses to start another session. Restart reconciles only that recorded Spark session, never `colab stop --all`. Triggering jobs automatically requires a durable CPU host/authorized scheduling and is not yet deployed.
+7. For first staging test, verify one actual existing-production shot reaches its queue, exactly one named L4 session starts, output is present in private storage and creative review, and runtime is shut down with zero assignments. Compare compute-unit usage before/after. Then enable existing production routing explicitly for this provider only.
+
+## Interfaces
+
+POST `/api/runtime/video` authenticated owner actions: `gpu_provider_submit`, `gpu_provider_status`, `gpu_provider_cancel`. Only the canonical production's workspace/production IDs are accepted. Idempotency via request UUID prevents duplicate submit; only one active job per owner. The supervisor uses only `gpu_supervisor_claim` and `gpu_supervisor_fail` under its own secret, atomically claims the queue, and generates a short-lived job token. Colab sends worker actions using the job token. Signed asset read and single-path upload go directly to the configured private Supabase storage; no Spark bearer is forwarded there. Candidate status `review` is a successful technical provider result, not creative approval. Existing master media and publish state remain untouched.
+
+## Tests (offline)
+
+`cd worker && python -m unittest -v test_worker.py` verifies scope, bounds, no allocation if empty, fail-closed preflight, cleanup, and persistence of uncertain cleanup. `node --import tsx --test api/runtime/gpuVideo.test.ts` tests disabled runtime, dispatch and request validation. Live OAuth, scheduler, migration, storage signed upload and end-to-end provider flow require the staging smoke test above.

@@ -56,6 +56,19 @@ function promptMotion() {
  * Profiles for providers SPARK actually routes/executes for video, image, and voice.
  * Providers without SPARK adapters are marked adapterSupported:false.
  */
+export const SPARK_GPU_EXPERIMENTAL_PROFILE: MediaCapabilityProfile = {
+  providerId:"spark_gpu", modelId:"ltx-2.3-experimental", displayName:"Spark GPU · LTX-2.3 (experimental)", modalities:["video"], generationModes:["image_to_video"], adapterSupported:false,
+  references:{supportedTypes:["image"],maxReferences:1,supportsMultipleReferences:false,supportsTypedReferences:false,provenance:DOC("One first-frame only; not verified in live Spark production")},
+  temporal:{supportsStartFrame:true,supportsEndFrame:false,supportsStartAndEndFrame:false,supportsTailFrame:false,supportsPreviousShotFrame:false,supportsVideoContinuation:false,supportsVideoExtension:false,supportsPreviousVideoAsInput:false,supportsLastFrameContinuation:false,provenance:DOC("Experimental worker contract")},
+  camera:promptCamera(),motion:promptMotion(),
+  output:{duration:{minSeconds:5,maxSeconds:5,supportedValues:[5]},aspectRatios:["16:9"],resolutions:["512x288"],maxWidth:512,maxHeight:288,supportsNativeAudio:true,provenance:DOC("LTX worker MP4 + AAC contract; live acceptance still required")},
+  audio:{nativeAudioGeneration:true,provenance:DOC("Contractual, no separate voice overlay")},
+  execution:{...baseVideoExecution(false),supportsCancellation:true,returnsPersistentUrl:false,provenance:DOC("Owner-scoped persisted GPU queue; disabled until approved")},
+  controls:{seed:false,negativePrompt:true,provenance:DOC("Fixed seed; prompt controls only")},
+  limits:{maxPromptLength:8000,maxDurationSec:5,maxReferenceCount:1,supportedInputFormats:["image/png","image/jpeg","image/webp"],supportedOutputFormats:["video/mp4"]},
+  economics:{known:false,notes:"Compute availability and cost must be checked; no paid provider fallback."},metadata:{status:"disabled",tags:["experimental","owner-only"]},
+};
+
 export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
   // Kling AI
   {
@@ -1172,6 +1185,7 @@ export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
       status: "active",
     },
   },
+  SPARK_GPU_EXPERIMENTAL_PROFILE,
 ];
 
 export function findProfiles(providerId?: string, modelId?: string): MediaCapabilityProfile[] {

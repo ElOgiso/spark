@@ -1,3 +1,4 @@
+import { createSparkGpuAdapter } from "./sparkGpuAdapter";
 /**
  * Adapter registry — only providers with real integrations are registered.
  * Supports: kling, seedance (Ark), grok, higgsfield (Seedance I2V), gemini.
@@ -137,6 +138,7 @@ export function createDefaultAdapterRegistry(ports: AdapterPorts = {}): Map<stri
   const map = new Map<string, MediaProviderAdapter>();
   const register = (kind: string, a: MediaProviderAdapter) => map.set(key(kind, a.providerId), a);
 
+  if (ports.enableExperimentalGpu === true) register("video", createSparkGpuAdapter());
   register("video", createKlingAdapter(ports));
   register("video", createSeedanceAdapter(ports));
   register("video", createGrokVideoAdapter(ports));

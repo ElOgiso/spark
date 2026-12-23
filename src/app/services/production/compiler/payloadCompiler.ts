@@ -1,3 +1,4 @@
+import { SparkGpuPayloadTranslator } from "./providers/sparkGpu";
 /**
  * Main Provider Payload Compiler Orchestrator for Phase 10.
  *
@@ -41,6 +42,7 @@ import { GenericPayloadTranslator } from "./providers/generic";
 
 export class ProviderPayloadCompiler {
   private static translators: IProviderPayloadTranslator[] = [
+    new SparkGpuPayloadTranslator(),
     new KlingPayloadTranslator(),
     new SeedancePayloadTranslator(),
     new GrokPayloadTranslator(),

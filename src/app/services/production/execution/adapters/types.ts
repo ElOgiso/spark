@@ -122,6 +122,8 @@ export function normalizeProviderStatus(
 }
 
 export interface AdapterPorts {
+  /** Explicit server-approved experimental GPU opt-in; defaults to false. */
+  enableExperimentalGpu?: boolean;
   /** Injectable transport for tests — defaults to real runtime wrappers */
   submitVideo?: (req: ProviderGenerationRequest) => Promise<{
     videoUrl: string;

@@ -1,3 +1,4 @@
+import { handleGpuVideo, isGpuAction } from "./_gpuVideo.js";
 import { handleAudioMaster } from "./_audioMaster.js";
 import { requireRuntimeUser } from './_requestAuth.js';
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -770,6 +771,7 @@ async function generateHiggsfield(req: VideoClipRequest): Promise<{ videoUrl: st
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (isGpuAction(req.body)) return handleGpuVideo(req, res);
   const userId = await requireRuntimeUser(req, res);
   if (!userId) return;
   if (isIngestMediaRequest(req)) {
