@@ -1,8 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {getStoredTheme,THEME_OPTIONS,THEME_KEY} from "../../theme";
+import {getStoredTheme,THEME_OPTIONS,THEME_KEY,THEME_RELEASE_KEY} from "../../theme";
 import {readFileSync} from "node:fs";
-test("fresh users default to Spark Chat but all four saved themes survive",()=>{
+test("approved release defaults to Spark Chat once; deliberate legacy choices survive",()=>{
  const map=new Map<string,string>();
  const prevWindow=Object.getOwnPropertyDescriptor(globalThis,"window");
  const prevStorage=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
@@ -10,6 +10,8 @@ test("fresh users default to Spark Chat but all four saved themes survive",()=>{
  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:(key:string)=>map.get(key)||null,setItem:(key:string,v:string)=>map.set(key,v)}});
  try{
   assert.equal(getStoredTheme(),"spark_chat");
+  map.set(THEME_KEY,"violet");assert.equal(getStoredTheme(),"spark_chat");
+  map.set(THEME_RELEASE_KEY,"1");
   for(const theme of ["violet","slate","light","spark_media","spark_chat"]){map.set(THEME_KEY,theme);assert.equal(getStoredTheme(),theme);assert.ok(THEME_OPTIONS.some(t=>t.id===theme));}
  }finally{if(prevWindow)Object.defineProperty(globalThis,"window",prevWindow);else delete (globalThis as any).window;if(prevStorage)Object.defineProperty(globalThis,"localStorage",prevStorage);else delete (globalThis as any).localStorage;}
 });

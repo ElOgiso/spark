@@ -1044,13 +1044,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           switchSession(s.id);
           setIsMobileDrawerOpen(false);
         }}
-        className={`group relative p-3 rounded-xl border transition-all duration-200 cursor-pointer ${
+        data-active={isActive} className={`${v16Root?"v16-history-row ":""}group relative p-3 rounded-xl border transition-all duration-200 cursor-pointer ${
           isActive
             ? "bg-purple-600/20 border-purple-500/40 text-white shadow-lg shadow-purple-900/20"
             : "border-border/40 hover:border-purple-500/30 hover:bg-card/60 text-muted-foreground hover:text-foreground"
         }`}
       >
-        <div className="flex items-center justify-between gap-2 mb-1">
+        <div className={`flex items-center justify-between gap-2 mb-1 ${v16Root?"v16-history-meta":""}`}>
           <span
             className={`text-[9px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-md border ${
               s.category === "research"
@@ -1173,7 +1173,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           startNewSession();
           setIsMobileDrawerOpen(false);
         }}
-        className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-medium text-xs shadow-lg shadow-purple-900/30 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer shrink-0"
+        className={`${v16Root?"v16-new-chat ":""}w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-medium text-xs shadow-lg shadow-purple-900/30 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer shrink-0`}
       >
         <Plus className="w-4 h-4" />
         New Chat
@@ -1230,7 +1230,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           </div>
         )}
       </div>
-      {v16Root&&<button className="v16-desktop-profile" onClick={()=>navV16("/more")}><span className="v16-desktop-brand">{(auth.profile?.display_name||"S").slice(0,1)}</span><span><b>{auth.profile?.display_name||"Account"}</b><small>{auth.brand?.name||"Workspace"}</small></span><span aria-hidden>⚙</span></button>}
+      {v16Root&&<button className="v16-desktop-profile" onClick={()=>openMuseSettings("home")}><span className="v16-desktop-brand">{(auth.profile?.display_name||"S").slice(0,1)}</span><span><b>{auth.profile?.display_name||"Account"}</b><small>{auth.brand?.name||"Workspace"}</small></span><span aria-hidden>⚙</span></button>}
     </div>
   );
 
@@ -1410,7 +1410,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             )}
           </AnimatePresence>
           <SparkMuseMobileHeader activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
-            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
+            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={undefined}/>
           {/* Existing desktop header remains unchanged. */}
           <header
             className={`spark-muse-desktop-only relative flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/90 border-b border-white/10 backdrop-blur-md" : "border-b border-border/50 bg-card/40 backdrop-blur-md"}`}
@@ -1441,7 +1441,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   Super Spark
                   <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse mt-0.5" />
                 </h2>
-                <p className="text-xs text-muted-foreground">{v16Root?auth.brand?.name||"Your workspace":"Executive Creative Director & Media OS Partner"}</p>
+                <p className="text-xs text-muted-foreground">{v16Root?`${auth.brand?.name||"Your workspace"}${sessions.find((s:ConversationSession)=>s.id===activeSessionId)?.title?" · "+sessions.find((s:ConversationSession)=>s.id===activeSessionId)?.title:""}`:"Executive Creative Director & Media OS Partner"}</p>
               </div>
             </div>
 
@@ -1488,7 +1488,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 </div>
               ) : (
                 <div className="spark-muse-message-list space-y-6">
-                  <div className="spark-muse-mobile-only spark-muse-day-label">{(()=>{const first=new Date(messages[0]?.timestamp||"");return Number.isFinite(first.getTime())?(first.toDateString()===new Date().toDateString()?"Today":first.toLocaleDateString()):"Conversation";})()}</div>
+                  <div className={`${v16Root?"":"spark-muse-mobile-only "}spark-muse-day-label`}>{(()=>{const first=new Date(messages[0]?.timestamp||"");return Number.isFinite(first.getTime())?(first.toDateString()===new Date().toDateString()?"Today":first.toLocaleDateString()):"Conversation";})()}</div>
                   {messages.map((msg, idx) => {
                 const isSpark = msg.sender === "spark";
                 const productionMedia = isProductionChatMedia(msg.media);
@@ -1503,7 +1503,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                     transition={{ duration: reduceMotion ? 0 : 0.18 }}
                     className={`spark-muse-message-row flex gap-3.5 ${isSpark ? "justify-start" : "justify-end"}`}
                   >
-                    {isSpark && (v16Root?<span className="spark-muse-thread-avatar v16-desktop-brand">✦</span>:<SparkLogo className="spark-muse-thread-avatar w-9 h-9 shrink-0" variant="superspark" />)}
+                    {isSpark && (v16Root?<span className="spark-muse-thread-avatar v16-desktop-brand v16-round-avatar">✦</span>:<SparkLogo className="spark-muse-thread-avatar w-9 h-9 shrink-0" variant="superspark" />)}
 
                     <div
                       className={`
@@ -1515,6 +1515,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                         }
                       `}
                     >
+                      {v16Root&&isSpark&&<b className="v16-agent-name">Super Spark</b>}
                       {msg.isStreaming && msg.text === "Thinking…" ? (
                         <div role="status" className="flex items-center gap-2">
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
@@ -1537,7 +1538,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
                       {/* Interactive Media Card Attachment */}
                       {msg.media && !needsConsent && (
-                        museCompact&&liveCard?.screenplayOnly?<ApprovedScreenplayDraftCard key={liveCard.production.id} view={liveCard}
+                        (museCompact||v16Root)&&liveCard?.screenplayOnly?<ApprovedScreenplayDraftCard key={liveCard.production.id} view={liveCard}
                           receiptSaved={chatScope.status==="ready"&&msg.persistenceStatus==="saved"}
                           onRevise={prompt=>{setInputText(prompt);setMuseActions(false);}}/>:
                         <div className="spark-muse-inline-card relative mt-2.5 rounded-xl border border-border/80 bg-background/60 backdrop-blur-md p-4 space-y-3.5 overflow-hidden shadow-md">
@@ -1987,14 +1988,14 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                         </div>
                       )}
 
-                      <span className="spark-muse-desktop-only block text-[10px] text-muted-foreground mt-1 text-right leading-none">
+                      <span className={`${v16Root?"v16-message-time ":""}spark-muse-desktop-only block text-[10px] text-muted-foreground mt-1 text-right leading-none`}>
                         {msg.timestamp instanceof Date
                           ? msg.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                           : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </span>
                     </div>
 
-                    {!isSpark && (
+                    {!isSpark && !v16Root && (
                       <div className="spark-muse-thread-avatar w-9 h-9 shrink-0 rounded-xl bg-foreground/10 border border-foreground/20 text-foreground flex items-center justify-center shadow-md">
                         <User className="w-4 h-4" />
                       </div>
@@ -2032,7 +2033,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             className={`spark-muse-composer px-4 sm:px-6 pt-3 space-y-3 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/95 border-t border-white/10 backdrop-blur-md" : "border-t border-border/50 bg-card/95 backdrop-blur-md"}`}
             style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 16px))" }}
           >
-            {v16Root&&typeof auth.profile?.credit_balance==="number"&&<button type="button" className="v16-credit" disabled={needsConsent||!setupReady} onClick={()=>navV16("/more/credit-control")}>✦ {auth.profile.credit_balance} credits</button>}
+            {v16Root&&typeof auth.profile?.credit_balance==="number"&&museActions&&<button type="button" className="v16-credit" disabled={needsConsent||!setupReady} onClick={()=>navV16("/more/credit-control")}>✦ {auth.profile.credit_balance} credits</button>}
             {/* Quick Actions Pills */}
             <div className="spark-muse-quick-actions max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               <button

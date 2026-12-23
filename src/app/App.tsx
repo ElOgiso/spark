@@ -36,6 +36,7 @@ import { isUuid } from "./backend/mappers/workspaceMappers";
 
 import {getStoredTheme} from "./theme";
 import {SparkV16Navigation} from "./components/muse/SparkV16Navigation";
+import {SparkV16Settings} from "./components/muse/SparkV16Settings";
 import {SparkV16Studio} from "./components/muse/SparkV16Studio";
 import "./components/muse/spark-v16.css";
 
@@ -366,6 +367,7 @@ function AppContent() {
     switch (pageBase) {
       case "/":
         return <SparkHome onNavigate={setCurrentPage} />;
+      case "/my-spark/legacy":
       case "/my-spark":
       case "my-spark":
         return <MySpark onNavigate={setCurrentPage} />;
@@ -388,6 +390,7 @@ function AppContent() {
         return <Calendar onNavigate={setCurrentPage} />;
       case "/analytics":
         return <Analytics onNavigate={setCurrentPage} />;
+      case "/more/legacy":
       case "/more":
         return <MorePage onNavigate={setCurrentPage} />;
       case "/more/theme":
@@ -535,23 +538,28 @@ function AppContent() {
         if(showWelcome)return <ProtectedRoute><SparkChatWelcome onBegin={finishWelcome}/></ProtectedRoute>;
         if(chatRoot||currentPage==="/chat"||v16NeedsConsent)return <ProtectedRoute><AIChatModal key={firstScope!} isOpen={true} onboardingEntry={eligibleFirstChat} v16Root onClose={()=>{setChatRoot(false);if(currentPage==="/chat")setCurrentPage("/");}} onNavigate={navigateV16}/></ProtectedRoute>;
         const renderV16Page=()=>{
-          if(currentPage==="/studio"||currentPage==="/review")return <SparkV16Studio key={firstScope+currentPage} review={currentPage==="/review"} onNavigate={navigateV16}/>;
+          if(currentPage==="/more"||currentPage==="/more/theme")return <SparkV16Settings onNavigate={navigateV16} initialTheme={currentPage==="/more/theme"}/>;
+          if(currentPage==="/"||currentPage==="/my-spark"||currentPage==="/studio"||currentPage==="/review")return <SparkV16Studio mode={currentPage==="/"?"home":currentPage==="/my-spark"?"projects":"studio"} key={firstScope+currentPage} review={currentPage==="/review"} onNavigate={navigateV16}/>;
           if(currentDevice==="mobile"||deviceType==="mobile"){
             switch(currentPage.split("?")[0]){
               case "/":return <MobileHome onNavigate={navigateV16}/>;
-              case "/my-spark":return <MobileMySpark onNavigate={navigateV16}/>;
+              case "/my-spark/legacy":return <MobileMySpark onNavigate={navigateV16}/>;
               case "/viral-sparks":return <MobileViralSparks onNavigate={navigateV16}/>;
               case "/review/legacy":return <MobileReview onNavigate={navigateV16}/>;
               case "/analytics":return <MobileAnalytics onNavigate={navigateV16}/>;
-              case "/more":return <MobileMore onNavigate={navigateV16}/>;
+              case "/more/legacy":return <MobileMore onNavigate={navigateV16}/>;
             }
           }
           return renderDesktopPage();
         };
         return <ProtectedRoute><div className="spark-v16-workspace">
-          <main className="spark-v16-page">
-            {renderV16Page()}
-          </main><SparkV16Navigation path={currentPage} onNavigate={navigateV16}/>
+          <aside className="v16-workspace-sidebar">
+            <div className="v16-side-brand"><span className="v16-brand-icon">✦</span><span><b>Spark</b><small>Media OS</small></span></div>
+            <button className="v16-side-new" onClick={()=>navigateV16("/chat")}>＋ &nbsp; Chat with Spark</button>
+            <SparkV16Navigation path={currentPage} onNavigate={navigateV16}/>
+            <button className="v16-side-profile" onClick={()=>navigateV16("/more")}><span className="v16-brand-icon">{(auth.profile?.display_name||"S").slice(0,1)}</span><span><b>{auth.profile?.display_name||"Account"}</b><small>{auth.brand?.name||"Workspace"}</small></span><span aria-hidden>⚙</span></button>
+          </aside>
+          <main className="spark-v16-page">{renderV16Page()}</main>
         </div></ProtectedRoute>;
       }
 
