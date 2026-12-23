@@ -8,6 +8,7 @@ import {
   parseOAuthState,
 } from "../../services/socialIntegrationService";
 import { runtimeFetch } from "../../backend/runtimeFetch";
+import { consumeYouTubeOAuthState } from "../../services/youtubeOAuthState";
 
 export function GoogleCallbackPage() {
   const [status, setStatus] = useState<"verifying" | "exchanging" | "saving" | "redirecting" | "error">("verifying");
@@ -25,7 +26,7 @@ export function GoogleCallbackPage() {
 
     console.log("[GoogleCallbackPage] Query params detected:", {
       code: code ? "present (length: " + code.length + ")" : "absent",
-      state: state ? `present (${state})` : "absent"
+      state: state ? "present" : "absent"
     });
 
     if (!code) {
@@ -35,8 +36,12 @@ export function GoogleCallbackPage() {
       return;
     }
 
-    if (state && !state.startsWith("spark_oauth_")) {
-      console.warn("[GoogleCallbackPage] Warning: state validation bypassed/failed", state);
+    let stateVerified = false;
+    try { stateVerified = state.startsWith("spark_oauth_youtube_") && consumeYouTubeOAuthState(sessionStorage, state); } catch { /* storage unavailable */ }
+    if (!stateVerified) {
+      setStatus("error");
+      setErrorMsg("This authorization is missing a valid Spark session or has expired. Return to Spark and reconnect YouTube.");
+      return;
     }
 
     const parsedState = parseOAuthState(state);
@@ -90,9 +95,11 @@ export function GoogleCallbackPage() {
         return res.json();
       })
       .then((data) => {
-        console.log("[GoogleCallbackPage] Token exchange success. Profile received:", data.profile);
-        setStatus("saving");
         const profile = data.profile || {};
+        if (!data.success || data.workspace_persisted !== true || profile.hasYouTubeChannel !== true || !profile.channelId) {
+          throw new Error("The intended YouTube channel was not verified and saved. Return to Spark and reconnect.");
+        }
+        setStatus("saving");
         const now = new Date().toISOString();
 
         // OAuth tokens are kept server-side only in accounts row; client preserves metadata only
@@ -104,14 +111,14 @@ export function GoogleCallbackPage() {
           channelId: profile.channelId || "",
           verified: true,
           status: "Connected" as any,
-          scopes: [],
-          permissionsGranted: [],
+          scopes: Array.isArray(data.granted_scopes) ? data.granted_scopes : [],
+          permissionsGranted: Array.isArray(data.granted_scopes) ? data.granted_scopes : [],
           connectedAt: now,
           lastSyncAt: now,
           brand_id: brandId || undefined,
           user_id: parsedState?.userId || activeUserId || undefined,
         };
-        saveConnectedAccountToken(token);
+        saveConnectedAccountToken(token, { alreadyPersistedByServer: true });
         console.log("[GoogleCallbackPage] Saved token to storage.", {
           workspace_persisted: data.workspace_persisted,
           warning: data.warning,
@@ -170,7 +177,7 @@ export function GoogleCallbackPage() {
         <div className="space-y-2">
           <h2 className="text-xl font-semibold">YouTube Shorts Connection</h2>
           <p className="text-sm text-muted-foreground">
-            {status === "verifying" && "Verifying OAuth security signature..."}
+            {status === "verifying" && "Verifying OAuth session..."}
             {status === "exchanging" && "Exchanging auth code with Google API..."}
             {status === "saving" && "Saving account details & channel profile..."}
             {status === "redirecting" && "Workspace sync complete! Redirecting..."}

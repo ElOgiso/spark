@@ -1,3 +1,6 @@
+import { ChatProductionMedia } from "./ChatProductionMedia";
+import { isProductionChatMedia, resolveChatProductionCard, safeChatMediaUrl } from "../services/production/ui/chatProductionCard";
+import { openProductionReviewDetail } from "../services/production/homeReviewCardMedia";
 import React, { useState, useEffect, useRef } from "react";
 import {
   X,
@@ -50,7 +53,7 @@ import { getStoredTheme } from "../theme";
 import { ConversationSession, GenerationCreditSettings, DEFAULT_CREDIT_SETTINGS } from "../domain/types";
 import { generateExecutiveReturnBriefing } from "../services/executiveBriefingService";
 import { AIProviderOrchestrator } from "../services/runtime/AIProviderOrchestrator";
-import { normalizeHandle } from "../domain/accountUtils";
+import { normalizeHandle, normalizePlatformKey } from "../domain/accountUtils";
 import { getOAuthAuthorizationUrl } from "../services/socialIntegrationService";
 import { getProviderLogo } from "./ui/AIProviderLogos";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
@@ -257,9 +260,10 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
   const [inputText, setInputText] = useState("");
   useEffect(() => { if (isOpen && initialPrompt) setInputText(initialPrompt); }, [isOpen, initialPrompt]);
   const [loadingCardId, setLoadingCardId] = useState<string | null>(null);
+  const pendingProductionActionRef = useRef(new Set<string>());
   const [confirmAction, setConfirmAction] = useState<{
     cardId: string;
-    type: "cancel" | "replace_character" | "set_voice" | "remove_source" | "delete_memory" | "switch_workspace" | "delete_workspace";
+    type: "cancel" | "regenerate" | "approve" | "replace_character" | "set_voice" | "remove_source" | "delete_memory" | "switch_workspace" | "delete_workspace";
     payload?: any;
   } | null>(null);
 
@@ -392,27 +396,20 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
     }
   }, [isOpen]);
 
-  const hasPlayedOpenGreetingRef = useRef(false);
+  const hasDeliveredOpenGreetingRef = useRef(false);
 
   // Deliver Executive Return Briefing when user opens chat on fresh session
   useEffect(() => {
-    if (isOpen && messages.length === 0 && !hasPlayedOpenGreetingRef.current) {
-      hasPlayedOpenGreetingRef.current = true;
-      const returnBriefing = generateExecutiveReturnBriefing(sparkState);
+    if (isOpen && messages.length === 0 && !hasDeliveredOpenGreetingRef.current) {
+      hasDeliveredOpenGreetingRef.current = true;
+      const returnBriefing = generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
       addChatMessage({
         sender: "spark",
         text: returnBriefing,
         timestamp: new Date(),
       });
 
-      // Speak greeting ONCE on first open of fresh session, then ensure speaker remains OFF for replies
-      void speakText(returnBriefing, false);
-      setReadRepliesAloud(false);
-      if (typeof localStorage !== "undefined") {
-        try {
-          localStorage.setItem("spark_read_replies_aloud", "false");
-        } catch {}
-      }
+      // Opening chat is silent by default. Voice is an explicit user action.
     }
   }, [isOpen, messages.length]);
 
@@ -596,7 +593,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 }
 
   // Deep Live AI Department Swarm Pipeline Execution Streamer
-  const executeNaturalLanguageCommand = (commandText: string) => {
+  const executeNaturalLanguageCommand = async (commandText: string) => {
     const userMessage: Message = {
       sender: "user",
       text: commandText,
@@ -608,96 +605,24 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
     const sparkMessageId = `spark-msg-${Date.now()}`;
     activeSparkMsgIdRef.current = sparkMessageId;
-    const lower = commandText.toLowerCase();
-
-    // Check Credit / Generation Control commands
+    const lower = commandText.toLowerCase().trim();
+    // Only explicit settings commands may update saved credit controls. All
+    // other requests (including a raw yes) are interpreted by the scoped chat router.
     const currentCreditSettings = sparkState.creditSettings || DEFAULT_CREDIT_SETTINGS;
-    const creditMatch = parseCreditSettingsCommand(commandText, currentCreditSettings);
-    if (creditMatch) {
-      if (sparkState.updateCreditSettings) {
-        sparkState.updateCreditSettings(creditMatch.updated);
+    const creditMatch = /^(?:set|change|update)\s+(?:thumbnail(?:\s+variant)?\s+count|keyframe(?:\s+panel)?\s+count|storyboard\s+count|shorts\s+(?:video\s+)?duration|cinematic\s+(?:video\s+)?duration)\b/i.test(lower)
+      ? parseCreditSettingsCommand(commandText,currentCreditSettings) : null;
+    if (creditMatch && sparkState.updateCreditSettings) {
+      try {
+        const saved = await sparkState.updateCreditSettings(creditMatch.updated);
+        addChatMessage({sender:"spark",text:saved===true?creditMatch.message+" Saved for this brand.":"Credit setting could not be verified as saved. Please retry.",timestamp:new Date()});
+      } catch {
+        addChatMessage({sender:"spark",text:"Credit setting could not be saved.",timestamp:new Date()});
       }
-      const confirmText = `Understood. ${creditMatch.message} Saved credit controls for ${sparkState.brand?.name || "your brand"}.`;
-      addChatMessage({
-        sender: "spark",
-        text: confirmText,
-        timestamp: new Date(),
-      });
-      void speakText(confirmText, isMuted);
       return;
     }
-
-    const prodEnabled = ProductionGenerationGuard.isEnabled(sparkState.brand?.id);
-
-    const isConfirmationToEnable =
-      lower === "yes" ||
-      lower.includes("yes, enable") ||
-      lower.includes("enable production") ||
-      lower.includes("turn on production");
-
-    if (!prodEnabled) {
-      if (isConfirmationToEnable) {
-        sparkState.toggleProductionGeneration(true);
-        const confirmText = "Production Generation is now enabled. Would you like me to proceed with drafting and generating your video now?";
-        addChatMessage({
-          sender: "spark",
-          text: confirmText,
-          timestamp: new Date(),
-        });
-        void speakText(confirmText, isMuted);
-        return;
-      }
-
-      const isGenerationIntent =
-        lower.includes("generate") ||
-        lower.includes("create") ||
-        lower.includes("render") ||
-        lower.includes("make video") ||
-        lower.includes("draft brief") ||
-        lower.includes("storyboard");
-
-      if (isGenerationIntent) {
-        const blockedText = "Production Generation is currently turned off. Super Spark chat still works. Turn Production ON in Settings to create briefs, generate images, or spend credits. Would you like me to enable it first?";
-        addChatMessage({
-          sender: "spark",
-          text: blockedText,
-          timestamp: new Date(),
-        });
-        void speakText(blockedText, isMuted);
-        return;
-      }
-    }
-
-    const isGenerationCommand =
-      lower.includes("create") ||
-      lower.includes("make video") ||
-      lower.includes("generate") ||
-      lower.includes("script") ||
-      lower.includes("campaign") ||
-      lower.includes("storyboard") ||
-      lower.includes("short") ||
-      lower.includes("trend");
-
-    // Initialize initial message state with clean real stage tracking
-    addChatMessage({
-      id: sparkMessageId,
-      sender: "spark",
-      text: isGenerationCommand ? "Executing AI Production Loop..." : "Thinking...",
-      timestamp: new Date(),
-      isStreaming: true,
-      ...(isGenerationCommand
-        ? {
-            activeDepartment: "Research Department",
-            swarmSteps: [
-              { department: "Executive Director", status: "completed", action: "Executive Mission Accepted" },
-              { department: "Research Department", status: "running", action: "Analyzing brand memory & live signals..." },
-              { department: "Creative Director", status: "idle", action: "Generating production brief & shot list..." },
-              { department: "Visual Producer", status: "idle", action: "Rendering multi-scene storyboard..." },
-              { department: "Publishing Department", status: "idle", action: "Queuing for Executive Review..." },
-            ],
-          }
-        : {}),
-    });
+    // A generic yes never enables production here. Avoid made-up departments
+    // or stages: status comes from real typed action results/live checkpoints.
+    addChatMessage({id:sparkMessageId,sender:"spark",text:"Thinking…",timestamp:new Date(),isStreaming:true});
 
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
@@ -762,41 +687,42 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       } else if (!isMuted) {
         void speakText(finalText, isMuted, providerId);
       }
+    }).catch((err:any)=>{
+      updateChatMessage(sparkMessageId,err?.message?"Request could not be completed: "+err.message:"Request could not be completed.",false);
     });
   };
 
-  const handleActionApprove = (reviewId: string) => {
-    approveReviewItem(reviewId);
-    eventBus.emit("PUBLISH_STARTED", { reviewId }, brand?.name);
-    const feedbackText = `Approved review item "${reviewItems?.find((r: any) => r.id === reviewId)?.title || "item"}" successfully! The production has been promoted and scheduled on your behalf.`;
-    addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-    speakText(feedbackText, isMuted);
+  const chatScope = {brandId:auth.brand?.id||brand?.id,loadedBrandId:sparkState.workspaceLoad?.brandId,status:sparkState.workspaceLoad?.status};
+  const resolveCard = (media:MessageMedia) => resolveChatProductionCard(media,productions,reviewItems,chatScope);
+  const addActionNotice = (text:string,media?:MessageMedia) => addChatMessage({sender:"spark",text,timestamp:new Date(),media});
+  const handleActionApprove = (media: MessageMedia) => {
+    const target=resolveCard(media);
+    if(!target?.canApprove||!target.review){addActionNotice("Approval blocked: the exact review-ready master and its quality evidence are not verified.");return;}
+    approveReviewItem(target.review.id);
+    addActionNotice(`Approval requested for "${target.production.title}". Publication and scheduling are separate confirmed outcomes.`);
+    setConfirmAction(null);
   };
 
-  const handleActionRequestEdit = (reviewId: string) => {
-    rejectOrRequestEditReviewItem(reviewId);
-    const feedbackText = `Requested edit for item "${reviewItems?.find((r: any) => r.id === reviewId)?.title || "item"}". Its status has been set to "Needs Edit" in the pipeline.`;
-    addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-    speakText(feedbackText, isMuted);
+  const handleActionRequestEdit = (media: MessageMedia) => {
+    const target=resolveCard(media);
+    if(!target?.canRequestEdit||!target.review){addActionNotice("Edit request blocked: this review item is not available for editing.");return;}
+    rejectOrRequestEditReviewItem(target.review.id);
+    addActionNotice(`Edit requested for "${target.production.title}". Check the current card status.`);
   };
 
-  const handleActionRegenerate = async (reviewId: string) => {
-    setLoadingCardId(reviewId);
+  const handleActionRegenerate = async (media: MessageMedia) => {
+    const target=resolveCard(media);
+    if(!target?.canRegenerate||!ProductionGenerationGuard.isEnabled(chatScope.brandId)||!generateAssetsForProduction){addActionNotice("Generation blocked: check the current task or production settings first.");setConfirmAction(null);return;}
+    if(pendingProductionActionRef.current.has(target.production.id))return;
+    pendingProductionActionRef.current.add(target.production.id);
+    setLoadingCardId(media.id);
+    setConfirmAction(null);
     try {
-      const review = reviewItems?.find((r: any) => r.id === reviewId);
-      const prodId = review?.productionId || reviewId;
-      if (generateAssetsForProduction) {
-        await generateAssetsForProduction(prodId);
-      }
-      const feedbackText = `Regenerated scenes and visual storyboard for "${review?.title || "Cut"}". Storyboard and review items updated.`;
-      addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-      if (readRepliesAloud) speakText(feedbackText, isMuted);
-    } catch (err: any) {
-      console.warn("[AIChatModal] Regenerate notice:", err);
-      addChatMessage({ sender: "spark", text: `Regeneration notice: ${err?.message || "Failed to regenerate assets."}`, timestamp: new Date() });
-    } finally {
-      setLoadingCardId(null);
-    }
+      await generateAssetsForProduction(target.production.id);
+      addActionNotice(`Generation request handled for "${target.production.title}". The live card reports the actual outcome.`,{type:"production_status",id:target.production.id,productionId:target.production.id,title:target.production.title,status:target.production.status});
+    } catch (err:any) {
+      addActionNotice(`Generation notice: ${err?.message||"Unable to verify generation."}`);
+    } finally {pendingProductionActionRef.current.delete(target.production.id);setLoadingCardId(null)}
   };
 
   const handleActionCreateFromSpark = (sparkId: string) => {
@@ -807,11 +733,11 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     speakText(feedbackText, isMuted);
   };
 
-  const handleActionCancel = (productionId: string) => {
-    cancelProduction(productionId);
-    const feedbackText = `Cancelled active asset generation for production. Pipeline background jobs halted.`;
-    addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-    if (readRepliesAloud) speakText(feedbackText, isMuted);
+  const handleActionCancel = (media:MessageMedia) => {
+    const target=resolveCard(media);
+    if(!target?.canCancel){addActionNotice("Cancellation blocked: the active production could not be verified.");setConfirmAction(null);return;}
+    cancelProduction(target.production.id);
+    addActionNotice(`Cancellation requested for "${target.production.title}". Check the current status; this is not proof a remote worker has stopped.`);
     setConfirmAction(null);
   };
 
@@ -883,18 +809,23 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     }
   };
 
+  const [connectionNotice,setConnectionNotice] = useState("");
+  useEffect(()=>{setConnectionNotice("");setConfirmAction(null);},[auth.brand?.id,auth.currentUser?.id]);
   const handleConnectPlatform = (platformKey: string) => {
+    const userId=auth.currentUser?.id||auth.session?.user?.id;
+    if(platformKey!=="youtube"||!userId||!auth.brand?.id||chatScope.status!=="ready"||chatScope.loadedBrandId!==auth.brand.id){
+      setConnectionNotice("Connection unavailable: verify the active workspace first.");return;
+    }
     try {
-      const oauthUrl = getOAuthAuthorizationUrl(platformKey);
-      if (oauthUrl && oauthUrl !== "#") {
-        window.location.href = oauthUrl;
-      } else {
-        onNavigate?.("/more/accounts");
-        onClose();
+      const oauthUrl = getOAuthAuthorizationUrl(platformKey,auth.brand.id,userId);
+      if (!oauthUrl || !safeChatMediaUrl(oauthUrl,"video")) {
+        setConnectionNotice("YouTube authorization is not configured for this workspace.");return;
       }
+      // Existing OAuth connector handles authorization; leave the chat session open.
+      window.open(oauthUrl,"_blank","noopener,noreferrer");
+      setConnectionNotice("Complete YouTube authorization in the new tab, then return here and refresh connection status. No connection is confirmed yet.");
     } catch {
-      onNavigate?.("/more/accounts");
-      onClose();
+      setConnectionNotice("Unable to open YouTube authorization.");
     }
   };
 
@@ -1295,7 +1226,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             className={`relative flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/90 border-b border-white/10 backdrop-blur-md" : "border-b border-border/50 bg-card/40 backdrop-blur-md"}`}
             style={{ paddingTop: "max(0px, env(safe-area-inset-top))" }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               {/* Desktop Toggle Sidebar */}
               <button
                 onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -1308,19 +1239,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               {/* Mobile History Drawer Button */}
               <button
                 onClick={() => setIsMobileDrawerOpen(true)}
-                className="md:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-purple-500/30 bg-purple-500/10 text-purple-300 text-xs font-semibold cursor-pointer"
+                className="md:hidden flex shrink-0 items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl border border-purple-500/30 bg-purple-500/10 text-purple-300 text-xs font-semibold cursor-pointer"
               >
                 <History className="w-3.5 h-3.5" />
                 History
               </button>
 
-              <SparkLogo className="w-9 h-9" variant="superspark" />
-              <div>
-                <h2 className="text-base font-semibold leading-tight flex items-center gap-1.5">
+              <SparkLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" variant="superspark" />
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base whitespace-nowrap font-semibold leading-tight flex items-center gap-1.5">
                   Super Spark
                   <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse mt-0.5" />
                 </h2>
-                <p className="text-xs text-muted-foreground">Executive Creative Director & Media OS Partner</p>
+                <p className="text-[10px] sm:text-xs text-muted-foreground truncate"><span className="sm:hidden">Creative Director</span><span className="hidden sm:inline">Executive Creative Director & Media OS Partner</span></p>
               </div>
             </div>
 
@@ -1362,6 +1293,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 <div className="space-y-6">
                   {messages.map((msg, idx) => {
                 const isSpark = msg.sender === "spark";
+                const productionMedia = isProductionChatMedia(msg.media);
+                const liveCard = productionMedia && msg.media ? resolveCard(msg.media) : null;
+                const displayStatus = productionMedia ? (liveCard?.status || "Unavailable") : msg.media?.type==="account_status" ? (chatScope.status==="ready"?"Workspace status":"Unavailable") : msg.media?.status;
+                const cardKey = productionMedia ? `${msg.id||idx}:${msg.media?.id||""}` : msg.media?.id;
                 return (
                   <motion.div
                     key={msg.id || idx}
@@ -1374,7 +1309,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
                     <div
                       className={`
-                        max-w-[85%] rounded-2xl px-5 py-4 text-sm leading-relaxed shadow-lg flex flex-col gap-2.5
+                        max-w-[85%] min-w-0 rounded-2xl px-3 sm:px-5 py-4 text-sm leading-relaxed shadow-lg flex flex-col gap-2.5
                         ${
                           isSpark
                             ? (isSparkMediaTheme ? "bg-white/[0.04] border border-white/10 text-white/90" : "bg-card border border-border/60 text-foreground")
@@ -1421,70 +1356,26 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
                             <span
                               className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm border shrink-0 ${
-                                msg.media.status === "Approved" || msg.media.status === "Connected" || msg.media.status === "Active" || msg.media.status === "Synced" || msg.media.status === "Enabled"
+                                displayStatus === "Approved" || displayStatus === "Connected" || displayStatus === "Active" || displayStatus === "Synced" || displayStatus === "Enabled"
                                   ? "bg-success/10 text-success border-success/20"
-                                  : msg.media.status === "Needs Edit" || msg.media.status === "Cancelled" || msg.media.status === "Disconnected" || msg.media.status === "Disabled"
+                                  : displayStatus === "Needs Edit" || displayStatus === "Cancelled" || displayStatus === "Disconnected" || displayStatus === "Disabled" || displayStatus === "Failed"
                                   ? "bg-destructive/10 text-destructive border-destructive/20"
                                   : "bg-warning/10 text-warning border-warning/20"
                               }`}
                             >
-                              {msg.media.status}
+                              {displayStatus}
                             </span>
                           </div>
 
-                          {/* 1. Production Status Card (Live Progress Binding) */}
-                          {msg.media.type === "production_status" && (() => {
-                            const liveProd = productions.find((p: any) => p.id === msg.media!.id || p.id === msg.media!.productionId) || productions[0];
-                            const currentStage = liveProd?.generationProgress?.stage || msg.media!.stage || (liveProd?.status === "Cancelled" ? "Cancelled" : "Generating");
-                            const currentPercent = liveProd?.generationProgress?.percent ?? msg.media!.percent ?? (liveProd?.isGeneratingAssets ? 30 : 10);
-                            const isCancelled = liveProd?.status === "Cancelled" || currentStage === "Cancelled";
-
-                            return (
-                              <div className="space-y-2.5">
-                                {!isCancelled && (
-                                  <div className="space-y-1.5 bg-background/50 rounded-lg p-3 border border-border/40">
-                                    <div className="flex items-center justify-between text-[11px]">
-                                      <span className="font-semibold text-foreground flex items-center gap-1.5">
-                                        <Sparkles className="w-3.5 h-3.5 text-purple-400 animate-spin" />
-                                        Stage: {currentStage}
-                                      </span>
-                                      <span className="font-mono text-purple-300 font-bold">{currentPercent}%</span>
-                                    </div>
-                                    <div className="h-2 w-full rounded-full bg-muted/40 overflow-hidden">
-                                      <div
-                                        className="h-full bg-gradient-to-r from-purple-600 to-indigo-500 rounded-full transition-all duration-500"
-                                        style={{ width: `${Math.max(currentPercent, 8)}%` }}
-                                      />
-                                    </div>
-                                    <p className="text-[10px] text-muted-foreground truncate pt-0.5">
-                                      {liveProd?.generationProgress?.message || msg.media!.meta || "Synthesizing multi-scene assets in background..."}
-                                    </p>
-                                  </div>
-                                )}
-
-                                {isCancelled && (
-                                  <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive flex items-center gap-2">
-                                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                                    <span>Production generation was cancelled by executive.</span>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-
-                          {/* 2. Video Card */}
-                          {msg.media.type === "video" && msg.media.videoUrl && (
-                            <div className="relative rounded-lg overflow-hidden border border-border/40 aspect-video bg-black flex items-center justify-center">
-                              <video src={msg.media.videoUrl} controls className="w-full h-full object-cover" />
-                            </div>
-                          )}
+                          {/* Live production / storyboard / video cards use exact workspace records. */}
+                          {productionMedia && <ChatProductionMedia view={liveCard}/>}
 
                           {/* 3. Character Image Card */}
                           {msg.media.type === "character_image" && (
                             <div className="space-y-2.5">
-                              {msg.media.imageUrl && (
+                              {safeChatMediaUrl(msg.media.imageUrl,"image") && (
                                 <div className="relative rounded-lg overflow-hidden border border-purple-500/30 aspect-square max-h-56 mx-auto bg-black/40 flex items-center justify-center">
-                                  <img src={msg.media.imageUrl} alt={msg.media.title} className="w-full h-full object-cover" />
+                                  <img src={safeChatMediaUrl(msg.media.imageUrl,"image")} alt={msg.media.title} className="w-full h-full object-contain" loading="lazy" />
                                 </div>
                               )}
                               {msg.media.traitBadges && msg.media.traitBadges.length > 0 && (
@@ -1506,8 +1397,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                                 <span className="font-semibold text-foreground">{msg.media.voiceName || "Executive Voice Profile"}</span>
                                 <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">ElevenLabs Neural</span>
                               </div>
-                              {msg.media.audioUrl && (
-                                <audio controls src={msg.media.audioUrl} className="w-full h-8" />
+                              {safeChatMediaUrl(msg.media.audioUrl,"audio") && (
+                                <audio controls src={safeChatMediaUrl(msg.media.audioUrl,"audio")} className="w-full h-8" />
                               )}
                             </div>
                           )}
@@ -1530,6 +1421,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           {/* 6. Settings Card */}
                           {msg.media.type === "settings" && (
                             <div className="space-y-2 bg-background/50 rounded-lg p-3 border border-border/40 text-xs">
+                              {msg.media.settingsPayload?.summaryText && <p className="text-xs text-foreground">{msg.media.settingsPayload.summaryText}</p>}
                               <div className="grid grid-cols-2 gap-2 text-[11px]">
                                 <div>
                                   <span className="text-muted-foreground uppercase text-[9px] block">Brand Name</span>
@@ -1538,24 +1430,22 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                                 <div>
                                   <span className="text-muted-foreground uppercase text-[9px] block">Target Length</span>
                                   <span className="font-semibold text-foreground">
-                                    {(formatSettings?.targetDurationSec || 60) >= 60
-                                      ? `${Math.round((formatSettings?.targetDurationSec || 60) / 60)}m`
-                                      : `${formatSettings?.targetDurationSec || 60}s`}
+                                    {typeof formatSettings?.targetDurationSec==="number"?`${formatSettings.targetDurationSec}s`:"Unavailable"}
                                   </span>
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground uppercase text-[9px] block">Clip Engine</span>
-                                  <span className="font-semibold text-foreground capitalize">{formatSettings?.preferredVideoProvider || "Auto / Veo"}</span>
+                                  <span className="font-semibold text-foreground capitalize">{formatSettings?.preferredVideoProvider || "Unavailable"}</span>
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground uppercase text-[9px] block">Aspect Strategy</span>
-                                  <span className="font-semibold text-foreground uppercase">{formatSettings?.aspectMode || "Portrait (9:16)"}</span>
+                                  <span className="font-semibold text-foreground uppercase">{formatSettings?.aspectMode || "Unavailable"}</span>
                                 </div>
                               </div>
-                              {(() => {
+                              {typeof formatSettings?.targetDurationSec==="number" && formatSettings?.preferredVideoProvider && (() => {
                                 const plan = deriveVideoProductionPlanMetrics({
-                                  targetDurationSec: formatSettings?.targetDurationSec,
-                                  preferredVideoProvider: formatSettings?.preferredVideoProvider,
+                                  targetDurationSec: formatSettings.targetDurationSec,
+                                  preferredVideoProvider: formatSettings.preferredVideoProvider,
                                 });
                                 return (
                                   <p className="text-[10px] font-mono text-purple-300 pt-1 border-t border-border/40">
@@ -1610,21 +1500,23 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                             </div>
                           )}
 
-                          {/* 8. Account Status Diagnostics Card */}
+                          {/* Account status is current, not an assistant claim. */}
                           {msg.media.type === "account_status" && (
-                            <div className="space-y-1.5 bg-background/50 rounded-lg p-3 border border-border/40 text-xs">
-                              {["youtube", "x", "tiktok", "instagram"].map((platKey) => {
-                                const acc = accounts.find((a: any) => (a.platform || "").toLowerCase().includes(platKey));
-                                const isConn = acc && acc.status !== "Disconnected";
-                                return (
-                                  <div key={platKey} className="flex items-center justify-between text-[11px] py-1 border-b border-border/20 last:border-0">
-                                    <span className="capitalize font-semibold text-foreground">{platKey === "x" ? "Twitter/X" : platKey}</span>
-                                    <span className={`font-mono text-[10px] ${isConn ? "text-success font-semibold" : "text-muted-foreground"}`}>
-                                      {isConn ? `Connected (${normalizeHandle(acc.username || acc.handle)})` : "Not Connected"}
-                                    </span>
-                                  </div>
-                                );
+                            <div className="space-y-2 bg-background/50 rounded-lg p-3 border border-border/40 text-xs">
+                              {chatScope.status!=="ready"||chatScope.loadedBrandId!==chatScope.brandId ? <p className="text-muted-foreground">Connection status is unavailable until the workspace has loaded.</p> :
+                              ["youtube","x","tiktok","instagram"].map(platKey=>{
+                                const acc=accounts.find((a:any)=>normalizePlatformKey(String(a.platform||""))===platKey);
+                                const status=String(acc?.status||"").toLowerCase().replace(/[^a-z]/g,"");
+                                const connected=status==="connected";
+                                const needsReconnect=status==="needsreconnect";
+                                return <div key={platKey} className="flex flex-wrap gap-2 items-center justify-between text-[11px] py-1.5 border-b border-border/20 last:border-0">
+                                  <span className="capitalize font-semibold text-foreground">{platKey==="x"?"Twitter/X":platKey}</span>
+                                  <span className={connected?"text-success font-medium":"text-muted-foreground"}>{connected?`Connected${acc?.handle?` (${normalizeHandle(acc.handle)})`:""}`:needsReconnect?"Reconnect required":status==="disconnected"||!acc?"Not connected":"Unverified"}</span>
+                                  {platKey==="youtube"&&!connected&&<button onClick={()=>handleConnectPlatform("youtube")} className="py-1.5 px-2 rounded-md bg-secondary text-foreground text-[11px] font-semibold">{needsReconnect?"Reconnect":"Connect"}</button>}
+                                </div>;
                               })}
+                              <button onClick={()=>{sparkState.refreshWorkspace?.();setConnectionNotice("Refresh requested. Status above reflects the loaded workspace record.");}} className="py-1.5 px-2 rounded-md bg-secondary text-foreground font-semibold text-[11px]">Refresh connections</button>
+                              {connectionNotice&&<p role="status" className="text-[11px] text-muted-foreground">{connectionNotice}</p>}
                             </div>
                           )}
 
@@ -1644,16 +1536,18 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                             </div>
                           )}
 
-                          {msg.media.meta && msg.media.type !== "production_status" && (
+                          {msg.media.meta && !productionMedia && (
                             <p className="text-[10px] text-muted-foreground/85 font-medium">{msg.media.meta}</p>
                           )}
 
                           {/* Inline Confirmation Prompt Panel */}
-                          {confirmAction && confirmAction.cardId === msg.media.id && (
+                          {confirmAction && confirmAction.cardId === cardKey && (
                             <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/30 space-y-2 text-xs">
                               <div className="flex items-center gap-1.5 text-destructive font-semibold">
                                 <AlertTriangle className="w-3.5 h-3.5" />
                                 {confirmAction.type === "cancel" && "Confirm cancelling generation?"}
+                                {confirmAction.type === "regenerate" && "Confirm rendering again? This uses the configured provider and may consume credits."}
+                                {confirmAction.type === "approve" && "Approve this exact review-ready master? Publishing still follows your existing approval and scheduling rules."}
                                 {confirmAction.type === "replace_character" && `Replace "${character?.name || "current character"}" design across workspace?`}
                                 {confirmAction.type === "set_voice" && `Set "${confirmAction.payload?.voiceName}" as default brand narrator?`}
                                 {confirmAction.type === "remove_source" && "Remove research source?"}
@@ -1663,7 +1557,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                               <div className="flex items-center gap-2">
                                 <button
                                   onClick={() => {
-                                    if (confirmAction.type === "cancel") handleActionCancel(msg.media!.id);
+                                    if (confirmAction.type === "cancel") handleActionCancel(msg.media!);
+                                    else if (confirmAction.type === "regenerate") void handleActionRegenerate(msg.media!);
+                                    else if (confirmAction.type === "approve") handleActionApprove(msg.media!);
                                     else if (confirmAction.type === "replace_character") handleActionReplaceCharacter(msg.media!.imageUrl || "", msg.media!.traitBadges);
                                     else if (confirmAction.type === "set_voice") handleActionSetBrandVoice(confirmAction.payload?.voiceName, confirmAction.payload?.voiceId);
                                     else if (confirmAction.type === "remove_source") handleActionRemoveResearchSource(msg.media!.id);
@@ -1685,77 +1581,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           )}
 
                           {/* Interactive Action Buttons */}
-                          {(!confirmAction || confirmAction.cardId !== msg.media.id) && (
-                            <div className="flex items-center gap-2 pt-1 border-t border-border/30 z-20">
-                              {/* Production Status Actions */}
-                              {msg.media.type === "production_status" && (
-                                <>
-                                  {msg.media.status !== "Cancelled" && (
-                                    <button
-                                      onClick={() => setConfirmAction({ cardId: msg.media!.id, type: "cancel" })}
-                                      className="py-2 px-3 rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive border border-destructive/30 text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                  )}
-                                  {msg.media.status === "Cancelled" && (
-                                    <button
-                                      onClick={() => handleActionRegenerate(msg.media!.id)}
-                                      className="py-2 px-3 rounded-lg bg-secondary hover:bg-secondary/90 text-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer flex items-center gap-1.5"
-                                    >
-                                      <RotateCcw className="w-3.5 h-3.5" /> Regenerate
-                                    </button>
-                                  )}
-                                  <button
-                                    onClick={() => {
-                                      onNavigate?.("/review");
-                                      onClose();
-                                    }}
-                                    className="flex-1 py-2 rounded-lg bg-accent text-accent-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                  >
-                                    Open Review
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      onNavigate?.("/more/production-settings");
-                                      onClose();
-                                    }}
-                                    className="py-2 px-3 rounded-lg bg-secondary hover:bg-secondary/80 text-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                  >
-                                    Settings
-                                  </button>
-                                </>
-                              )}
-
-                              {/* Video Actions */}
-                              {msg.media.type === "video" && (
-                                <>
-                                  <button
-                                    onClick={() => handleActionApprove(msg.media!.id)}
-                                    disabled={msg.media.status === "Approved"}
-                                    className="flex-1 py-2 rounded-lg bg-success hover:bg-success/90 text-white text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    onClick={() => handleActionRequestEdit(msg.media!.id)}
-                                    disabled={msg.media.status === "Needs Edit"}
-                                    className="flex-1 py-2 rounded-lg bg-destructive hover:bg-destructive/90 text-white text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
-                                  >
-                                    Request Edit
-                                  </button>
-                                  <button
-                                    onClick={() => handleActionRegenerate(msg.media!.id)}
-                                    className="px-3 py-2 rounded-lg bg-secondary hover:bg-secondary/90 text-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                    title="Regenerate scenes"
-                                  >
-                                    Regenerate
-                                  </button>
-                                </>
-                              )}
+                          {(!confirmAction || confirmAction.cardId !== cardKey) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/30 z-20">
+                              {/* Exact production actions: no inferred target, no automatic publish. */}
+                              {productionMedia && liveCard && <>
+                                {liveCard.canCancel && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"cancel"})} className="py-2 px-3 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 text-xs font-semibold">Cancel</button>}
+                                {liveCard.canApprove && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"approve"})} className="py-2 px-3 rounded-lg bg-success text-white text-xs font-semibold">Approve</button>}
+                                {liveCard.canRequestEdit && <button onClick={()=>handleActionRequestEdit(msg.media!)} className="py-2 px-3 rounded-lg bg-secondary text-foreground text-xs font-semibold">Request Edit</button>}
+                                {liveCard.canRegenerate && ProductionGenerationGuard.isEnabled(chatScope.brandId) && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"regenerate"})} className="py-2 px-3 rounded-lg bg-secondary text-foreground text-xs font-semibold">{liveCard.production.status==="Drafting"?"Generate":"Regenerate"}</button>}
+                                {onNavigate&&!liveCard.screenplayOnly&&<button onClick={()=>{openProductionReviewDetail(onNavigate,liveCard.production.id);onClose()}} className="py-2 px-3 rounded-lg bg-accent text-accent-foreground text-xs font-semibold">Open Review</button>}
+                              </>}
 
                               {/* Character Image Actions */}
-                              {msg.media.type === "character_image" && (
+                              {msg.media.type === "character_image" && safeChatMediaUrl(msg.media.imageUrl,"image") && msg.media.status === "Generated" && (
                                 <>
                                   <button
                                     onClick={() => setConfirmAction({ cardId: msg.media!.id, type: "replace_character" })}
@@ -1922,30 +1760,6 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                                     Memory Bank
                                   </button>
                                 </>
-                              )}
-
-                              {/* Storyboard Actions */}
-                              {msg.media.type === "storyboard" && (
-                                <div className="w-full flex items-center gap-2">
-                                  <button
-                                    onClick={() => {
-                                      onNavigate?.("/review");
-                                      onClose();
-                                    }}
-                                    className="flex-1 py-2.5 rounded-lg bg-accent hover:bg-accent/90 text-accent-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                  >
-                                    Open in Review
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      onNavigate?.("/review");
-                                      onClose();
-                                    }}
-                                    className="flex-1 py-2.5 rounded-lg bg-secondary hover:bg-secondary/80 text-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
-                                  >
-                                    Open Storyboard
-                                  </button>
-                                </div>
                               )}
 
                               {/* Opportunity Actions */}

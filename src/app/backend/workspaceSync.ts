@@ -1182,10 +1182,11 @@ export async function persistCreditSettings(
     const supabase = getSupabaseClient();
     if (!supabase) return false;
 
-    const { data: brandRow } = await (supabase.from("brands") as any)
+    const { data: brandRow, error: readError } = await (supabase.from("brands") as any)
       .select("audience")
       .eq("id", brandId)
       .maybeSingle();
+    if (readError || !brandRow) return false;
 
     const existingAudience =
       brandRow?.audience && typeof brandRow.audience === "object" && !Array.isArray(brandRow.audience)
@@ -1204,9 +1205,10 @@ export async function persistCreditSettings(
     existingAudience.settings_written_at = writtenAt;
     existingAudience.settings = existingSettings;
 
-    const { error } = await (supabase.from("brands") as any)
+    const { data: savedRow, error } = await (supabase.from("brands") as any)
       .update({ audience: existingAudience, updated_at: writtenAt })
-      .eq("id", brandId);
+      .eq("id", brandId).select("id").maybeSingle();
+    if (!savedRow || savedRow.id !== brandId) return false;
 
     if (error) {
       console.error("[workspaceSync] persistCreditSettings update error:", error.message);
@@ -1256,10 +1258,11 @@ export async function persistFormatSettings(
       return true;
     }
 
-    const { data: brandRow } = await (supabase.from("brands") as any)
+    const { data: brandRow, error: readError } = await (supabase.from("brands") as any)
       .select("audience")
       .eq("id", brandId)
       .maybeSingle();
+    if (readError || !brandRow) return false;
 
     const existingAudience =
       brandRow?.audience && typeof brandRow.audience === "object" && !Array.isArray(brandRow.audience)
@@ -1282,9 +1285,10 @@ export async function persistFormatSettings(
     existingAudience.settings_written_at = writtenAt;
     existingAudience.settings = existingSettings;
 
-    const { error } = await (supabase.from("brands") as any)
+    const { data: savedRow, error } = await (supabase.from("brands") as any)
       .update({ audience: existingAudience, updated_at: writtenAt })
-      .eq("id", brandId);
+      .eq("id", brandId).select("id").maybeSingle();
+    if (!savedRow || savedRow.id !== brandId) return false;
 
     if (error) {
       console.error("[workspaceSync] persistFormatSettings update error:", error.message);
@@ -1394,8 +1398,8 @@ export async function persistBrandUpdate(brandId: string, patch: Partial<Brand> 
     rowPatch.audience = currentAudience;
 
     const res = await updateBrand(brandId, rowPatch);
-    if (res.error) {
-      console.error("[workspaceSync] persistBrandUpdate cloud write error:", res.error);
+    if (res.error || !res.data || res.data.id !== brandId) {
+      console.error("[workspaceSync] persistBrandUpdate cloud write error:", res.error || "No matching brand receipt");
       return false;
     }
     stampSettingsWrittenAt(brandId, writtenAt);

@@ -136,6 +136,33 @@ export class ProductionService implements IProductionService {
       targetDurationSec: initialTargetDurationSec,
     });
 
+    // Original films use the screenplay artifact as the draft authority. Do not send it
+    // into the legacy host/viral shot compiler or synthesize media before approval.
+    if (params.spark.originalFilm) {
+      if (llmBrief.originalFilmMediaReady !== false || !llmBrief.originalFilmScreenplay) {
+        throw new Error("Original film screenplay did not pass its planning contract. No media requested.");
+      }
+      const filmBrief: ProductionBrief = { ...llmBrief, formatSettings: { ...effectiveFormat, targetDurationSec: initialTargetDurationSec }, targetDurationSec: initialTargetDurationSec };
+      const filmProduction: Production = {
+        id: prodId, brandId: params.brand.id, title: filmBrief.title, sparkId: params.spark.id,
+        status: "Drafting", mode: resolvedMode, isGeneratingAssets: false,
+        targetDurationSec: initialTargetDurationSec, formatSettings: filmBrief.formatSettings,
+        dateCreated: dateStr, aspectRatio, formats: [filmBrief.platformRecommendation || params.spark.platformFit],
+        brief: filmBrief, productionScenes: filmBrief.storyboard,
+        scenes: (filmBrief.storyboard || []).map((scene, index) => ({ scene: index+1, description: scene.visualDescription, duration: scene.duration })),
+        generationProgress: { stage: "Screenplay draft", percent: 0, stages: [], message: "Screenplay available for review. Media dispatch is not authorized.", updatedAt: new Date().toISOString() },
+      };
+      const filmReview: ReviewItem = {
+        id: reviewId, productionId: prodId, title: filmProduction.title, account: filmProduction.formats[0],
+        series: "Original Film", status: "Pending Review", dateCreated: dateStr, scriptSnippet: filmBrief.hook,
+        conceptText: filmBrief.whyThisWorks, openingMoment: filmBrief.visualDirection,
+        qualityCheck: { brandSafety: "Warning", policyCheck: "Warning", technicalCheck: "Warning" }, brief: filmBrief,
+      };
+      const savedState = this.getFullState();
+      this.saveFullState({ productions: [filmProduction, ...(savedState.productions || []).filter((p: Production) => p.id !== prodId)], reviewItems: [filmReview, ...(savedState.reviewItems || []).filter((r: ReviewItem) => r.id !== reviewId)] });
+      return { production: filmProduction, reviewItem: filmReview, brief: filmBrief, spark: params.spark };
+    }
+
     const scriptToPersist = llmBrief.narrativeScript || (params.spark as any).narrativeScriptObj || (params.spark as any).narrativeScript;
     const isQualityOk = !llmBrief.lastError && (params.spark as any).status !== "draft";
 

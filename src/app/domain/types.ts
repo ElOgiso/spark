@@ -124,7 +124,9 @@ export interface StructuredResearchContext {
   openingLine?: string;
 }
 
+export interface OriginalFilmRequest { genre: string; premise: string; medium?: "live_action" | "animation" | "mixed_media"; kind?: "fiction" | "documentary"; }
 export interface ViralSpark {
+  originalFilm?: OriginalFilmRequest;
   id: string;
   title: string;
   hook: string;
@@ -291,6 +293,8 @@ export interface ProductionBriefBeat {
 }
 
 export interface ProductionBrief {
+  originalFilmMediaReady?: false;
+  originalFilmScreenplay?: import("../services/production/originalFilmScreenplay").OriginalFilmScreenplay;
     narrativeScript?: NarrativeScript;
   title: string;
   productionMode: string;

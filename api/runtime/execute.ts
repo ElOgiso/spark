@@ -1,8 +1,10 @@
+import { handleFilmRunQueue, isFilmRunAction } from "./_filmRunQueue.js";
 import { providerEndpoint } from './_providerEndpoint.js';
 import { requireRuntimeUser } from './_requestAuth.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (isFilmRunAction(req.body)) return handleFilmRunQueue(req, res);
   if (req.method === 'GET') {
     const { getLiveAndStaticCatalog } = await import('./_modelCatalogLive.js');
     const forceRefresh = req.query?.refresh === 'true' || req.query?.force === 'true';

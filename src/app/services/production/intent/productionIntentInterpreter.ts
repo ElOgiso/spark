@@ -97,6 +97,12 @@ export function parseIntentDeterministically(
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
 
+  // A new standalone film can mention a dark/bright scene without secretly editing the active project.
+  const explicitNewFilm = /^(?:(?:please|can you|could you|i want you to|i want to|let's)\s+)*(?:make|create|generate|draft|write)\b/i.test(clean) && /\b(film|movie|short film|screenplay)\b/i.test(clean) && !/\b(?:episode|series|season|for this|in this)\b/i.test(clean);
+  if (explicitNewFilm) {
+    return { rawPrompt: clean, intentType: "create_standalone", intent: "create_standalone", scope: "episode", productionType: /\bdocumentary\b/i.test(clean) ? "documentary" : "standalone", medium: /\b(anime|animation|animated)\b/i.test(clean) ? "animation" : "live_action", cadence: "standalone", requiresConfirmation: true, confidence: 0.95, reasoning: "Explicit original film request; preserve its own brief and do not modify an existing scene." };
+  }
+
   // 1. Scene / Local Shot Directive: e.g. "For this scene...", "Make the villain wear red", "in this scene", "make the palace scene at night"
   const isSceneOrLocalShot =
     /\b(for this (scene|shot|episode)|in this (scene|shot)|for scene \d+|make the .+ scene|this episode should look like)\b/i.test(

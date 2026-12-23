@@ -110,14 +110,17 @@ export function listProviderModelCandidates(options?: {
   providerIds?: string[];
   requireAdapter?: boolean;
   enableExperimentalGpu?: boolean;
+  enableMuseImage?: boolean;
 }): ProviderModelCandidate[] {
   ensureCapabilityRegistry();
   const gpuExplicit = options?.enableExperimentalGpu === true && options?.providerIds?.length === 1 && options.providerIds[0] === "spark_gpu";
-  const claims = listAdapterCapabilityClaims(gpuExplicit ? createDefaultAdapterRegistry({enableExperimentalGpu:true}) : undefined);
+  const museExplicit=options?.enableMuseImage===true&&options?.providerIds?.length===1&&options.providerIds[0]==="muse";
+  const claims = listAdapterCapabilityClaims(gpuExplicit||museExplicit ? createDefaultAdapterRegistry({enableExperimentalGpu:gpuExplicit,enableMuseImage:museExplicit}) : undefined);
   const out: ProviderModelCandidate[] = [];
 
   for (const profile of listCapabilityProfiles()) {
     if (profile.providerId === "spark_gpu" && !gpuExplicit) continue;
+    if (profile.providerId === "muse" && !museExplicit) continue;
     if (options?.providerIds?.length && !options.providerIds.includes(profile.providerId)) {
       continue;
     }

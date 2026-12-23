@@ -154,6 +154,9 @@ export function canStartAssetGeneration(params: {
   entityId?: string;
 }): { allowed: boolean; reason?: string; contentFormat: EffectiveContentFormat } {
   const contentFormat = getEffectiveContentFormat(params);
+  if (params.brief?.originalFilmMediaReady === false || params.production?.brief?.originalFilmMediaReady === false) {
+    return { allowed: false, contentFormat, reason: "Original film screenplay is a planning artifact. Screenplay approval, shotlist and native film execution must be verified before media dispatch." };
+  }
 
   // Faceless format: character sheet is optional; generate proceeds
   if (contentFormat === "faceless") {

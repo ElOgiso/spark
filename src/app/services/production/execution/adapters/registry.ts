@@ -1,3 +1,4 @@
+import { createMuseImageAdapter } from "./museImageAdapter";
 import { createSparkGpuAdapter } from "./sparkGpuAdapter";
 /**
  * Adapter registry — only providers with real integrations are registered.
@@ -145,6 +146,7 @@ export function createDefaultAdapterRegistry(ports: AdapterPorts = {}): Map<stri
   register("video", createHiggsfieldVideoAdapter(ports));
   register("video", createModelRouterVideoAdapter("gemini", ports));
 
+  if (ports.enableMuseImage === true) register("keyframe", createMuseImageAdapter());
   register("keyframe", createImageAdapter("openai", ports));
   register("keyframe", createImageAdapter("gemini", ports));
 

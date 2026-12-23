@@ -23,6 +23,7 @@ import { compileNarrativeScript } from "./os/compileNarrativeScript";
 import { applyNarrativeScriptToSparkAndBrief } from "./os/applyNarrativeScript";
 import { collectMustNotCopyTitles } from "./os/topicIntelligence";
 import { resolveChapterAudio } from "./os/chapterAudio";
+import { compileOriginalFilmScreenplay, originalFilmBrief } from "./originalFilmScreenplay";
 
 /**
  * Resolves the shot subject for a beat based on contentFormat and available sheets.
@@ -943,6 +944,31 @@ export class ProductionBriefService {
     };
   }): Promise<ProductionBrief> {
     const { spark: rawSpark, brand, character, characters, niche, memoryItems = [], productionMode = "standard", researchContext = rawSpark.researchContext, targetDurationSec } = params;
+
+    // Explicit original-film projects use a screenplay-first contract. They
+    // must never enter the legacy presenter/marketing template or spoken-word gate.
+    if (rawSpark.originalFilm) {
+      ProductionGenerationGuard.assertEnabled("ProductionBriefService.generateBrief", brand?.id);
+      const effectiveDuration = targetDurationSec || rawSpark.targetDurationSec || brand.formatSettings?.targetDurationSec;
+      const input = {
+        request: rawSpark.originalFilm, spark: rawSpark, brand, character, characters,
+        targetDurationSec: effectiveDuration ?? 0, productionMode,
+        canon: params.seriesContext?.canon ? JSON.stringify(params.seriesContext.canon) :
+          params.seriesContext?.series?.storyCanon ? JSON.stringify(params.seriesContext.series.storyCanon) : undefined,
+        referenceContext: [
+          researchContext ? JSON.stringify(researchContext) : "",
+          rankAndFormatMemory(memoryItems),
+          (rawSpark.mustNotCopy || []).length ? "Do not copy: " + rawSpark.mustNotCopy!.join("; ") : "",
+        ].filter(Boolean).join("\n"),
+      };
+      const screenplay = await compileOriginalFilmScreenplay(input, prompt =>
+        ModelRouter.executeCategoryRequest("production", {
+          prompt, systemInstruction: "Write an original film screenplay, not a marketing script. Return only complete valid JSON.",
+          maxTokens: 8192,
+        })
+      );
+      return originalFilmBrief(input, screenplay);
+    }
 
     // Quality gate — refuse to polish/plan from meta research drafts
     const sparkEvaluation = evaluateAndStrengthenSpark(rawSpark, brand);

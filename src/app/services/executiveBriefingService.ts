@@ -45,10 +45,13 @@ export function generateExecutiveBriefing(brand: any, productions: any[], review
 /**
  * Generates Executive Return Briefing when user opens Super Spark after offline period
  */
-export function generateExecutiveReturnBriefing(workspaceState: any): string {
-  const sparksCount = workspaceState?.viralSparks?.length || 14;
-  const pendingCount = (workspaceState?.reviewItems || []).filter((r: any) => r.status === "Pending Review").length || 2;
-  const memoryRule = workspaceState?.memoryItems?.[0]?.text || "audience responds 34% better to 22–28 second videos";
-
-  return `While you were away, I found ${sparksCount} opportunities, rejected 3 low-confidence trends, prepared ${pendingCount} productions for review, and learned that your ${memoryRule}.`;
+export function generateExecutiveReturnBriefing(workspaceState: any, activeBrandId?: string): string {
+  const workspace = workspaceState?.workspaceLoad;
+  if (!activeBrandId || workspace?.brandId !== activeBrandId || workspace?.status !== "ready") {
+    return "Welcome back. Ask me about your current work, production settings, or connected accounts. I’ll check the workspace before reporting any status.";
+  }
+  const pendingCount = (workspaceState?.reviewItems || []).filter((r: any) => r.status === "Pending Review").length;
+  return pendingCount > 0
+    ? `Welcome back. This workspace has ${pendingCount} ${pendingCount === 1 ? "item" : "items"} awaiting review. What would you like to work on?`
+    : "Welcome back. No items are currently awaiting review. What would you like to work on?";
 }

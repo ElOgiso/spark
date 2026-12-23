@@ -1,4 +1,5 @@
 import { runtimeFetch } from "../backend/runtimeFetch";
+import { rememberYouTubeOAuthState } from "./youtubeOAuthState";
 /**
  * Spark Media OS — Social Platform Connector Framework
  * 
@@ -360,9 +361,9 @@ export function getActiveSessionUserId(): string {
 }
 
 /**
- * Encodes { brandId, userId, platform, ts } into a secure base64url OAuth state string.
+ * Encodes routing data into base64url OAuth state. It is not an authenticated signature.
  */
-export function encodeOAuthState(platform: string, brandId?: string, userId?: string): string {
+export function encodeOAuthState(platform: string, brandId?: string, userId?: string, nonce?: string): string {
   const effectiveBrandId = brandId || getBrandWorkspaceId();
   const effectiveUserId = userId || getActiveSessionUserId();
   const payload = {
@@ -370,6 +371,7 @@ export function encodeOAuthState(platform: string, brandId?: string, userId?: st
     brandId: effectiveBrandId,
     userId: effectiveUserId,
     ts: Date.now(),
+    ...(nonce ? { nonce } : {}),
   };
   const jsonStr = JSON.stringify(payload);
   let b64 = "";
@@ -391,6 +393,7 @@ export function parseOAuthState(state: string): {
   brandId?: string;
   userId?: string;
   ts?: number;
+  nonce?: string;
 } | null {
   if (!state || typeof state !== "string" || !state.startsWith("spark_oauth_")) {
     return null;
@@ -440,7 +443,13 @@ class YouTubePlatformAdapter implements ISocialPlatformAdapter {
     const existing = tokens["YouTube Shorts"] || tokens["YouTube"] || tokens["youtube"];
     const hasRefreshToken = Boolean(existing?.refreshToken);
 
-    const state = encodeOAuthState("youtube", brandId, userId);
+    const state = encodeOAuthState("youtube", brandId, userId, crypto.randomUUID());
+    // All real browser entry points navigate the same tab to Google.
+    // If session storage is unavailable, never start an unbound OAuth request.
+    if (typeof document !== "undefined") {
+      try { rememberYouTubeOAuthState(sessionStorage, state); }
+      catch { return "#"; }
+    }
     const params = new URLSearchParams({
       client_id: config.clientId,
       redirect_uri: config.redirectUri,
@@ -1244,7 +1253,7 @@ export function getOAuthAuthorizationUrl(platform: string, targetBrandId?: strin
   return socialConnectorFramework.getAuthUrl(platform, brandId, userId);
 }
 
-export function saveConnectedAccountToken(token: ConnectedAccountToken): void {
+export function saveConnectedAccountToken(token: ConnectedAccountToken, options?: { alreadyPersistedByServer?: boolean }): void {
   const brandId = token.brand_id || getBrandWorkspaceId();
   const userId = token.user_id || getActiveSessionUserId();
   const cleanToken: ConnectedAccountToken = {
@@ -1254,7 +1263,7 @@ export function saveConnectedAccountToken(token: ConnectedAccountToken): void {
     user_id: userId || undefined,
   };
   socialConnectorFramework.saveToken(cleanToken);
-  if (brandId) {
+  if (brandId && !options?.alreadyPersistedByServer) {
     void import("../backend/workspaceSync").then(({ persistAccountToken }) => {
       void persistAccountToken(brandId, cleanToken);
     });

@@ -69,6 +69,20 @@ export const SPARK_GPU_EXPERIMENTAL_PROFILE: MediaCapabilityProfile = {
   economics:{known:false,notes:"Compute availability and cost must be checked; no paid provider fallback."},metadata:{status:"disabled",tags:["experimental","owner-only"]},
 };
 
+export const MUSE_IMAGE_EXPERIMENTAL_PROFILE:MediaCapabilityProfile={
+ providerId:"muse",modelId:"muse-image-2.0",displayName:"Muse Image 2 (experimental)",modalities:["image"],generationModes:["text_to_image","image_to_image"],adapterSupported:false,
+ references:{supportedTypes:["image","character","face","style","location"],maxReferences:10,supportsMultipleReferences:true,supportsTypedReferences:false,provenance:DOC("Official Meta Model API image edits accept up to ten ordered image inputs")},
+ temporal:{supportsStartFrame:false,supportsEndFrame:false,supportsStartAndEndFrame:false,supportsTailFrame:false,supportsPreviousShotFrame:false,supportsVideoContinuation:false,supportsVideoExtension:false,supportsPreviousVideoAsInput:false,supportsLastFrameContinuation:false,provenance:DOC("Still image only")},
+ camera:{controlLevel:"none",provenance:DOC()},motion:{controlLevel:"none",provenance:DOC()},
+ output:{aspectRatios:["1:1","16:9","9:16"],maxWidth:2848,maxHeight:2848,provenance:DOC("Explicit pixel dimensions; provider rounded pixel total <=4,608,000; staged Spark aspect subset")},
+ audio:emptyAudio(),
+ execution:{mode:"sync",supportsPolling:false,supportsWebhooks:false,supportsCancellation:false,supportsBatch:false,supportsStreaming:false,returnsInlineBinary:true,returnsPersistentUrl:false,requiresDownloadBeforePersistence:true,provenance:DOC("Official response b64_json only; Spark persists private output")},
+ controls:{seed:false,negativePrompt:false,provenance:DOC("Prompt only, unsupported generation controls omitted")},
+ limits:{maxPromptLength:8000,maxReferenceCount:10,supportedInputFormats:["image/png","image/jpeg","image/webp"],supportedOutputFormats:["image/png"]},
+ economics:{known:true,estimatedUsdPerGeneration:0.01,notes:"Meta official Standard Model API price per returned image; one image per task"},
+ metadata:{status:"disabled",tags:["experimental","owner-only"]},
+};
+
 export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
   // Kling AI
   {
@@ -1186,6 +1200,7 @@ export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
     },
   },
   SPARK_GPU_EXPERIMENTAL_PROFILE,
+  MUSE_IMAGE_EXPERIMENTAL_PROFILE,
 ];
 
 export function findProfiles(providerId?: string, modelId?: string): MediaCapabilityProfile[] {

@@ -279,8 +279,15 @@ describe("I — cost_first vs quality_first with unknown economics", () => {
     assert.equal(dQuality.scoreBreakdown?.cost, 0.5);
     // Preference labels may appear but must not invent LOWER_COST from unknown prices alone
     for (const p of MEDIA_CAPABILITY_PROFILES) {
-      assert.equal(p.economics?.known, false);
-      assert.equal(p.economics?.estimatedUsdPerGeneration, undefined);
+      // Muse is the sole explicitly verified per-image-price exception and remains disabled by default.
+      if (p.providerId === "muse" && p.modelId === "muse-image-2.0") {
+        assert.equal(p.economics?.known, true);
+        assert.equal(p.economics?.estimatedUsdPerGeneration, 0.01);
+        assert.equal(p.metadata?.status, "disabled");
+      } else {
+        assert.equal(p.economics?.known, false);
+        assert.equal(p.economics?.estimatedUsdPerGeneration, undefined);
+      }
     }
   });
 });

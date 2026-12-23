@@ -1,3 +1,4 @@
+import { handleMuseImage } from "./_museImage.js";
 import { requireRuntimeUser } from './_requestAuth.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
@@ -6,7 +7,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  if (!(await requireRuntimeUser(req, res))) return;
+  const userId = await requireRuntimeUser(req, res); if (!userId) return;
+  if (req.body?.provider === "muse" || String(req.body?.action||"").startsWith("muse_image_")) return handleMuseImage(req,res,userId);
 
   try {
     const { provider, prompt, aspectRatio, model } = req.body;

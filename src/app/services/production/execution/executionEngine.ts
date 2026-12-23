@@ -1,3 +1,4 @@
+import { MUSE_IMAGE_PROVIDER } from "./adapters/museImageAdapter";
 import { SPARK_GPU_PROVIDER, SPARK_GPU_MODEL, sparkGpuLookupId, authorizeIncludedSparkGpu } from "./adapters/sparkGpuAdapter";
 import { GPU_PENDING_MESSAGE, isPendingGpuExecution, isPendingGpuTask } from "./sparkGpuPending";
 import { extractSparkStoragePath } from "../mediaUrlUtils";
@@ -620,11 +621,11 @@ export class GenerationExecutionEngine {
       };
     }
 
-    const maxAttempts = prepared.provider === SPARK_GPU_PROVIDER ? 1 : task.maxRetries ?? DEFAULT_BACKOFF_POLICY.maxAttempts;
+    const maxAttempts = [SPARK_GPU_PROVIDER,MUSE_IMAGE_PROVIDER].includes(prepared.provider||"") ? 1 : task.maxRetries ?? DEFAULT_BACKOFF_POLICY.maxAttempts;
     let attempt = (task.retryCount || 0) + 1;
     let provider = prepared.provider;
     let fallbackIndex = 0;
-    const fallbacks = prepared.provider === SPARK_GPU_PROVIDER ? [] : (task.fallbackProviders || []).filter(p => p !== SPARK_GPU_PROVIDER);
+    const fallbacks = [SPARK_GPU_PROVIDER,MUSE_IMAGE_PROVIDER].includes(prepared.provider||"") ? [] : (task.fallbackProviders || []).filter(p => p !== SPARK_GPU_PROVIDER && p !== MUSE_IMAGE_PROVIDER);
 
     let lastExecution: GenerationExecution | undefined;
     let guard = 0;
@@ -701,7 +702,10 @@ export class GenerationExecutionEngine {
         const gpuCandidate = provider === SPARK_GPU_PROVIDER && this.opts.ports?.enableExperimentalGpu === true
           ? listProviderModelCandidates({providerIds:[SPARK_GPU_PROVIDER],requireAdapter:true,enableExperimentalGpu:true}).find(c=>c.modelId===prepared.model)
           : undefined;
-        const capCheck = gpuCandidate && validateCapabilityRequirements(capRequirements,gpuCandidate.effective).hardRequirementsSatisfied
+        const museCandidate = provider===MUSE_IMAGE_PROVIDER && this.opts.ports?.enableMuseImage===true
+          ? listProviderModelCandidates({providerIds:[MUSE_IMAGE_PROVIDER],requireAdapter:true,enableMuseImage:true}).find(c=>c.modelId===prepared.model) : undefined;
+        const explicitCandidate=gpuCandidate||museCandidate;
+        const capCheck = explicitCandidate && validateCapabilityRequirements(capRequirements,explicitCandidate.effective).hardRequirementsSatisfied
           ? {ok:true as const}
           : assertExecutableCapability(capRequirements, provider, prepared.model);
         if (!capCheck.ok) {
@@ -790,6 +794,11 @@ export class GenerationExecutionEngine {
           task.kind === "sfx" ||
           task.kind === "music";
 
+        if(provider===MUSE_IMAGE_PROVIDER && (this.opts.ports?.enableMuseImage!==true||this.opts.requireCredits!==true||!this.opts.creditService||!this.opts.userId)){
+          execution=applyTransition(execution,"failed");
+          execution.error=makeExecutionError("invalid_request","Muse requires explicit provider opt-in and canonical reserved credits.",{retryable:false,retryability:"DO_NOT_RETRY"});
+          return {execution:await this.checkpoint(execution)};
+        }
         if (this.opts.requireCredits && paidGenerative && provider === SPARK_GPU_PROVIDER) {
           // Included Compute Units are authorized separately; USD UNKNOWN is never converted to 0 or reserved.
           const explicitUsdBudget = (spec.routing as any)?.budget?.maxProviderCost ?? (task as any)?.budget?.maxProviderCost;
@@ -1001,6 +1010,12 @@ export class GenerationExecutionEngine {
           execution = await this.checkpoint({...execution,status:"unknown_submission",error:subResult.error});
           return this.resumeGpuExecution(execution,task,prepared);
         }
+        if(subResult.outcome==="UNKNOWN_SUBMISSION"&&provider===MUSE_IMAGE_PROVIDER){
+          if(reservedCredits&&this.opts.creditService&&this.opts.userId)await this.opts.creditService.markPendingUnknown({reservationId:reservedCredits.reservationId,userId:this.opts.userId,reason:subResult.error.message}).catch(()=>{});
+          // The synchronous Meta image API does not document a lookup for an unknown provider request.
+          // Never let a generic lookup return "not submitted" and release/resubmit this paid request.
+          return {execution:await this.checkpoint({...execution,status:"unknown_submission",error:subResult.error})};
+        }
         if (subResult.outcome === "UNKNOWN_SUBMISSION") {
           if (reservedCredits && this.opts.creditService && this.opts.userId) {
             await this.opts.creditService.markPendingUnknown({
@@ -1116,6 +1131,7 @@ export class GenerationExecutionEngine {
         }
 
         if (normStatus !== "SUCCEEDED") {
+          if(provider===MUSE_IMAGE_PROVIDER)throw makeExecutionError("unknown_submission","Muse output remains unverified after submission; reconcile the existing reservation.",{retryable:false,retryability:"RECONCILE_FIRST"});
           const attemptCost = CostEngine.calculateActualCost({
             providerId: provider,
             modelId: prepared.model || "",
@@ -1256,6 +1272,11 @@ export class GenerationExecutionEngine {
         execution = await this.checkpoint(execution);
         return { execution, asset };
       } catch (err: any) {
+        if(provider===MUSE_IMAGE_PROVIDER&&["submitting","submitted","running","polling","unknown_submission","reconciling"].includes(execution.status)){
+          const error=makeExecutionError("unknown_submission","Muse may have generated an image; preserve the existing reservation and reconcile before any new submit.",{retryable:false,retryability:"RECONCILE_FIRST"});
+          if(reservedCredits&&this.opts.creditService&&this.opts.userId)await this.opts.creditService.markPendingUnknown({reservationId:reservedCredits.reservationId,userId:this.opts.userId,reason:error.message}).catch(()=>{});
+          return {execution:await this.checkpoint({...execution,status:"unknown_submission",error})};
+        }
         if (reservedCredits && this.opts.creditService && this.opts.userId && attempt >= maxAttempts && fallbackIndex >= fallbacks.length) {
           if (accumulatedCostUsd > 0) {
             await this.opts.creditService.settle({

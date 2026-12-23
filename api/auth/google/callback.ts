@@ -59,15 +59,22 @@ async function upsertConnectedAccount(input: {
   let existingRefreshToken: string | null = null;
   let existingPermissions: Record<string, unknown> = {};
   const { data: existingRows } = await (supabase.from("accounts") as any)
-    .select("id, permissions")
+    .select("id, platform, permissions")
     .eq("brand_id", input.brandId)
     .in("platform", [input.platform, "YouTube Shorts", "YouTube", "youtube"])
-    .limit(1);
+    .limit(10);
 
-  const existingRow = existingRows?.[0];
-  if (existingRow?.permissions && typeof existingRow.permissions === "object") {
-    existingPermissions = existingRow.permissions as Record<string, unknown>;
-    existingRefreshToken = (existingPermissions.refresh_token as string) || null;
+  const existingRow = existingRows?.find((r: any) => r.platform === input.platform) || existingRows?.[0];
+  const sameChannelRow = existingRows?.find((r: any) =>
+    r.permissions?.platform_user_id === input.platformUserId && r.permissions?.refresh_token
+  ) || existingRow;
+  if (sameChannelRow?.permissions && typeof sameChannelRow.permissions === "object") {
+    const prior = sameChannelRow.permissions as Record<string, unknown>;
+    // A reconnected different channel must never inherit another channel's refresh token.
+    if (input.platformUserId && prior.platform_user_id === input.platformUserId) {
+      existingPermissions = prior;
+      existingRefreshToken = (prior.refresh_token as string) || null;
+    }
   }
 
   const effectiveRefreshToken = input.refreshToken || existingRefreshToken || null;
@@ -85,7 +92,7 @@ async function upsertConnectedAccount(input: {
       expires_at: Math.floor(expiresAtMs / 1000),
       platform_user_id: input.platformUserId || (existingPermissions.platform_user_id as string) || null,
       avatar: input.avatar || (existingPermissions.avatar as string) || null,
-      scopes: input.scopes && input.scopes.length > 0 ? input.scopes : (existingPermissions.scopes as string[]) || [],
+      scopes: input.scopes || [],
       ...(input.extraPermissions || {}),
     },
     connected_at: now,
@@ -93,21 +100,15 @@ async function upsertConnectedAccount(input: {
     updated_at: now,
   };
 
-  const { error } = await (supabase.from("accounts") as any).upsert(payload, {
-    onConflict: "brand_id,platform",
-  });
-  if (error) {
-    if (existingRow?.id) {
-      const { error: uErr } = await (supabase.from("accounts") as any)
-        .update(payload)
-        .eq("id", existingRow.id);
-      if (uErr) return { ok: false, error: uErr.message };
-    } else {
-      const { error: iErr } = await (supabase.from("accounts") as any).insert(
-        payload
-      );
-      if (iErr) return { ok: false, error: iErr.message };
-    }
+  // Update an existing canonical/legacy account by its verified brand-scoped
+  // row id instead of creating another alias row on each reconnect.
+  const query = supabase.from("accounts") as any;
+  if (existingRow?.id) {
+    const { data, error } = await query.update(payload).eq("id", existingRow.id).eq("brand_id", input.brandId).select("id").maybeSingle();
+    if (error || data?.id !== existingRow.id) return { ok: false, error: error?.message || "Existing account was not saved" };
+  } else {
+    const { error } = await query.upsert(payload, { onConflict: "brand_id,platform" });
+    if (error) return { ok: false, error: error.message };
   }
   return { ok: true };
 }
@@ -145,7 +146,7 @@ async function fetchYouTubeChannelProfile(accessToken: string): Promise<{
       return { profile: null, apiStatus: profileRes.status, apiBody };
     }
 
-    if (profileData?.items?.[0]) {
+    if (Array.isArray(profileData?.items) && profileData.items.length === 1) {
       const item = profileData.items[0];
       const rawHandle =
         item.snippet.customUrl ||
@@ -183,39 +184,6 @@ async function fetchYouTubeChannelProfile(accessToken: string): Promise<{
   }
 }
 
-async function fetchGoogleUserInfo(accessToken: string): Promise<any | null> {
-  try {
-    const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!res.ok) {
-      console.warn("[google/callback] userinfo status:", res.status, await res.text());
-      return null;
-    }
-    const u = await res.json();
-    const name = u.name || u.email || "Google User";
-    const handleBase = (u.email || u.sub || name)
-      .split("@")[0]
-      .replace(/[^a-zA-Z0-9._-]/g, "")
-      .toLowerCase();
-    return {
-      displayName: name,
-      username: normalizeHandle(handleBase || "youtube"),
-      avatarUrl: u.picture || "",
-      channelId: u.sub || "",
-      email: u.email || "",
-      subscriberCount: 0,
-      viewCount: 0,
-      videoCount: 0,
-      source: "google_userinfo",
-      hasYouTubeChannel: false,
-    };
-  } catch (err) {
-    console.error("[google/callback] userinfo exception:", err);
-    return null;
-  }
-}
-
 /**
  * Server-side Google OAuth token exchange + YouTube/Google profile + accounts persist.
  */
@@ -233,6 +201,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { code, redirect_uri, workspace_id, state } = req.body || {};
     if (!code) {
       return res.status(400).json({ error: "Missing authorization code" });
+    }
+
+    // Client-encoded OAuth state is routing data, NOT an authenticated identity.
+    // Validate session and exact brand ownership before exchanging a code or writing
+    // an account with the service role.
+    const parsedState = parseStatePayload(state);
+    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
+    const authHeader = req.headers?.authorization;
+    const bearer = typeof authHeader === "string" ? /^Bearer\s+(\S+)$/i.exec(authHeader)?.[1] : undefined;
+    if (!bearer) return res.status(401).json({ error: "Sign in to Spark before connecting YouTube." });
+    if (!supabaseUrl || !supabaseKey) return res.status(503).json({ error: "Unable to verify your Spark workspace." });
+    const authVerifier = createClient(supabaseUrl, supabaseKey);
+    const { data: authData, error: authError } = await authVerifier.auth.getUser(bearer);
+    const sessionUserId = authData?.user?.id;
+    if (authError || !sessionUserId || !UUID_RE.test(sessionUserId)) {
+      return res.status(401).json({ error: "Spark session expired. Sign in and reconnect YouTube." });
+    }
+    const effectiveBrandId = parsedState?.brandId;
+    if (!effectiveBrandId || !UUID_RE.test(effectiveBrandId) || parsedState?.userId !== sessionUserId ||
+        (workspace_id !== undefined && workspace_id !== effectiveBrandId)) {
+      return res.status(403).json({ error: "OAuth state does not match the signed-in workspace." });
+    }
+    const { data: brandRow, error: brandError } = await (authVerifier.from("brands") as any)
+      .select("id, owner_id").eq("id", effectiveBrandId).maybeSingle();
+    if (brandError || !brandRow || brandRow.owner_id !== sessionUserId) {
+      return res.status(403).json({ error: "Brand workspace does not belong to the authenticating user." });
     }
 
     const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -257,10 +253,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     if (!tokenRes.ok) {
-      const errText = await tokenRes.text();
       return res.status(tokenRes.status).json({
-        error: "Google token exchange failed",
-        detail: errText,
+        error: "Google token exchange failed. Reconnect from Spark.",
         status: tokenRes.status,
       });
     }
@@ -268,149 +262,51 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) {
       return res.status(400).json({
-        error: "Google token exchange returned no access_token",
-        detail: tokenData,
+        error: "Google token exchange did not authorize account access.",
       });
     }
 
-    // 1) Prefer YouTube channel profile
+    // Google profile identity alone is not a YouTube channel. Ambiguous or
+    // absent channels must reconnect instead of creating a fake Connected card.
     const yt = await fetchYouTubeChannelProfile(tokenData.access_token);
-    let profile = yt.profile;
-
-    // 2) Fallback: Google account profile (no channel / API issue / empty items)
-    if (!profile) {
-      console.warn("[google/callback] No YouTube channel profile; trying userinfo", {
-        youtubeStatus: yt.apiStatus,
-        youtubeBodyPreview: (yt.apiBody || "").slice(0, 400),
-      });
-      profile = await fetchGoogleUserInfo(tokenData.access_token);
-    }
-
-    if (!profile) {
-      // Distinguish common failure modes for the user-facing UI
-      const body = (yt.apiBody || "").toLowerCase();
-      let hint =
-        "Token was issued, but neither YouTube channel nor Google profile could be loaded.";
-      if (yt.apiStatus === 403 || body.includes("accessnotconfigured") || body.includes("has not been used") || body.includes("disabled")) {
-        hint =
-          "Enable YouTube Data API v3 in Google Cloud Console for this project, then reconnect.";
-      } else if (yt.apiStatus === 200 && (body.includes('"items":[]') || body.includes('"items": []'))) {
-        hint =
-          "This Google account has no YouTube channel yet. Create a channel on YouTube, then reconnect. Also ensure openid/userinfo scopes are allowed.";
-      } else if (yt.apiStatus === 401) {
-        hint = "Access token rejected by YouTube API. Reconnect and re-consent all permissions.";
-      }
-
-      return res.status(400).json({
-        error: "Could not retrieve YouTube profile information.",
-        hint,
-        youtubeStatus: yt.apiStatus,
-        youtubeDetail: (yt.apiBody || "").slice(0, 800),
+    const profile = yt.profile;
+    if (!profile?.hasYouTubeChannel || !profile.channelId) {
+      return res.status(409).json({
+        error: "No uniquely verified YouTube channel was found.",
+        hint: "Reconnect and select the intended YouTube channel. Google account sign-in alone does not connect publishing.",
       });
     }
 
-    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
-    const supabaseKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_PUBLISHABLE_KEY ||
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-      "";
-
-    let sessionUserId: string | null = null;
-    const authHeader = req.headers?.authorization;
-    const bearer = typeof authHeader === "string" ? /^Bearer\s+(\S+)$/i.exec(authHeader)?.[1] : undefined;
-    if (bearer && supabaseUrl && supabaseKey) {
-      try {
-        const authVerifier = createClient(supabaseUrl, supabaseKey);
-        const { data: authData } = await authVerifier.auth.getUser(bearer);
-        if (authData?.user?.id) {
-          sessionUserId = authData.user.id;
-        }
-      } catch (authErr) {
-        console.warn("[google/callback] session bearer verification notice:", authErr);
-      }
-    }
-
-    const parsedState = parseStatePayload(state);
-    if (sessionUserId && parsedState?.userId && sessionUserId !== parsedState.userId) {
-      return res.status(403).json({
-        error: "Forbidden: State user does not match authenticated session.",
-      });
-    }
-
-    const effectiveUserId = sessionUserId || parsedState?.userId || "";
-    const effectiveBrandId =
-      parsedState?.brandId && UUID_RE.test(parsedState.brandId)
-        ? parsedState.brandId
-        : workspace_id && UUID_RE.test(String(workspace_id))
-        ? String(workspace_id)
-        : "";
-
-    let persistResult: { ok: boolean; error?: string } | null = null;
-    if (effectiveBrandId) {
-      try {
-        // Enforce brand ownership against authenticating user
-        if (effectiveUserId && UUID_RE.test(effectiveUserId) && supabaseUrl && supabaseKey) {
-          const sb = createClient(supabaseUrl, supabaseKey);
-          const { data: brandRow } = await (sb.from("brands") as any)
-            .select("id, owner_id")
-            .eq("id", effectiveBrandId)
-            .maybeSingle();
-
-          if (brandRow && brandRow.owner_id && brandRow.owner_id !== effectiveUserId) {
-            console.warn("[google/callback] Unauthorized brand attach attempt:", {
-              brandId: effectiveBrandId,
-              brandOwner: brandRow.owner_id,
-              effectiveUserId,
-            });
-            return res.status(403).json({
-              error: "Unauthorized: Brand workspace does not belong to the authenticating user.",
-            });
-          }
-        }
-
-        persistResult = await upsertConnectedAccount({
-          brandId: effectiveBrandId,
-          platform: "YouTube Shorts",
-          handle: profile.username,
-          displayName: profile.displayName,
-          avatar: profile.avatarUrl,
-          platformUserId: profile.channelId,
-          accessToken: tokenData.access_token,
-          refreshToken: tokenData.refresh_token || null,
-          expiresInSeconds: tokenData.expires_in || 3600,
-          scopes: (tokenData.scope || "").split(" ").filter(Boolean),
-          extraPermissions: {
-            has_youtube_channel: Boolean(profile.hasYouTubeChannel),
-            profile_source: profile.source || "unknown",
-            email: profile.email || null,
-          },
-        });
-        if (!persistResult.ok) {
-          console.error("[google/callback] persist failed:", persistResult.error);
-        }
-      } catch (persistErr) {
-        console.error("[google/callback] persist error:", persistErr);
-        persistResult = { ok: false, error: String(persistErr) };
-      }
-    } else {
-      console.warn(
-        "[google/callback] No brand UUID workspace_id or state brandId provided"
-      );
-    }
+    const persistResult = await upsertConnectedAccount({
+      brandId: effectiveBrandId,
+      platform: "youtube",
+      handle: profile.username,
+      displayName: profile.displayName,
+      avatar: profile.avatarUrl,
+      platformUserId: profile.channelId,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token || null,
+      expiresInSeconds: tokenData.expires_in || 3600,
+      scopes: (tokenData.scope || "").split(" ").filter(Boolean),
+      extraPermissions: {
+        has_youtube_channel: true,
+        profile_source: profile.source || "youtube_channel",
+      },
+    });
+    if (!persistResult.ok) return res.status(503).json({
+      error: "The channel authorized access but the workspace connection could not be saved. Please reconnect.",
+    });
 
     // Never return access_token or refresh_token to the browser
     return res.status(200).json({
       success: true,
       profile,
-      workspace_persisted: Boolean(persistResult?.ok),
-      workspace_persist_error: persistResult?.error || null,
-      warning: profile.hasYouTubeChannel
-        ? null
-        : "Connected with Google account profile. No YouTube channel was found for this account yet.",
+      workspace_persisted: true,
+      granted_scopes: (tokenData.scope || "").split(" ").filter(Boolean),
+      workspace_persist_error: null,
+      warning: null,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || String(err) });
+    return res.status(500).json({ error: "Unable to securely complete YouTube connection. Please reconnect." });
   }
 }

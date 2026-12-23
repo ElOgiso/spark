@@ -173,14 +173,11 @@ function generateSmartFallbackResponse(
   } else if (/what are you doing|what's up|status/i.test(query)) {
     responseText = `Just monitoring active workspace performance and keeping our short-form pipeline synced for ${brandName}.`;
   } else if (/approve|accept|publish|ship it|schedule/i.test(query)) {
-    const itemTitle = context?.reviewItems?.[0]?.title || "Viral Cut";
-    responseText = `Approved "${itemTitle}" and queued it up for YouTube Shorts & TikTok.`;
+    responseText = "I couldn't verify an approval, publication, or schedule change. Use the exact production card to review or authorize the intended action.";
   } else if (/edit|reject|revise|change|fix/i.test(query)) {
-    const itemTitle = context?.reviewItems?.[0]?.title || "Viral Cut";
-    responseText = `Flagged "${itemTitle}" as Needs Edit. Adjusting the opening hook pacing now.`;
+    responseText = "I couldn't verify an edit. Select the specific production or scene before making changes.";
   } else if (/create|make|generate|build|script|draft|storyboard/i.test(query)) {
-    const topic = rawPrompt.replace(/create|make|generate|build|script|draft|storyboard|video|a|for|about/gi, '').trim() || "Viral Cut";
-    responseText = `Drafted a vertical production cut for "${topic}". Script & visual hooks are live in your drafting board.`;
+    responseText = "The assistant could not finish this request and no generated asset is confirmed. Check the production card for its actual status.";
   } else {
     responseText = `I'm right here with you on ${brandName}. What would you like to tackle next?`;
   }

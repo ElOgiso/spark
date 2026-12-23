@@ -9,6 +9,9 @@
 import type { PricingRule, PricingProvenance } from "./types";
 
 export const DEFAULT_PRICING_RULES: PricingRule[] = [
+  {providerId:"muse",modelId:"muse-image-2.0",modality:"image",currency:"USD",billingScheme:"per_image",ratePerImageUsd:0.01,
+    provenance:{source:"https://dev.meta.ai/docs/pricing-rate-limits",sourceType:"OFFICIAL_PROVIDER",confidence:1,verifiedAt:"2026-12-23T00:00:00.000Z",notes:"Meta Model API Standard mode: one cent per generated image returned"},
+    effectiveFrom:"2026-12-23T00:00:00.000Z",pricingVersion:"muse-image-2026-12-23"},
   // Kling AI
   {
     providerId: "kling",
