@@ -477,6 +477,13 @@ export function getModelsForProviderAndCapability(
   provider: AIProviderId,
   capability?: AICapabilityType
 ): ProviderModel[] {
+  // GPU is not a public catalog entry. It can only be queried explicitly by
+  // the owner-gated existing clip-engine preference.
+  if (provider === "spark_gpu") {
+    return !capability || capability === "Video Generation"
+      ? [{id:"ltx-2.3-experimental",label:"LTX-2.3 Distilled (Experimental)",capabilities:["Video Generation"],recommended:true,status:"preview",source:"static"}]
+      : [];
+  }
   const prov = MODEL_CATALOG.find((p) => p.provider === provider);
   const staticModels = prov ? prov.models : [];
   const liveModels = clientLiveModelsByProvider[provider] || [];

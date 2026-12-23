@@ -1,3 +1,5 @@
+import { SPARK_GPU_PROVIDER, SPARK_GPU_MODEL, authorizeIncludedSparkGpu } from "./execution/adapters/sparkGpuAdapter";
+import { GpuRenderPending, isPendingGpuTask, GPU_PENDING_MESSAGE } from "./execution/sparkGpuPending";
 import { usesSourceVisual, renderVisualGraphic } from "./generation/visualMedia";
 import { isEphemeralMediaUrl, isSparkStorageUrl, isPersistableSparkMediaUrl, extractSparkStoragePath } from "./mediaUrlUtils";
 import { buildProductionLookLaw, ProductionLookLaw } from "./productionLookLaw";
@@ -105,6 +107,8 @@ import type { AdapterPorts } from "./execution/adapters/types";
 export const SPARK_STORAGE_BUCKET = "Spark";
 
 export interface ProductionAssetGenerationResult {
+  /** Existing GPU job is nonterminal; preserve the production and resume, do not assemble. */
+  gpuPendingTaskId?: string;
   brief: ProductionBrief;
   scenes: { scene: number; description: string; duration: string; image?: string; videoUrl?: string }[];
   productionScenes?: ProductionScene[];
@@ -1020,17 +1024,41 @@ export class ProductionAssetService {
       params.spec ||
       (production?.reasoning as any)?.productionSpec ||
       (production && brand ? resolveProductionSpec(production, brand, character) : undefined);
+    const generationSettings = resolveGenerationSettings({production,brief,brand,creditSettings});
     const spec = rawSpec ? applyLongFormVisualPlanning(rawSpec) : undefined;
     if (spec) assertVisualPlanExecutable(spec);
     const resolvedTaskSet = spec ? resolveGenerationTasks(spec, true).tasks : [];
     const tasks: GenerationTask[] = params.tasks || resolvedTaskSet;
+    const gpuSelected = generationSettings.preferredVideoProvider === SPARK_GPU_PROVIDER;
+    let ports = params.ports || createRuntimeAdapterPorts();
+    if (gpuSelected) {
+      // The explicit existing Clip Engine preference cannot quietly resolve to a paid provider.
+      if (!spec || (generationSettings.preferredVideoModel && generationSettings.preferredVideoModel !== SPARK_GPU_MODEL)) throw new Error("GPU requires the exact experimental LTX-2.3 model.");
+      const videos = tasks.filter(t=>t.kind==="video"&&t.status!=="succeeded");
+      const pending = videos.some(isPendingGpuTask);
+      if (videos.length && !pending) {
+        const authorize = ports.authorizeExperimentalGpu || authorizeIncludedSparkGpu;
+        if (!brandIdForGuard || !await authorize({brandId:brandIdForGuard,productionId:production.id})) throw new Error("GPU included-CU authorization is unavailable. No video provider fallback was started.");
+      }
+      for (const task of videos) {
+        const shot = spec.scenes.flatMap(s=>s.shots).find(s=>s.id===task.shotId);
+        if (!shot || shot.durationSec!==5 || shot.aspectRatio!=="16:9") throw new Error("GPU production requires each video shot to be exactly 5 seconds and 16:9. Plan compatible shots first.");
+        if(task.reconciliationRequired && task.selectedProvider!==SPARK_GPU_PROVIDER) throw new Error("A different provider job must be reconciled before selecting GPU.");
+        shot.resolution="512x288";
+        task.selectedProvider=SPARK_GPU_PROVIDER;
+        task.selectedModel=SPARK_GPU_MODEL;
+        task.fallbackProviders=[];
+      }
+      // Status-only resume must remain possible even when new CU submissions are unavailable.
+      ports = {...ports, enableExperimentalGpu:true};
+    }
     const liveUserId = params.userId || (brand as any)?.owner_id || (brand as any)?.ownerId;
     const engine: GenerationExecutionEngine | undefined =
       spec && tasks.length > 0
         ? params.engine ||
           new GenerationExecutionEngine({
             brandId: brandIdForGuard,
-            ports: params.ports || createRuntimeAdapterPorts(),
+            ports,
             dryRun: params.dryRun,
             creditService: params.creditService,
             userId: liveUserId,
@@ -1046,12 +1074,6 @@ export class ProductionAssetService {
         : undefined;
     const priorOutputs: Record<string, string> = {};
 
-    const generationSettings = resolveGenerationSettings({
-      production,
-      brief,
-      brand,
-      creditSettings,
-    });
     const activeFormatSettings = generationSettings.formatSettings;
     const activeCreditSettings = generationSettings.creditSettings;
     const preferredVideoModel = generationSettings.preferredVideoModel;
@@ -2874,7 +2896,7 @@ export class ProductionAssetService {
                   (s.motionLock as any).shotDirection = sceneMotionCompiled.shotDirection;
                 }
 
-                const videoTimeoutMs = isI2vApiProvider(activeVideo.providerId) ? 20 * 60 * 1000 : 360000;
+                const videoTimeoutMs = activeVideo.providerId === SPARK_GPU_PROVIDER ? 26 * 60 * 1000 : isI2vApiProvider(activeVideo.providerId) ? 20 * 60 * 1000 : 360000;
                 const hasStill = Boolean(subclipStartFrame);
                 const hasSheet = Boolean(sceneCharSheetUrl || identityRefs.length > 0);
                 const hasLastFrame = Boolean(subclipPrevLast);
@@ -2979,7 +3001,17 @@ export class ProductionAssetService {
                       );
                     }
                     console.log(`[SPARK Pipeline] Provider Request: Scene ${globalSceneNum}${subclipLabel} video task via canonical ExecutionEngine (${canonicalVideoTask.id})...`);
-                    const res = await engine.executeTask({ spec, task: canonicalVideoTask, priorOutputs });
+                    let res = await engine.executeTask({ spec, task: canonicalVideoTask, priorOutputs });
+                    // Existing active lifecycle waits on the same job, including cold GPU startup.
+                    // A bounded wait yields a durable pending checkpoint rather than resubmitting.
+                    const gpuDeadline = Date.now() + 25 * 60 * 1000;
+                    while (isPendingGpuTask(res.task) && Date.now() < gpuDeadline) {
+                      checkAborted();
+                      emitProgress((latestProgressSnapshot as import("../../domain/types").GenerationProgress | undefined)?.percent ?? 60, "Video", GPU_PENDING_MESSAGE, {storyboard:currentStoryboard});
+                      await new Promise<void>(resolve => setTimeout(resolve, 15000));
+                      checkAborted();
+                      res = await engine.executeTask({ spec, task: canonicalVideoTask, priorOutputs });
+                    }
                     if (res.task.status === "succeeded") {
                       const clipUrl = res.asset?.publicUrl || (res.execution.outputAssets[0]?.sourceUrl as string);
                       canonicalVideoTask.status = "succeeded";
@@ -2988,6 +3020,7 @@ export class ProductionAssetService {
                       return { url: clipUrl, provider: res.execution.provider || activeVideo.providerId, assetId: res.asset?.id };
                     }
                     canonicalVideoTask.status = res.task.status;
+                    if (isPendingGpuTask(res.task)) throw new GpuRenderPending(res.task.id);
                     canonicalVideoTask.lastError = res.task.lastError || "Video task execution failed";
                     (s as any).lastError = canonicalVideoTask.lastError;
                     throw new Error(canonicalVideoTask.lastError);
@@ -3130,6 +3163,7 @@ export class ProductionAssetService {
                     break;
                   }
                 } catch (subclipErr: any) {
+                  if (subclipErr instanceof GpuRenderPending) throw subclipErr;
                   if (subclipErr?.name === "AbortError" || signal?.aborted) throw subclipErr;
                   console.warn(`[SPARK Pipeline] Scene ${globalSceneNum}${subclipLabel} video generation notice:`, subclipErr);
                   const errMsg = `Scene ${globalSceneNum}${subclipLabel} Video: ${subclipErr?.message || String(subclipErr)}`;
@@ -3345,6 +3379,7 @@ export class ProductionAssetService {
             }
           }
         } catch (vidErr: any) {
+          if (vidErr instanceof GpuRenderPending) throw vidErr;
           if (vidErr?.name === "AbortError" || signal?.aborted) throw vidErr;
           console.error("[SPARK Pipeline] Video generation failed:", vidErr);
           if (!lastError) lastError = `Video Generation: ${vidErr?.message || String(vidErr)}`;
@@ -3932,6 +3967,18 @@ export class ProductionAssetService {
         reasoning: synced.reasoning,
       };
     } catch (err: any) {
+      if (err instanceof GpuRenderPending) {
+        emitProgress((latestProgressSnapshot as import("../../domain/types").GenerationProgress | undefined)?.percent ?? 60, "Video", GPU_PENDING_MESSAGE, {storyboard:currentStoryboard});
+        await persistCurrentStage("GPU-Pending");
+        return {
+          gpuPendingTaskId: err.taskId,
+          brief: {...brief, lastError: undefined, storyboard: currentStoryboard, generationProgress:latestProgressSnapshot},
+          scenes: currentStoryboard.map(s=>({scene:s.scene,description:s.visualDescription || `Scene ${s.scene}`,duration:s.duration,image:s.image,videoUrl:s.videoUrl})),
+          productionScenes: currentStoryboard,
+          audioUrl: realVoiceUrl,
+          videoUrl: realVideoUrl,
+        };
+      }
       if (err?.name === "AbortError" || signal?.aborted) {
         console.log(`[SPARK Pipeline] Asset Generation ABORTED for Production "${production.id}"`);
         throw err;
@@ -4140,6 +4187,10 @@ export class ProductionAssetService {
 
     const brief = production.brief || ({} as ProductionBrief);
     const generationSettings = resolveGenerationSettings({ production, brief, brand });
+    if (generationSettings.preferredVideoProvider === SPARK_GPU_PROVIDER) {
+      // Direct repair is a distinct existing execution entry; do not silently spend on another provider.
+      throw new Error("Experimental GPU scene repair requires the durable production workflow. No repair provider was started.");
+    }
 
       // --- RESOLVE IMAGE PREFERENCE ---
       const globalImageRouting = ModelRouter.getUserRoutingConfig?.()?.storyboardImages || "auto";

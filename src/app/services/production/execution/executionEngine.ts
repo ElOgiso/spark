@@ -1,3 +1,8 @@
+import { SPARK_GPU_PROVIDER, SPARK_GPU_MODEL, sparkGpuLookupId, authorizeIncludedSparkGpu } from "./adapters/sparkGpuAdapter";
+import { GPU_PENDING_MESSAGE, isPendingGpuExecution, isPendingGpuTask } from "./sparkGpuPending";
+import { extractSparkStoragePath } from "../mediaUrlUtils";
+import { listProviderModelCandidates } from "../capability/registry";
+import { validateCapabilityRequirements } from "../capability/validate";
 import { usesSourceVisual, renderVisualGraphic } from "../generation/visualMedia";
 import type { NormalizedMediaOutput } from "./types";
 /**
@@ -20,7 +25,7 @@ import {
   type AdapterPorts,
   type MediaProviderAdapter,
 } from "./adapters/registry";
-import { prepareTaskInputs } from "./inputPreparation";
+import { prepareTaskInputs, type PreparedTaskInputs } from "./inputPreparation";
 import {
   expectationsFromPrepared,
   validateNormalizedOutput,
@@ -414,7 +419,7 @@ export class GenerationExecutionEngine {
     task: GenerationTask;
     priorOutputs?: Record<string, string>;
   }): Promise<{ execution: GenerationExecution; asset?: ProductionAsset; task: GenerationTask }> {
-    if (params.task.reconciliationRequired) {
+    if (params.task.reconciliationRequired && !isPendingGpuTask(params.task)) {
       throw new Error(`Generation requires reconciliation before resubmission: ${params.task.id}`);
     }
     const priorOutputs = params.priorOutputs || {};
@@ -449,6 +454,55 @@ export class GenerationExecutionEngine {
     };
     Object.assign(params.task, updatedTask);
     return { ...result, task: updatedTask };
+  }
+
+  /** Poll one persisted GPU job once; polling cannot spend or launch another job. */
+  private async resumeGpuExecution(
+    execution: GenerationExecution, task: GenerationTask, prepared: PreparedTaskInputs
+  ): Promise<{ execution: GenerationExecution; asset?: ProductionAsset }> {
+    const adapter = resolveAdapterForTask(this.adapters, SPARK_GPU_PROVIDER, "video");
+    const pending = (message: string): GenerationExecution => ({
+      ...execution, status: "polling", completedAt: undefined,
+      error: makeExecutionError("unknown_submission", message, { retryable: false, retryability: "RECONCILE_FIRST" }),
+    });
+    // This is not permission to submit. An unavailable adapter/authorization leaves the durable job unresolved.
+    if (!adapter || !this.opts.brandId) return { execution: await this.checkpoint(pending(GPU_PENDING_MESSAGE)) };
+    if (execution.productionId !== task.productionId || execution.taskId !== task.id || execution.model !== SPARK_GPU_MODEL) {
+      return { execution: await this.checkpoint(pending("GPU checkpoint scope mismatch; reconciliation required.")) };
+    }
+    let status: import("./types").ProviderJobStatus;
+    try {
+      const lookupId = execution.providerJobId || await sparkGpuLookupId({brandId:this.opts.brandId,productionId:task.productionId},execution.id);
+      status = await adapter.getStatus(lookupId);
+      execution = { ...execution, providerJobId: status.providerJobId };
+    } catch {
+      return { execution: await this.checkpoint(pending("GPU status unavailable. The same job will be checked again.")) };
+    }
+    if (status.status === "queued" || status.status === "running") {
+      return { execution: await this.checkpoint(pending(GPU_PENDING_MESSAGE)) };
+    }
+    // Unknown USD economics can never settle an old reservation as free or release it as unbilled.
+    if (execution.metadata?.reservationId) {
+      return { execution: await this.checkpoint(pending("GPU output is terminal but the existing credit reservation requires reconciliation.")) };
+    }
+    if (status.status !== "succeeded") {
+      return { execution: await this.checkpoint({ ...execution, status: status.status === "cancelled" ? "cancelled" : "exhausted", completedAt: new Date().toISOString(), error: makeExecutionError("generation_failed",status.errorMessage || "GPU job ended without a verified candidate.",{retryable:false,retryability:"DO_NOT_RETRY"}) }) };
+    }
+    try {
+      const output = await adapter.normalizeOutput(status);
+      const validation = validateNormalizedOutput(output, expectationsFromPrepared(prepared, output.mediaType));
+      if (!validation.ok) throw makeExecutionError("output_invalid", "GPU technical validation failed", { retryable: false, reasons: validation.reasons });
+      const asset = await persistNormalizedOutput({ output, execution, task, brandId: this.opts.brandId, persistPort: this.persistPort });
+      const complete: GenerationExecution = {
+        ...execution, status: "succeeded", error: undefined, completedAt: new Date().toISOString(),
+        outputAssets: [{mediaType:output.mediaType,productionAssetId:asset.id,sourceUrl:output.sourceUrl,persistentUrl:asset.publicUrl,mimeType:output.mimeType,width:output.width,height:output.height,durationSec:output.durationSec}],
+        // Actual USD remains unknown. An included Colab account observation is not exact dollar cost.
+        usage: undefined, metadata:{...execution.metadata, gpuUsdStatus:"UNKNOWN", cuObservation:output.metadata?.cuObservation},
+      };
+      return { execution: await this.checkpoint(complete), asset };
+    } catch {
+      return { execution: await this.checkpoint(pending("GPU candidate is available but existing QC/persistence has not completed. Recheck the same job.")) };
+    }
   }
 
   private async executeSingleTask(params: {
@@ -505,7 +559,7 @@ export class GenerationExecutionEngine {
     const inputHash = buildTaskInputHash(
       task,
       prepared.prompt,
-      prepared.inputs.map((i) => i.url || i.assetRef || "")
+      prepared.inputs.map((i) => prepared.provider === SPARK_GPU_PROVIDER ? extractSparkStoragePath(i.url) || i.url || i.assetRef || "" : i.url || i.assetRef || "")
     );
 
     try {
@@ -549,6 +603,12 @@ export class GenerationExecutionEngine {
       }
       return { execution: { ...reusable, metadata: { ...reusable.metadata, idempotentReuse: true } }, asset };
     }
+    if (reusable && isPendingGpuExecution(reusable)) {
+      return this.resumeGpuExecution(reusable,task,prepared);
+    }
+    if (isPendingGpuTask(task) && !reusable) {
+      throw makeExecutionError("unknown_submission", "GPU checkpoint does not match the current input; recover the existing job before proceeding.", {retryable:false,retryability:"RECONCILE_FIRST"});
+    }
     if (reusable && executionNeedsReconciliation(reusable)) {
       return {
         execution: {
@@ -560,11 +620,11 @@ export class GenerationExecutionEngine {
       };
     }
 
-    const maxAttempts = task.maxRetries ?? DEFAULT_BACKOFF_POLICY.maxAttempts;
+    const maxAttempts = prepared.provider === SPARK_GPU_PROVIDER ? 1 : task.maxRetries ?? DEFAULT_BACKOFF_POLICY.maxAttempts;
     let attempt = (task.retryCount || 0) + 1;
     let provider = prepared.provider;
     let fallbackIndex = 0;
-    const fallbacks = task.fallbackProviders || [];
+    const fallbacks = prepared.provider === SPARK_GPU_PROVIDER ? [] : (task.fallbackProviders || []).filter(p => p !== SPARK_GPU_PROVIDER);
 
     let lastExecution: GenerationExecution | undefined;
     let guard = 0;
@@ -638,7 +698,12 @@ export class GenerationExecutionEngine {
           durationSec: prepared.durationSec,
           resolution: prepared.resolution,
         });
-        const capCheck = assertExecutableCapability(capRequirements, provider, prepared.model);
+        const gpuCandidate = provider === SPARK_GPU_PROVIDER && this.opts.ports?.enableExperimentalGpu === true
+          ? listProviderModelCandidates({providerIds:[SPARK_GPU_PROVIDER],requireAdapter:true,enableExperimentalGpu:true}).find(c=>c.modelId===prepared.model)
+          : undefined;
+        const capCheck = gpuCandidate && validateCapabilityRequirements(capRequirements,gpuCandidate.effective).hardRequirementsSatisfied
+          ? {ok:true as const}
+          : assertExecutableCapability(capRequirements, provider, prepared.model);
         if (!capCheck.ok) {
           const rejectCodes = capCheck.decision.reasonCodes.filter((r) => r.startsWith("REJECTED"));
           const err = makeExecutionError(
@@ -725,7 +790,20 @@ export class GenerationExecutionEngine {
           task.kind === "sfx" ||
           task.kind === "music";
 
-        if (this.opts.requireCredits && paidGenerative) {
+        if (this.opts.requireCredits && paidGenerative && provider === SPARK_GPU_PROVIDER) {
+          // Included Compute Units are authorized separately; USD UNKNOWN is never converted to 0 or reserved.
+          const explicitUsdBudget = (spec.routing as any)?.budget?.maxProviderCost ?? (task as any)?.budget?.maxProviderCost;
+          const authorize = this.opts.ports?.authorizeExperimentalGpu || authorizeIncludedSparkGpu;
+          const authorized = explicitUsdBudget == null && this.opts.ports?.enableExperimentalGpu === true &&
+            !!this.opts.brandId && await authorize({brandId:this.opts.brandId,productionId:task.productionId});
+          if (!authorized) {
+            execution = applyTransition(execution,"failed");
+            execution.error = makeExecutionError("invalid_request", "Experimental GPU requires verified scoped included-CU authorization; unknown USD costs cannot satisfy a USD cap.",{retryable:false,retryability:"DO_NOT_RETRY"});
+            execution.completedAt = new Date().toISOString();
+            return { execution: await this.checkpoint(execution) };
+          }
+          execution.metadata = {...execution.metadata,gpuUsdStatus:"UNKNOWN",includedComputeQuota:"colab_compute_units",maxComputeUnits:10};
+        } else if (this.opts.requireCredits && paidGenerative) {
           if (!this.opts.creditService || !this.opts.userId) {
             const err = makeExecutionError(
               "insufficient_credits",
@@ -751,7 +829,7 @@ export class GenerationExecutionEngine {
         }
 
         // Credit reservation (Phase 8 CreditService)
-        if (this.opts.creditService && this.opts.userId && est.status !== "UNKNOWN" && estCostUsd > 0 && !reservedCredits) {
+        if (provider !== SPARK_GPU_PROVIDER && this.opts.creditService && this.opts.userId && est.status !== "UNKNOWN" && estCostUsd > 0 && !reservedCredits) {
           try {
             const quote = this.opts.creditService.quote({
               estimatedCostUsd: estCostUsd,
@@ -874,6 +952,10 @@ export class GenerationExecutionEngine {
           ServiceHealthMonitor.getInstance().recordOutcome(provider, { ok, latencyMs: providerLatencyMs });
         };
 
+        if (subResult.outcome === "NOT_SUBMITTED" && provider === SPARK_GPU_PROVIDER && subResult.error.retryability !== "DO_NOT_RETRY") {
+          execution = await this.checkpoint({...execution,status:"unknown_submission",error:subResult.error});
+          return this.resumeGpuExecution(execution,task,prepared);
+        }
         if (subResult.outcome === "NOT_SUBMITTED") {
           if (reservedCredits && this.opts.creditService && this.opts.userId) {
             await this.opts.creditService.release({
@@ -915,6 +997,10 @@ export class GenerationExecutionEngine {
           return { execution: await this.checkpoint(execution) };
         }
 
+        if (subResult.outcome === "UNKNOWN_SUBMISSION" && provider === SPARK_GPU_PROVIDER) {
+          execution = await this.checkpoint({...execution,status:"unknown_submission",error:subResult.error});
+          return this.resumeGpuExecution(execution,task,prepared);
+        }
         if (subResult.outcome === "UNKNOWN_SUBMISSION") {
           if (reservedCredits && this.opts.creditService && this.opts.userId) {
             await this.opts.creditService.markPendingUnknown({
@@ -989,6 +1075,7 @@ export class GenerationExecutionEngine {
           execution = await this.checkpoint(execution);
         }
 
+        if (provider === SPARK_GPU_PROVIDER) return this.resumeGpuExecution(execution,task,prepared);
         execution = applyTransition(execution, "running");
         let status = await adapter.getStatus(execution.providerJobId!);
         let normStatus = adapter.normalizeStatus

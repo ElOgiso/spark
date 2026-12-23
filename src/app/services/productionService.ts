@@ -530,7 +530,7 @@ export class ProductionService implements IProductionService {
       (bridge && !result?.videoUrl && !hasValidClips && report.execution && !report.execution.ok);
 
     // Review is the human surface: generation success → Ready for Review even when QC wants eyes.
-    const finalProdStatus = generationFailed
+    const finalProdStatus = result?.gpuPendingTaskId ? "Generating" : generationFailed
       ? "Failed"
       : isVideoSuccess || report.completed || report.phase === "awaiting_review"
         ? report.phase === "awaiting_review" && !isVideoSuccess
@@ -569,7 +569,7 @@ export class ProductionService implements IProductionService {
         production.mode ||
         "standard") as any,
       formatSettings: briefFromBridge.formatSettings || production.formatSettings,
-      lastError: generationFailed
+      lastError: generationFailed && !result?.gpuPendingTaskId
         ? report.summary ||
           briefFromBridge.lastError ||
           report.errors.join("; ") ||

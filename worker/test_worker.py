@@ -1,9 +1,10 @@
 import tempfile
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from worker import Client, validated, run_once, site_origin
-from supervisor import parse_usage, run_once as supervise_once, stop_and_verify, preflight
+from supervisor import parse_usage, run_once as supervise_once, stop_and_verify, preflight, cli_config, report_cleanup
 
 TOKEN="a"*64
 SAMPLE={"id":"a453f223-701c-4c02-b7b8-e223aa903690","prompt":"A woman moves",
@@ -50,6 +51,31 @@ class WorkerTests(unittest.TestCase):
 
 
 class SupervisorTests(unittest.TestCase):
+    def test_secure_wrapper_config(self):
+        env={"SPARK_COLAB_CLI_COMMAND_JSON":'["/path/to/python","/secure/wrapper.py"]',
+             "SPARK_COLAB_CLI_REQUIRES_UNLOCK":"true","SPARK_COLAB_VAULT_KEY":"opaque-test",
+             "SPARK_GPU_SUPERVISOR_TOKEN":"server-token","PATH":"/usr/bin"}
+        with patch.dict(os.environ,env,clear=True):
+            command,stdin,child_env=cli_config()
+        self.assertEqual(command,["/path/to/python","/secure/wrapper.py"])
+        self.assertEqual(stdin,"opaque-test\n")
+        self.assertNotIn("opaque-test",command)
+        self.assertEqual(child_env,{"PATH":"/usr/bin"})
+
+    def test_wrapper_without_unlock_fails_closed(self):
+        with patch.dict(os.environ,{"SPARK_COLAB_CLI_REQUIRES_UNLOCK":"true"},clear=True):
+            with self.assertRaises(RuntimeError): cli_config()
+
+    def test_usage_observation_does_not_invent_cost(self):
+        client=Mock()
+        with patch("supervisor.time.time",return_value=20):
+            report_cleanup(client,{"id":SAMPLE["id"],"balanceBefore":618.0,"startedAt":0},617.5)
+        args=client.action.call_args
+        self.assertEqual(args.args[0],"gpu_supervisor_report")
+        self.assertEqual(args.kwargs["balanceBefore"],618.0)
+        self.assertEqual(args.kwargs["balanceAfter"],617.5)
+        self.assertNotIn("usdAmount",args.kwargs)
+
     def test_usage(self):
         self.assertEqual(parse_usage("Current balance: 618.00 compute units\nActive assignments: 0"),(618,0))
         with self.assertRaises(RuntimeError): parse_usage("unknown")
@@ -62,7 +88,7 @@ class SupervisorTests(unittest.TestCase):
     def test_no_queue_does_not_execute_gpu(self):
         client=Mock()
         client.action.return_value={"job":None}
-        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight"), patch("supervisor.execute_job") as run:
+        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight",return_value=618.0), patch("supervisor.execute_job") as run:
             supervise_once(client,tmp,Path("worker.py"),"owner@example.com")
             run.assert_not_called()
 
@@ -70,7 +96,7 @@ class SupervisorTests(unittest.TestCase):
         client=Mock()
         client.url="https://private.example"
         client.action.return_value={"job":{"id":SAMPLE["id"],"token":TOKEN}}
-        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight"), patch("supervisor.execute_job",side_effect=RuntimeError("stopped")), patch("supervisor.stop_and_verify") as stop:
+        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight",return_value=618.0), patch("supervisor.execute_job",side_effect=RuntimeError("stopped")), patch("supervisor.stop_and_verify",return_value=617.1) as stop:
             with self.assertRaises(RuntimeError):
                 supervise_once(client,tmp,Path(__file__).with_name("worker.py"),"owner@example.com")
             stop.assert_called_once_with("spark-gpu-"+SAMPLE["id"])
@@ -81,7 +107,7 @@ class SupervisorTests(unittest.TestCase):
         client=Mock()
         client.url="https://private.example"
         client.action.return_value={"job":{"id":SAMPLE["id"],"token":TOKEN}}
-        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight"), patch("supervisor.execute_job",return_value=0), patch("supervisor.stop_and_verify",side_effect=RuntimeError("unknown cleanup")):
+        with tempfile.TemporaryDirectory() as tmp, patch("supervisor.verify_identity"), patch("supervisor.preflight",return_value=618.0), patch("supervisor.execute_job",return_value=0), patch("supervisor.stop_and_verify",side_effect=RuntimeError("unknown cleanup")):
             with self.assertRaises(RuntimeError):
                 supervise_once(client,tmp,Path(__file__).with_name("worker.py"),"owner@example.com")
             self.assertTrue((Path(tmp)/"active.json").exists())

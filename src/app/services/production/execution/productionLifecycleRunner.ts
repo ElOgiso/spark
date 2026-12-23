@@ -1,3 +1,4 @@
+import { isPendingGpuTask, GPU_PENDING_MESSAGE } from "./sparkGpuPending";
 /**
  * Phase 10 — End-to-end production lifecycle conductor.
  *
@@ -495,6 +496,11 @@ export async function runProductionLifecycle(
       deliverableReady: false,
       summary: "Cancelled during generation",
     });
+  }
+
+  if (execution.state === "running" && execution.tasks.some(isPendingGpuTask)) {
+    saveCheckpoint();
+    return buildReport({ ok: false, completed: false, deliverableReady: false, summary: GPU_PENDING_MESSAGE });
   }
 
   if (!execution.ok || execution.state === "failed") {

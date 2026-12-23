@@ -86,7 +86,8 @@ export function createLiveAssetExecuteAdapter(
     );
     const mediaOk = Boolean(bridge.assetResult.videoUrl || hasValidClips);
     const anyTaskFailed = bridge.tasks.some((t) => t.status === "failed" || t.reconciliationRequired);
-    const ok = mediaOk && !anyTaskFailed;
+    const gpuPending = Boolean(bridge.assetResult.gpuPendingTaskId);
+    const ok = mediaOk && !anyTaskFailed && !gpuPending;
     const now = new Date().toISOString();
     const dag = buildProductionDag(bridge.spec, bridge.tasks);
 
@@ -180,14 +181,14 @@ export function createLiveAssetExecuteAdapter(
 
     return {
       ok,
-      state: ok ? "completed" : "failed",
-      productionState: ok ? "completed" : "failed",
+      state: gpuPending ? "running" : ok ? "completed" : "failed",
+      productionState: gpuPending ? "running" : ok ? "completed" : "failed",
       spec: bridge.spec,
       tasks: bridge.tasks,
       executions,
       assets,
       dag,
-      errors: ok
+      errors: gpuPending || ok
         ? []
         : [
             bridge.production.lastError ||

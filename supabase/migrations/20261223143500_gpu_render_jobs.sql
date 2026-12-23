@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.gpu_render_jobs (
   reference_storage_path text NOT NULL,
   result_storage_path text,
   sha256 text,
+  cu_observation jsonb,
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','starting','running','verifying','review','failed','cancelled')),
   progress integer NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
   message text NOT NULL DEFAULT 'Waiting for authorized GPU supervisor',

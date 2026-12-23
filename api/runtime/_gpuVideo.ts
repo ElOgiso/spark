@@ -15,10 +15,10 @@ const MAX_VIDEO = 40 * 1024 * 1024;
 const TOKEN_TTL = 2 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA = /^[0-9a-f]{64}$/;
-const OWNER_ACTIONS = new Set(["gpu_provider_submit","gpu_provider_status","gpu_provider_cancel"]);
-const SUPERVISOR_ACTIONS = new Set(["gpu_supervisor_claim","gpu_supervisor_fail"]);
+const OWNER_ACTIONS = new Set(["gpu_provider_eligibility","gpu_provider_authorize","gpu_provider_submit","gpu_provider_status","gpu_provider_cancel"]);
+const SUPERVISOR_ACTIONS = new Set(["gpu_supervisor_claim","gpu_supervisor_fail","gpu_supervisor_report"]);
 const WORKER_ACTIONS = new Set(["gpu_worker_claim","gpu_worker_status","gpu_worker_complete"]);
-const JOB_FIELDS = "id,brand_id,production_id,status,progress,message,prompt,negative_prompt,seconds,seed,created_at,updated_at,reference_storage_path,result_storage_path,sha256";
+const JOB_FIELDS = "id,brand_id,production_id,status,progress,message,prompt,negative_prompt,seconds,seed,created_at,updated_at,reference_storage_path,result_storage_path,sha256,cu_observation";
 
 type Client = ReturnType<typeof createSparkSupabase>;
 type Job = Record<string, any>;
@@ -87,6 +87,11 @@ function scoped(client: Client, id: string, user: string, brand: string, product
 async function ownerRequest(req: VercelRequest,res: VercelResponse,action: string) {
   const user = await requireRuntimeUser(req,res);
   if (!user) return;
+  if (action === "gpu_provider_eligibility") {
+    const eligible=enabled() && user===ownerId();
+    return res.status(200).json({eligible,model:"ltx-2.3-experimental",maxSeconds:5,width:512,height:288,
+      ...(eligible ? {} : {reason:"Experimental GPU provider is not available for this account."})});
+  }
   if (!enabled() || user !== ownerId()) {
     return res.status(403).json({error:"GPU provider is not enabled for this account."});
   }
@@ -94,6 +99,11 @@ async function ownerRequest(req: VercelRequest,res: VercelResponse,action: strin
   const brand = checkedUuid(body.brandId), production = checkedUuid(body.productionId);
   const client = createSparkSupabase();
   await ownsProduction(client,user,brand,production);
+  if (action === "gpu_provider_authorize") {
+    // Authorization for the included-unit workflow is not a USD quote or confirmed quota.
+    // The independently authenticated supervisor must still verify current reserve and assignments.
+    return res.status(200).json({authorized:true,quota:"colab_compute_units",maxComputeUnits:10,noPaidFallback:true});
+  }
   if (action === "gpu_provider_submit") {
     const fields = checkedCreate(body,brand);
     const previous = await client.from("gpu_render_jobs").select(JOB_FIELDS).eq("owner_id",user).eq("request_id",fields.request_id).maybeSingle();
@@ -111,6 +121,13 @@ async function ownerRequest(req: VercelRequest,res: VercelResponse,action: strin
     }
     dbOkay(added.error);
     return res.status(201).json({job:await publicJob(client,added.data!)});
+  }
+  if (action === "gpu_provider_status" && body.requestId !== undefined && body.jobId === undefined) {
+    const requestId=checkedUuid(body.requestId);
+    const result=await client.from("gpu_render_jobs").select(JOB_FIELDS).eq("request_id",requestId).eq("owner_id",user).eq("brand_id",brand).eq("production_id",production).maybeSingle();
+    dbOkay(result.error);
+    if(!result.data) fail(404,"GPU job not found for this request.");
+    return res.status(200).json({job:await publicJob(client,result.data)});
   }
   const id = checkedUuid(body.jobId);
   const existing = await scoped(client,id,user,brand,production).maybeSingle();
@@ -170,6 +187,19 @@ async function supervisorRequest(req: VercelRequest,res: VercelResponse,action: 
     dbOkay(claimed.error);
     if(!claimed.data) return res.status(200).json({job:null});
     return res.status(200).json({job:{id:job.id,token:pairing,expiresAt:expiry}});
+  }
+  if(action==="gpu_supervisor_report") {
+    const id=checkedUuid(req.body.jobId);
+    const before=req.body.balanceBefore, after=req.body.balanceAfter, elapsed=req.body.elapsedSeconds;
+    if (![before,after].every(n=>typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=1_000_000)
+        || typeof elapsed!=="number"||!Number.isInteger(elapsed)||elapsed<0||elapsed>604800
+        || req.body.cleanupVerified!==true) fail(400,"Invalid compute-unit observation.");
+    const observation={balance_before:before,balance_after:after,observed_delta:after<=before?Math.round((before-after)*1000)/1000:null,
+      elapsed_seconds:elapsed,cleanup_verified:true,observed_at:now(),scope:"account_balance_observation",usd_amount:null,usd_status:"UNKNOWN"};
+    const saved=await client.from("gpu_render_jobs").update({cu_observation:observation,updated_at:now()})
+      .eq("id",id).eq("owner_id",ownerId()).is("cu_observation",null).select("id").maybeSingle();
+    dbOkay(saved.error);
+    return res.status(200).json({ok:true,changed:Boolean(saved.data)});
   }
   if(action==="gpu_supervisor_fail") {
     const id=checkedUuid(req.body.jobId);

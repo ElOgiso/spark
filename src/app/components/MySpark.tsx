@@ -1,6 +1,7 @@
 import { getModelsForProviderAndCapability } from "../services/runtime/modelCatalog";
 import { USER_MODE_COPY, AUTOMATION_USER_LABELS } from "../services/production/ui/userProductionExperience";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { probeGpuProviderEligibility } from "../services/runtime/serverProviderProbe";
 import { SparkSocialProfile } from "./SparkSocialProfile";
 import { useSpark } from "../state/SparkContext";
 import { TopBar } from "./TopBar";
@@ -107,6 +108,15 @@ export function MySpark({ onNavigate }: MySparkProps) {
     toggleStyle,
   } = useSpark() as any;
 
+  const [gpuEngineEligible, setGpuEngineEligible] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setGpuEngineEligible(false);
+    if (brand?.id) void probeGpuProviderEligibility().then((eligible) => {
+      if (active) setGpuEngineEligible(eligible);
+    });
+    return () => { active = false; };
+  }, [brand?.id]);
   const [showCharacterStudio, setShowCharacterStudio] = useState(false);
   const [showBrandControls, setShowBrandControls] = useState(false);
   const [showVoiceStudio, setShowVoiceStudio] = useState(false);
@@ -117,7 +127,7 @@ export function MySpark({ onNavigate }: MySparkProps) {
   const [showAddRule, setShowAddRule] = useState(false);
 
   const applyPreferredVideoAiPreference = (providerId: AIProviderId | "auto", modelId?: string) => {
-    if (!updateFormatSettings) return;
+    if (!updateFormatSettings || (providerId === "spark_gpu" && !gpuEngineEligible)) return;
     const { formatPatch, aiSettings: nextAi } = buildPreferredVideoAiPreferenceUpdate({
       providerId,
       modelId,
@@ -1539,6 +1549,8 @@ export function MySpark({ onNavigate }: MySparkProps) {
                           tag: "Seedance I2V / R2V",
                         },
                       ];
+                      if (gpuEngineEligible) videoModels.push({id:"spark_gpu",name:PROVIDER_VIDEO_CAPABILITIES.spark_gpu.displayName,lengths:"5s",maxSec:5,tag:"Private GPU · Native Audio"});
+
 
                       return (
                         <>

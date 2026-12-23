@@ -61,3 +61,20 @@ export async function probeServerProviders(): Promise<Record<string, boolean>> {
 if (typeof window !== "undefined") {
   probeServerProviders().catch(() => {});
 }
+
+
+// Owner eligibility is never cached in localStorage and is checked separately
+// from the public model catalog. Actual submit checks owner + units on server.
+export async function probeGpuProviderEligibility(): Promise<boolean> {
+  try {
+    const res = await runtimeFetch("/api/runtime/video", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({action:"gpu_provider_eligibility"}),
+    });
+    const result = res.ok ? await res.json() : null;
+    const eligible = result?.eligible === true && result?.model === "ltx-2.3-experimental" && result?.maxSeconds === 5 && result?.width === 512 && result?.height === 288;
+    return eligible;
+  } catch {
+    return false;
+  }
+}

@@ -454,6 +454,31 @@ describe("shared generation task selection", () => {
     assert.ok(task.completedOutput, "saved input checkpoint remains intact");
   });
 
+  it("GPU pending keeps the production generating and allows only reconciliation of the same task", async () => {
+    const spec = makeTinySpec();
+    const tasks = planGenerationTasks(spec);
+    const gpu = tasks.find(task => task.kind === "video")!;
+    Object.assign(gpu, { status:"running", selectedProvider:"spark_gpu", selectedModel:"ltx-2.3-experimental", reconciliationRequired:true });
+    const production = { id:spec.project.id, reasoning:{ productionSpec:attachGenerationTasksToSpec(spec,tasks) } } as Production;
+    const generate = mock.method(ProductionAssetService, "generateAssets", async (params:any) => {
+      const pending = params.tasks.find((t:GenerationTask) => t.id === gpu.id)!;
+      assert.equal(pending.reconciliationRequired,true);
+      assert.equal(pending.status,"running");
+      return { brief:params.brief, scenes:[], productionScenes:[], gpuPendingTaskId:gpu.id };
+    });
+    try {
+      await assert.rejects(executeProductionViaAssetBridge({production,brand:{id:"brand_1"} as any,forceRegenerate:true}), /GPU render is still pending/);
+      const resumed = await executeProductionViaAssetBridge({production,brand:{id:"brand_1"} as any,logger:()=>{}});
+      assert.equal(resumed.production.status,"Generating");
+      assert.equal(resumed.production.lastError,undefined);
+      assert.equal(resumed.assetResult.gpuPendingTaskId,gpu.id);
+      const pendingAgain = resumed.tasks.find(t=>t.id===gpu.id)!;
+      assert.equal(pendingAgain.status,"running");assert.equal(pendingAgain.reconciliationRequired,true);
+      assert.equal(resumed.tasks.some(t=>t.status==="failed"),false);
+      assert.equal(generate.mock.callCount(),1);
+    } finally {generate.mock.restore();}
+  });
+
   it("preserves unresolved tasks and their reconciliation flag when media projection has no output", () => {
     const spec = makeTinySpec();
     spec.audio.hasNarration = true;

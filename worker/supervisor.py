@@ -7,6 +7,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,7 +15,19 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 SESSION_PREFIX = "spark-gpu-"
 DEPS = ["diffusers==0.43.0", "transformers==5.24.1", "accelerate==1.16.0",
         "bitsandbytes==0.51.0", "av==19.1.0", "Pillow", "requests"]
-CLI = "colab"
+def cli_config():
+    raw=os.environ.get("SPARK_COLAB_CLI_COMMAND_JSON",'["colab"]')
+    command=json.loads(raw)
+    if not isinstance(command,list) or not command or any(not isinstance(a,str) or not a or "\x00" in a for a in command):
+        raise ValueError("Configured Colab CLI must be a JSON command vector.")
+    unlock=os.environ.get("SPARK_COLAB_VAULT_KEY","")
+    if os.environ.get("SPARK_COLAB_CLI_REQUIRES_UNLOCK")=="true" and not unlock:
+        raise RuntimeError("Secure Colab wrapper unlock is missing.")
+    if unlock and ("\n" in unlock or "\r" in unlock):
+        raise ValueError("Invalid Colab wrapper unlock.")
+    # No secrets in CLI arguments or inherited environment, only a single private stdin line.
+    env={k:v for k,v in os.environ.items() if not k.startswith("SPARK_") and k not in {"SUPABASE_SERVICE_ROLE_KEY","OAI_SITES_AUTHORIZATION"}}
+    return command,unlock+"\n" if unlock else "",env
 
 
 def parse_usage(output):
@@ -26,8 +39,9 @@ def parse_usage(output):
 
 
 def cli(*args, timeout=90, check=True):
-    return subprocess.run([CLI, *args], stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=timeout, check=check)
+    command,stdin,env=cli_config()
+    return subprocess.run([*command,*args],input=stdin,env=env,
+                          capture_output=True,text=True,timeout=timeout,check=check)
 
 
 def verify_identity(expected):
@@ -53,9 +67,10 @@ def stop_and_verify(session):
     # colab run usually stops itself; named stop also covers interruptions and failures.
     cli("stop", "-s", session, check=False)
     # Account-level assignment count catches even untracked/orphaned runtimes.
-    _, assignments = parse_usage(cli("usage").stdout)
+    balance, assignments = parse_usage(cli("usage").stdout)
     if assignments != 0:
         raise RuntimeError("Could not verify zero Colab assignments. Inspect the runtime before retrying.")
+    return balance
 
 
 def origin(value):
@@ -112,13 +127,31 @@ def render_script(worker_path, site, job_token, output_dir):
     return Path(filename)
 
 
-def execute_job(session_name, script, timeout):
-    # Hard local wall-clock cap in addition to the official CLI idle timeout.
-    proc = subprocess.Popen([CLI,"run","--gpu","L4","-s",session_name,"--timeout","600",str(script)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True)
+def execute_job(session_name, script, timeout, balance_before, reserve, max_units):
+    # Hard local wall-clock cap in addition to official CLI idle timeout.
+    # Account CU observations can lag; they are a best-effort stop threshold, not an exact spending guarantee.
+    command,stdin,env=cli_config()
+    proc = subprocess.Popen([*command,"run","--gpu","L4","-s",session_name,"--timeout","600",str(script)],
+                            stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,start_new_session=True,text=True,env=env)
+    started=time.monotonic()
     try:
-        return proc.wait(timeout=timeout)
+        assert proc.stdin is not None
+        if stdin:
+            proc.stdin.write(stdin)
+        proc.stdin.close()
+        while True:
+            remaining=timeout-(time.monotonic()-started)
+            if remaining<=0:
+                raise TimeoutError("GPU wall-clock limit reached.")
+            try:
+                return proc.wait(timeout=min(60,remaining))
+            except subprocess.TimeoutExpired:
+                if time.monotonic()-started>=timeout:
+                    raise TimeoutError("GPU wall-clock limit reached.")
+                balance,assignments=parse_usage(cli("usage",timeout=30).stdout)
+                if assignments>1 or balance<reserve or balance_before-balance>=max_units:
+                    raise RuntimeError("Compute entitlement or observation threshold reached; stopping.")
     except BaseException:
         if proc.poll() is None:
             os.killpg(proc.pid,signal.SIGTERM)
@@ -130,7 +163,16 @@ def execute_job(session_name, script, timeout):
         raise
 
 
-def run_once(client, state_dir, worker_path, expected_account, min_units=10, wall_seconds=1800):
+def report_cleanup(client, prior, balance_after):
+    if "balanceBefore" not in prior or "startedAt" not in prior:
+        raise RuntimeError("Missing compute baseline; cleanup verified but cost observation unavailable.")
+    elapsed=max(0,int(time.time()-prior["startedAt"]))
+    client.action("gpu_supervisor_report",jobId=prior["id"],balanceBefore=prior["balanceBefore"],
+                  balanceAfter=balance_after,elapsedSeconds=elapsed,cleanupVerified=True)
+
+def run_once(client, state_dir, worker_path, expected_account, min_units=10, wall_seconds=1800, max_units=10):
+    if not (1<=min_units<=10000) or not (0.1<=max_units<=10) or not (60<=wall_seconds<=3600):
+        raise ValueError("Unsafe supervisor limits.")
     state_dir=Path(state_dir)
     state_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
     if state_dir.stat().st_mode & 0o077:
@@ -143,14 +185,15 @@ def run_once(client, state_dir, worker_path, expected_account, min_units=10, wal
             prior=json.loads(state.read_text())
             if not UUID.fullmatch(prior["id"]) or prior["session"]!=SESSION_PREFIX+prior["id"]:
                 raise RuntimeError("Invalid recovery state; manual reconciliation required.")
-            stop_and_verify(prior["session"])
+            balance_after=stop_and_verify(prior["session"])
+            report_cleanup(client,prior,balance_after)
             client.action("gpu_supervisor_fail",jobId=prior["id"])
             for script in state_dir.glob("spark-job-*.py"):
                 script.unlink()
             state.unlink()
             print("Previous interrupted job reconciled; no replacement GPU allocated.")
             return
-        preflight(min_units)
+        balance_before=preflight(min_units+max_units)
         job=client.action("gpu_supervisor_claim").get("job")
         if job is None:
             print("No queued production job; GPU not allocated.")
@@ -160,14 +203,17 @@ def run_once(client, state_dir, worker_path, expected_account, min_units=10, wal
         if not UUID.fullmatch(job_id) or not re.fullmatch(r"[0-9a-f]{64}",token):
             raise RuntimeError("Invalid job lease.")
         session_name=SESSION_PREFIX+job_id
-        state_write(state,{"id":job_id,"session":session_name})
+        prior={"id":job_id,"session":session_name,"balanceBefore":balance_before,"startedAt":time.time()}
+        state_write(state,prior)
         script=None
         try:
             # Recheck allocation entitlement immediately before starting.
             verify_identity(expected_account)
-            preflight(min_units)
+            balance_before=preflight(min_units+max_units)
+            prior.update(balanceBefore=balance_before,startedAt=time.time())
+            state_write(state,prior)
             script=render_script(Path(worker_path),client.url,token,state_dir)
-            result=execute_job(session_name,script,wall_seconds)
+            result=execute_job(session_name,script,wall_seconds,balance_before,min_units,max_units)
             if result:
                 raise RuntimeError("Colab job exited unsuccessfully.")
         finally:
@@ -175,7 +221,8 @@ def run_once(client, state_dir, worker_path, expected_account, min_units=10, wal
                 script.unlink(missing_ok=True)
             # Do not clear recovery state until actual assignment absence is confirmed.
             verify_identity(expected_account)
-            stop_and_verify(session_name)
+            balance_after=stop_and_verify(session_name)
+            report_cleanup(client,prior,balance_after)
             # No-op on completed review/cancelled jobs; otherwise records failed rather than pretending success.
             client.action("gpu_supervisor_fail",jobId=job_id)
             state.unlink()
@@ -187,15 +234,16 @@ def main():
     parser.add_argument("--state-dir",required=True)
     parser.add_argument("--min-units",type=float,default=10)
     parser.add_argument("--wall-seconds",type=int,default=1800)
+    parser.add_argument("--max-units",type=float,default=10)
     args=parser.parse_args()
     if os.environ.get("SPARK_GPU_SUPERVISOR_ENABLED")!="true":
         raise SystemExit("GPU supervisor disabled (staging default).")
-    if args.min_units<1 or args.wall_seconds<60 or args.wall_seconds>3600:
+    if not (1<=args.min_units<=10000) or not (0.1<=args.max_units<=10) or args.wall_seconds<60 or args.wall_seconds>3600:
         raise SystemExit("Unsafe supervisor limits.")
     # Convert SIGTERM to cleanup-path exception.
     signal.signal(signal.SIGTERM,lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     client=SupervisorClient(os.environ["SPARK_SITE_URL"],os.environ["SPARK_GPU_SUPERVISOR_TOKEN"])
-    run_once(client,args.state_dir,Path(__file__).with_name("worker.py"),os.environ["SPARK_COLAB_ACCOUNT_EMAIL"],args.min_units,args.wall_seconds)
+    run_once(client,args.state_dir,Path(__file__).with_name("worker.py"),os.environ["SPARK_COLAB_ACCOUNT_EMAIL"],args.min_units,args.wall_seconds,args.max_units)
 
 
 if __name__=="__main__":

@@ -1,6 +1,7 @@
 import { getModelsForProviderAndCapability } from "../../services/runtime/modelCatalog";
 import { USER_MODE_COPY, AUTOMATION_USER_LABELS } from "../../services/production/ui/userProductionExperience";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { probeGpuProviderEligibility } from "../../services/runtime/serverProviderProbe";
 import { SparkSocialProfile } from "../SparkSocialProfile";
 import { useSpark } from "../../state/SparkContext";
 import { CharacterSheetLightbox } from "../onboarding/CharacterSheetLightbox";
@@ -104,13 +105,22 @@ export function MobileMySpark({ onNavigate }: MobileMySparkProps = {}) {
   const [isPurposeExpanded, setIsPurposeExpanded] = useState(false);
   const [showBrandControls, setShowBrandControls] = useState(false);
   const [showSheetLightbox, setShowSheetLightbox] = useState(false);
+  const [gpuEngineEligible, setGpuEngineEligible] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setGpuEngineEligible(false);
+    if (brand?.id) void probeGpuProviderEligibility().then((eligible) => {
+      if (active) setGpuEngineEligible(eligible);
+    });
+    return () => { active = false; };
+  }, [brand?.id]);
   const [showCharacterStudio, setShowCharacterStudio] = useState(false);
   const [showVoiceStudio, setShowVoiceStudio] = useState(false);
   const [showLocationPlateStudio, setShowLocationPlateStudio] = useState(false);
   const [showSupportCharacterModal, setShowSupportCharacterModal] = useState(false);
 
   const applyPreferredVideoAiPreference = (providerId: AIProviderId | "auto", modelId?: string) => {
-    if (!updateFormatSettings) return;
+    if (!updateFormatSettings || (providerId === "spark_gpu" && !gpuEngineEligible)) return;
     const { formatPatch, aiSettings: nextAi } = buildPreferredVideoAiPreferenceUpdate({
       providerId,
       modelId,
@@ -1151,6 +1161,8 @@ export function MobileMySpark({ onNavigate }: MobileMySparkProps = {}) {
                     maxSec: PROVIDER_VIDEO_CAPABILITIES.higgsfield.maxNativeSec,
                   },
                 ];
+                if (gpuEngineEligible) videoModels.push({id:"spark_gpu",name:PROVIDER_VIDEO_CAPABILITIES.spark_gpu.displayName,lengths:"5s",maxSec:5});
+
 
                 return (
                   <>

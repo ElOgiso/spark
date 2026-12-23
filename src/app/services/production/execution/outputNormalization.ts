@@ -133,7 +133,7 @@ export async function persistNormalizedOutput(params: {
     assetType: mediaTypeToAssetType(output.mediaType, task.kind),
     provider: execution.provider,
     storageBucket: "Spark",
-    storagePath: `${execution.productionId}/tasks/${task.id}/${execution.attempt}`,
+    storagePath: execution.provider === "spark_gpu" && typeof output.metadata?.resultStoragePath === "string" ? output.metadata.resultStoragePath : `${execution.productionId}/tasks/${task.id}/${execution.attempt}`,
     publicUrl: url,
     mimeType: output.mimeType,
     duration: output.durationSec != null ? `${output.durationSec}s` : undefined,

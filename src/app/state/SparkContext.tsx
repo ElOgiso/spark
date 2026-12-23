@@ -982,6 +982,40 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  // Reopen only the same persisted, owner-scoped GPU jobs. This never starts
+  // production or submits new provider work; the normal lifecycle remains authoritative.
+  useEffect(() => {
+    if (!currentUserId || !activeBrandId || !auth.session || auth.brand?.owner_id !== currentUserId ||
+        workspaceLoad.status !== "ready" || workspaceLoad.brandId !== activeBrandId) return;
+    let disposed = false;
+    let busy = false;
+    const inScope = () => !disposed && getBrandWorkspaceId() === activeBrandId;
+    const reconcile = async () => {
+      if (busy || !inScope() || (typeof document !== "undefined" && document.hidden)) return;
+      busy = true;
+      try {
+        const {hasPendingGpuProduction,reconcilePendingGpuProduction} = await import("../services/production/execution/reconcilePendingGpuProduction");
+        for (const production of stateRef.current.productions || []) {
+          if (!inScope() || isProductionTombstoned(production.id) || activeGenerationControllers.current.has(production.id) ||
+              !ProductionGenerationGuard.isEnabled(activeBrandId) || !hasPendingGpuProduction(production,activeBrandId)) continue;
+          const recovered = await reconcilePendingGpuProduction(production,{brandId:activeBrandId,userId:currentUserId});
+          if (!recovered || !inScope() || isProductionTombstoned(production.id) || activeGenerationControllers.current.has(production.id) ||
+              stateRef.current.productions.find((p:any)=>p.id===production.id)!==production) continue;
+          // Keep the existing production object and receipt/publish fields; update only the recovered candidate.
+          await persistProductionUpdate(production.id,recovered);
+          if (!inScope()) continue;
+          setState((prev:any)=>({...prev,productions:prev.productions.map((p:any)=>p===production?recovered:p)}));
+        }
+      } catch {
+        // The durable checkpoint remains pending; no new generation is attempted on error.
+      } finally {busy=false}
+    };
+    void reconcile();
+    const timer=setInterval(()=>void reconcile(),30000);
+    if(typeof document!=="undefined") document.addEventListener("visibilitychange",reconcile);
+    return ()=>{disposed=true;clearInterval(timer);if(typeof document!=="undefined")document.removeEventListener("visibilitychange",reconcile)};
+  },[currentUserId,activeBrandId,auth.brand?.owner_id,auth.session,workspaceLoad.status,workspaceLoad.brandId]);
+
   useEffect(() => {
     const onAccountConnected = (ev: Event) => {
       const detail = (ev as CustomEvent).detail || {};

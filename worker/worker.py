@@ -197,6 +197,8 @@ def render(client, job, directory):
     from diffusers.utils import encode_video
     if not torch.cuda.is_available():
         raise RuntimeError("No CUDA GPU is available. Select an L4 GPU runtime before trying again.")
+    if not re.search(r"\bL4\b", torch.cuda.get_device_name(0), re.I):
+        raise RuntimeError("The verified profile requires an actual NVIDIA L4 GPU; refusing alternate hardware.")
     Image.MAX_IMAGE_PIXELS = 16_000_000
     conditions = None
     if asset_id:

@@ -153,6 +153,17 @@ export const PROVIDER_VIDEO_CAPABILITIES: Record<ConcreteAIProviderId, ProviderV
     maxMultimodalReferences: 0,
     notes: "Voiceover & Audio Narration only",
   },
+  spark_gpu: {
+    providerId: "spark_gpu",
+    displayName: "Spark GPU / LTX-2.3",
+    logoName: "auto",
+    allowedDurationsSec: [5],
+    maxNativeSec: 5,
+    supportsImageRefs: true,
+    supportsNativeAudio: true,
+    maxMultimodalReferences: 1,
+    notes: "Owner-only experimental LTX-2.3; 512x288, 16:9, first-frame reference, native audio. Included compute units; no automatic paid fallback.",
+  },
 };
 
 /**
@@ -264,6 +275,17 @@ export const PROVIDER_CAPABILITY_MAP: Record<ConcreteAIProviderId, ProviderCapab
     maxMultimodalReferences: PROVIDER_VIDEO_CAPABILITIES.higgsfield.maxMultimodalReferences,
     notes: "Higgsfield Seedance 2.5 (4–30s) / 2.0 (4–15s) I2V/R2V with audio",
   },
+  spark_gpu: {
+    providerId: "spark_gpu",
+    displayName: "Spark GPU / LTX-2.3",
+    capabilities: ["Video Generation"],
+    maxVideoDurationSec: 5,
+    allowedDurationsSec: [5],
+    supportsImageRefs: true,
+    supportsNativeAudio: true,
+    maxMultimodalReferences: 1,
+    notes: PROVIDER_VIDEO_CAPABILITIES.spark_gpu.notes,
+  },
 };
 
 /**
@@ -313,6 +335,7 @@ export function resolveAllowedDurationsSec(providerId?: string, modelId?: string
     for (let i = 4; i <= 15; i++) res.push(i);
     return res;
   }
+  if (p === "spark_gpu") return [5];
   if (p === "kling") return [5, 10];
   if (p === "runway") return [5, 10];
   if (p === "luma") return [5, 9];
@@ -400,6 +423,21 @@ export function resolveActiveVideoProvider(params?: {
   const pinnedVideoProvider = preferredVideoProvider && preferredVideoProvider !== "auto"
     ? preferredVideoProvider
     : userConfig?.videoGeneration;
+
+  // An explicit owner GPU selection must fail closed at execution if disabled.
+  // Never turn it into another provider (and potentially spend paid credits).
+  if (pinnedVideoProvider === "spark_gpu") {
+    const profile = PROVIDER_CAPABILITY_MAP.spark_gpu;
+    return {
+      providerId: "spark_gpu",
+      maxVideoDurationSec: 5,
+      allowedDurationsSec: [5],
+      supportsImageRefs: true,
+      supportsNativeAudio: true,
+      profile,
+      videoCapability: PROVIDER_VIDEO_CAPABILITIES.spark_gpu,
+    };
+  }
 
   // 1. If user pinned a specific video provider, verify capability & key
   if (pinnedVideoProvider && pinnedVideoProvider !== "auto") {

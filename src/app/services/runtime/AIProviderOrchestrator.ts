@@ -1615,6 +1615,10 @@ export class AIProviderOrchestrator {
    * Main Execution Entry Point with Dynamic Retry, Streaming Thinking & Automatic Failover
    */
   static async execute(options: AIExecutionOptions): Promise<string> {
+    if (options.preferredProvider === "spark_gpu") {
+      throw new Error("Spark GPU is available only through the owner-authorized durable production video path; no fallback is allowed.");
+    }
+
     this.initialize();
 
     const capability = options.capability || "Chat";

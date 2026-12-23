@@ -31,6 +31,17 @@ export class CostEngine {
    * Calculates the expected provider cost based on request configuration and pricing registry rules.
    */
   static estimateCost(req: CostEstimationRequest): CostEstimate {
+    if (req.providerId.toLowerCase() === "spark_gpu") {
+      return {
+        providerId: req.providerId, modelId: req.modelId, modality: req.modality,
+        currency: "USD", amount: null, unit: "per_generation", quantity: 1,
+        status: "UNKNOWN", pricingVersion: "colab-included-units-unpriced",
+        pricingSource: {
+          source: "Colab account compute-unit observation", sourceType: "UNKNOWN", confidence: 0,
+          notes: "Included compute-unit consumption is not a verified USD quote.",
+        },
+      };
+    }
     const rule = PricingRegistry.getPricingRule(req.providerId, req.modelId);
 
     if (!rule) {
@@ -61,6 +72,27 @@ export class CostEngine {
    * Derives actual provider cost based on reported usage and execution outcome.
    */
   static calculateActualCost(req: ActualCostCalculationRequest): ActualProviderCost {
+    // Included Colab units are a scarce compute entitlement, not authoritative USD pricing.
+    // A failed render may consume units before the worker reports media, so absent usage is not proof of zero.
+    if (req.providerId.toLowerCase() === "spark_gpu") {
+      return {
+        providerId: req.providerId,
+        modelId: req.modelId,
+        modality: req.modality,
+        currency: "USD",
+        amount: null,
+        status: "UNKNOWN",
+        pricingVersion: "colab-included-units-unpriced",
+        pricingSource: {
+          source: "Colab account compute-unit observation",
+          sourceType: "UNKNOWN",
+          confidence: 0,
+          notes: "Observed included compute units are tracked separately; no verified per-job USD rate exists.",
+        },
+        usage: req.usage,
+        estimateId: req.estimateId,
+      };
+    }
     // Unknown or timeout submission: preserve fail-safe unknown status.
     // Provider might have billed, so amount cannot safely be assumed $0.00.
     if (req.submissionState === "timeout" || req.submissionState === "unknown") {

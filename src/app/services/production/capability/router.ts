@@ -324,7 +324,7 @@ function scoreCandidate(
         includeAudio: req.output?.requiresNativeAudio || req.audio?.required,
       });
       const budgetEval = CostEngine.evaluateBudget(costEstimate, maxBudget);
-      if (!budgetEval.approved && budgetEval.reason === "EXCEEDS_BUDGET") {
+      if (!budgetEval.approved && (budgetEval.reason === "EXCEEDS_BUDGET" || (c.providerId === "spark_gpu" && budgetEval.reason === "UNKNOWN_COST"))) {
         return {
           breakdown: {
             capabilityFit: 0,

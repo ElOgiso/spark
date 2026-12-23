@@ -140,7 +140,7 @@ export function prepareTaskInputs(params: {
     negativePrompt: shot?.compiledNegativePrompt,
     aspectRatio: task.outputRequirements?.aspectRatio || shot?.aspectRatio || String(spec.project.aspectRatio),
     durationSec: task.outputRequirements?.durationSec ?? shot?.durationSec ?? (task.kind === "voice" ? undefined : task.kind === "merge" ? spec.project.targetDurationSec : 5),
-    resolution: task.outputRequirements?.resolutionClass || shot?.resolution,
+    resolution: provider === "spark_gpu" ? shot?.resolution : task.outputRequirements?.resolutionClass || shot?.resolution,
     model: task.selectedModel || shot?.model,
     provider,
   };

@@ -1,3 +1,4 @@
+import { isPendingGpuTask, GPU_PENDING_MESSAGE } from "./sparkGpuPending";
 /**
  * Phase 2 — Production Execution Bridge
  *
@@ -282,6 +283,7 @@ export function projectAssetsOntoSpec(params: {
   logger: BridgeLogger;
 }): { spec: ProductionSpec; tasks: GenerationTask[] } {
   const { assetResult, productionId, logger } = params;
+  const gpuPending = Boolean(assetResult.gpuPendingTaskId);
   let tasks = params.tasks.map((t) => ({ ...t }));
   const panels = panelByShotId(assetResult.productionScenes || assetResult.brief.storyboard);
   const hasValidClips = Boolean(
@@ -313,7 +315,7 @@ export function projectAssetsOntoSpec(params: {
           keyframeTask.status = "succeeded";
           keyframeTask.productionAssetId = (sourceVideo ? videoAssetId : sourceImageAssetId) || keyframeTask.productionAssetId;
           keyframeTask.lastError = undefined;
-        } else if (shotFailed || (!imageUrl && !masterOk)) {
+        } else if (!gpuPending && (shotFailed || (!imageUrl && !masterOk))) {
           keyframeTask.status = "failed";
           keyframeTask.lastError = panel?.lastError || "Keyframe generation produced no image";
         }
@@ -334,8 +336,8 @@ export function projectAssetsOntoSpec(params: {
           videoTask.productionAssetId = videoAssetId || videoTask.productionAssetId;
           videoTask.lastError = undefined;
         } else {
-          videoTask.status = "failed";
-          videoTask.lastError = panel?.lastError || "Video generation produced no mediaUrl";
+          videoTask.status = gpuPending ? "queued" : "failed";
+          videoTask.lastError = gpuPending ? undefined : panel?.lastError || "Video generation produced no mediaUrl";
         }
         logger({
           at: new Date().toISOString(),
@@ -397,8 +399,8 @@ export function projectAssetsOntoSpec(params: {
       } else if (masterOk || mediaOk) {
         task.status = "skipped";
       } else {
-        task.status = "failed";
-        task.lastError = task.lastError || "Voice asset missing";
+        task.status = gpuPending ? "queued" : "failed";
+        task.lastError = gpuPending ? undefined : task.lastError || "Voice asset missing";
       }
     }
     if (task.kind === "merge") {
@@ -410,12 +412,13 @@ export function projectAssetsOntoSpec(params: {
         task.status = "skipped";
         task.lastError = (assetResult.brief as any)?.assemblyError || "Master video assembly pending (individual scene clips generated and persisted)";
       } else {
-        task.status = "failed";
-        task.lastError = task.lastError || "Master video missing";
+        task.status = gpuPending ? "queued" : "failed";
+        task.lastError = gpuPending ? undefined : task.lastError || "Master video missing";
       }
     }
   }
 
+  if (gpuPending) tasks = tasks.map(t => t.status === "running" && !t.reconciliationRequired ? {...t,status:"queued"} : t);
   tasks = applyTaskDependencyFailures(tasks);
   for (const task of tasks) {
     if (task.status !== "succeeded" || !task.completedOutput) continue;
@@ -437,7 +440,7 @@ export function projectAssetsOntoSpec(params: {
       scenes: nextScenes,
       project: {
         ...params.spec.project,
-        status: mediaOk ? "generating" : "failed",
+        status: gpuPending || mediaOk ? "generating" : "failed",
         updatedAt: new Date().toISOString(),
       },
     }, tasks),
@@ -461,15 +464,17 @@ export async function executeProductionViaAssetBridge(
 
   let spec = resolveProductionSpec(params.production, params.brand, params.character);
   const ensured = ensureGenerationTasks(spec);
-  const unresolved = ensured.tasks.filter(task => task.status === "running" || task.reconciliationRequired);
+  const unresolved = ensured.tasks.filter(task => (task.status === "running" || task.reconciliationRequired) && !isPendingGpuTask(task));
+  const resumingGpu = ensured.tasks.some(isPendingGpuTask);
   if (unresolved.length) {
     throw new Error(`Generation requires reconciliation before resubmission: ${unresolved.map(task => task.id).join(", ")}`);
   }
   spec = ensured.spec;
+  if(resumingGpu && params.forceRegenerate) throw new Error("GPU render is still pending. Reconcile the existing job before regenerating.");
   let tasks: GenerationTask[] = ensured.tasks.map((t) => ({
     ...t,
     completedOutput: params.forceRegenerate ? undefined : t.completedOutput,
-    status: (!params.forceRegenerate && t.status === "succeeded" ? "succeeded" : t.status === "blocked" ? "blocked" : "queued") as GenerationTask["status"],
+    status: (isPendingGpuTask(t) ? "running" : !params.forceRegenerate && t.status === "succeeded" ? "succeeded" : t.status === "blocked" ? "blocked" : "queued") as GenerationTask["status"],
   }));
 
   logger({
@@ -560,7 +565,7 @@ export async function executeProductionViaAssetBridge(
   const masterOk = Boolean(assetResult.videoUrl);
   const mediaOk = Boolean(masterOk || hasValidClips);
   const anyTaskFailed = tasks.some((t) => t.status === "failed" || t.reconciliationRequired);
-  const finalStatus = mediaOk && !anyTaskFailed ? "Ready for Review" : "Failed";
+  const finalStatus = assetResult.gpuPendingTaskId ? "Generating" : mediaOk && !anyTaskFailed ? "Ready for Review" : "Failed";
 
   const updatedProduction: Production = {
     ...params.production,
@@ -599,7 +604,7 @@ export async function executeProductionViaAssetBridge(
       params.production.mode ||
       String(spec.project.productionMode || "standard"),
     formatSettings: assetResult.brief.formatSettings || params.production.formatSettings,
-    lastError: mediaOk
+    lastError: assetResult.gpuPendingTaskId || mediaOk
       ? undefined
       : assetResult.brief.lastError || "Master video missing after Spec-driven generation",
     reasoning: {
@@ -627,8 +632,8 @@ export async function executeProductionViaAssetBridge(
   logger({
     at: new Date().toISOString(),
     productionId,
-    status: masterOk ? "bridge_complete" : "bridge_failed",
-    error: masterOk ? undefined : updatedProduction.lastError,
+    status: assetResult.gpuPendingTaskId ? "bridge_gpu_pending" : masterOk ? "bridge_complete" : "bridge_failed",
+    error: assetResult.gpuPendingTaskId || masterOk ? undefined : updatedProduction.lastError,
   });
 
   return {
