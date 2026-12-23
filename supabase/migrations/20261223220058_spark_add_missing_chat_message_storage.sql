@@ -1,3 +1,42 @@
+-- Add only the missing canonical message store; never overwrite existing data.
+-- Existing conversation sessions and brands are the authoritative owner boundaries.
+CREATE TABLE public.executive_conversation_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES public.brands(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES public.conversation_sessions(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL CHECK (sender IN ('user','director')),
+  text TEXT NOT NULL CHECK (length(trim(text)) BETWEEN 1 AND 50000),
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata)='object'),
+  provider TEXT,
+  model TEXT,
+  token_count INTEGER CHECK (token_count IS NULL OR token_count >= 0),
+  api_version TEXT,
+  role TEXT,
+  department TEXT,
+  importance TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_executive_conversation_messages_owner_session ON public.executive_conversation_messages(brand_id,session_id,created_at,id);
+ALTER TABLE public.executive_conversation_messages ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.executive_conversation_messages FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT,DELETE ON public.executive_conversation_messages TO authenticated;
+GRANT ALL ON public.executive_conversation_messages TO service_role;
+
+CREATE POLICY spark_messages_owner_select ON public.executive_conversation_messages FOR SELECT TO authenticated
+USING (
+  EXISTS (SELECT 1 FROM public.brands b WHERE b.id=executive_conversation_messages.brand_id AND b.owner_id=(SELECT auth.uid()))
+  AND EXISTS (SELECT 1 FROM public.conversation_sessions s WHERE s.id=executive_conversation_messages.session_id AND s.brand_id=executive_conversation_messages.brand_id::text AND s.user_id=(SELECT auth.uid()) AND NOT COALESCE(s.is_archived,false))
+);
+CREATE POLICY spark_messages_owner_insert ON public.executive_conversation_messages FOR INSERT TO authenticated
+WITH CHECK (
+  EXISTS (SELECT 1 FROM public.brands b WHERE b.id=executive_conversation_messages.brand_id AND b.owner_id=(SELECT auth.uid()))
+  AND EXISTS (SELECT 1 FROM public.conversation_sessions s WHERE s.id=executive_conversation_messages.session_id AND s.brand_id=executive_conversation_messages.brand_id::text AND s.user_id=(SELECT auth.uid()) AND NOT COALESCE(s.is_archived,false))
+);
+CREATE POLICY spark_messages_owner_delete ON public.executive_conversation_messages FOR DELETE TO authenticated
+USING (
+  EXISTS (SELECT 1 FROM public.brands b WHERE b.id=executive_conversation_messages.brand_id AND b.owner_id=(SELECT auth.uid()))
+  AND EXISTS (SELECT 1 FROM public.conversation_sessions s WHERE s.id=executive_conversation_messages.session_id AND s.brand_id=executive_conversation_messages.brand_id::text AND s.user_id=(SELECT auth.uid()))
+);
 -- Staged only. Canonical existing conversation tables; no alternate message store.
 -- Keep existing RLS and grants intact. Abort migration if this deployment has no message RLS.
 DO $$ BEGIN
