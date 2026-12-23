@@ -1,10 +1,10 @@
-export type HealthStatus = 'healthy' | 'degraded' | 'error' | 'disabled';
+export type HealthStatus = 'healthy' | 'degraded' | 'error' | 'disabled' | 'unknown';
 
 export interface HealthMetrics {
   status: HealthStatus;
-  latencyMs: number;
-  errorRate: number;
-  lastCheck: string;
+  latencyMs?: number;
+  errorRate?: number;
+  lastCheck?: string;
 }
 
 export class ServiceHealthMonitor {
@@ -22,18 +22,28 @@ export class ServiceHealthMonitor {
 
   /** True only after a real execution outcome or an explicit setMetrics call. */
   hasObservation(id: string): boolean {
-    return this.observedIds.has(id);
+    return this.getMetrics(id).status === "disabled" || (this.observedIds.has(id) && this.getMetrics(id).status !== "unknown");
   }
 
   getMetrics(id: string): HealthMetrics {
-    return (
-      this.metricsMap.get(id) || {
-        status: 'healthy',
-        latencyMs: 45,
-        errorRate: 0.001,
-        lastCheck: new Date().toISOString(),
-      }
-    );
+    const metrics = this.metricsMap.get(id);
+    if (metrics?.status === "disabled") return { status: "disabled" };
+    const checked = metrics?.lastCheck ? Date.parse(metrics.lastCheck) : NaN;
+    if (!metrics || !Number.isFinite(checked) || checked > Date.now() || Date.now() - checked > 15 * 60_000) {
+      return { status: "unknown" };
+    }
+    return { ...metrics };
+  }
+
+  clearObservation(id: string): void {
+    this.metricsMap.delete(id);
+    this.observedIds.delete(id);
+    this.sampleCounts.delete(id);
+  }
+
+  setEnabled(id: string, enabled: boolean): void {
+    this.clearObservation(id);
+    if (!enabled) this.metricsMap.set(id, { status: "disabled" });
   }
 
   setMetrics(id: string, metrics: HealthMetrics): void {
@@ -47,14 +57,15 @@ export class ServiceHealthMonitor {
    * does not hard-reject the provider.
    */
   recordOutcome(id: string, outcome: { ok: boolean; latencyMs: number }): void {
-    const had = this.observedIds.has(id);
-    const prev = had ? this.metricsMap.get(id) : undefined;
+    if (this.getMetrics(id).status === "disabled") return;
+    const prev = this.hasObservation(id) ? this.getMetrics(id) : undefined;
+    if (!prev) this.sampleCounts.delete(id);
     const samples = (this.sampleCounts.get(id) || 0) + 1;
     this.sampleCounts.set(id, samples);
-    const prevErrors = prev ? prev.errorRate * (samples - 1) : 0;
+    const prevErrors = prev ? (prev.errorRate ?? 0) * (samples - 1) : 0;
     const errorRate = (prevErrors + (outcome.ok ? 0 : 1)) / samples;
     const latencyMs = prev
-      ? Math.round(prev.latencyMs * 0.7 + Math.max(0, outcome.latencyMs) * 0.3)
+      ? Math.round((prev.latencyMs ?? outcome.latencyMs) * 0.7 + Math.max(0, outcome.latencyMs) * 0.3)
       : Math.max(0, Math.round(outcome.latencyMs));
     let status: HealthStatus = "healthy";
     if (!outcome.ok && samples < 2) status = "degraded";

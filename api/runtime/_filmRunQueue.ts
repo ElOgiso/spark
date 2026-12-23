@@ -4,9 +4,9 @@ import { createSparkSupabase } from "./_sparkStorage.js";
 import { requireRuntimeUser } from "./_requestAuth.js";
 import { createHash,timingSafeEqual } from "crypto";
 const ownerActions=new Set(["film_run_enqueue","film_run_status","film_run_cancel"]);
-const workerActions=new Set(["film_run_worker_claim","film_run_worker_renew","film_run_worker_reconcile","film_run_worker_review","film_run_worker_fail"]);
+const workerActions=new Set(["film_run_worker_claim","film_run_worker_renew","film_run_worker_reconcile","film_run_worker_review","film_run_worker_fail","film_run_worker_resume","film_run_worker_cancelled"]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const safeFields="id,request_id,brand_id,production_id,not_before,state,lease_mode,checkpoint_event_id,created_at,updated_at";
+const safeFields="id,request_id,brand_id,production_id,scheduled_for,not_before,cancel_requested_at,state,lease_mode,checkpoint_event_id,created_at,updated_at";
 type Client=ReturnType<typeof createSparkSupabase>;
 class RunError extends Error {constructor(readonly status:number,message:string){super(message)}}
 function reject(status:number,message:string):never{throw new RunError(status,message)}
@@ -80,12 +80,10 @@ async function owner(req:VercelRequest,res:VercelResponse,action:string){
   const result=await query.order("created_at",{ascending:false}).limit(20);
   checkedDb(result.error);return res.status(200).json({enabled:hostEnabled(),runs:(result.data||[]).map(sanitize)});
  }
- const cancelled=await scope.update({state:"cancelled",lease_id:null,lease_until:null,lease_mode:"reconcile_only",updated_at:new Date().toISOString()})
-  .eq("id",requiredId(body.jobId)).eq("owner_id",user).eq("brand_id",brand).eq("production_id",prod)
-  .in("state",["queued","leased","reconciliation_required"]).select(safeFields).maybeSingle();
- checkedDb(cancelled.error);if(!cancelled.data)reject(409,"Production run cannot be cancelled in its current state.");
- // This revokes the run's lease, not proof that an already submitted provider job has physically stopped.
- return res.status(200).json({run:sanitize(cancelled.data),providerCancellationConfirmed:false});
+ const cancelled=await client.rpc("film_run_cancel",{p_owner:user,p_brand:brand,p_production:prod,p_id:requiredId(body.jobId)});
+ checkedDb(cancelled.error);const row=rpcRow(cancelled.data);if(!row?.id)reject(409,"Production run cannot be cancelled in its current state.");
+ // Cancellation is confirmed only by the canonical provider reconciliation path, not lease revocation.
+ return res.status(200).json({run:sanitize(row),providerCancellationConfirmed:false});
 }
 function authorizedWorker(req:VercelRequest){
  const expected=process.env.SPARK_FILM_RUN_WORKER_TOKEN||"";
@@ -101,13 +99,13 @@ async function worker(req:VercelRequest,res:VercelResponse,action:string){
   checkedDb(result.error);
   const row=rpcRow(result.data);
   if(!row?.id)return res.status(200).json({run:null});
-  return res.status(200).json({run:{...sanitize(row),leaseId:row.lease_id,leaseUntil:row.lease_until,
+  return res.status(200).json({run:{...sanitize(row),ownerId:row.owner_id,leaseId:row.lease_id,leaseUntil:row.lease_until,
     includedComputeOnly:true,noPaidFallback:true,maySubmitNewWork:row.lease_mode==="execute"}});
  }
  const transition=action.replace("film_run_worker_","");
  const result=await client.rpc("film_run_update",{p_owner:ownerId(),...workerLeaseScope(req.body),p_action:transition});
  checkedDb(result.error); const row=rpcRow(result.data); if(!row?.id)reject(409,"Production lease unavailable.");
- return res.status(200).json({run:{...sanitize(row),leaseId:row.lease_id,leaseUntil:row.lease_until,
+ return res.status(200).json({run:{...sanitize(row),ownerId:row.owner_id,leaseId:row.lease_id,leaseUntil:row.lease_until,
    includedComputeOnly:true,noPaidFallback:true,maySubmitNewWork:row.state==="leased"&&row.lease_mode==="execute"}});
 }
 export async function handleFilmRunQueue(req:VercelRequest,res:VercelResponse){

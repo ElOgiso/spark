@@ -3,7 +3,7 @@ export interface McpServerConfig {
   name: string;
   url: string;
   type: "github" | "notion" | "supabase" | "figma" | "custom";
-  status: "connected" | "disconnected" | "connecting";
+  status: "connected" | "disconnected" | "connecting" | "unverified";
   tools: string[];
 }
 
@@ -24,30 +24,35 @@ export class McpManager {
 
   private registerDefaultProviders() {
     const defaults: McpServerConfig[] = [
-      { id: "github", name: "GitHub MCP Server", url: "https://api.github.com/mcp", type: "github", status: "connected", tools: ["repo_search", "code_commit", "issue_tracker"] },
-      { id: "notion", name: "Notion Brain MCP", url: "https://api.notion.com/v1/mcp", type: "notion", status: "connected", tools: ["search_brain", "query_database", "retrieve_page"] },
-      { id: "supabase", name: "Supabase DB MCP", url: "https://api.supabase.com/mcp", type: "supabase", status: "connected", tools: ["execute_sql", "sync_table", "inspect_schema"] },
-      { id: "figma", name: "Figma Assets MCP", url: "https://api.figma.com/v1/mcp", type: "figma", status: "connected", tools: ["inspect_canvas", "export_asset", "get_styles"] },
+      { id: "github", name: "GitHub MCP Server", url: "https://api.github.com/mcp", type: "github", status: "unverified", tools: [] },
+      { id: "notion", name: "Notion Brain MCP", url: "https://api.notion.com/v1/mcp", type: "notion", status: "unverified", tools: [] },
+      { id: "supabase", name: "Supabase DB MCP", url: "https://api.supabase.com/mcp", type: "supabase", status: "unverified", tools: [] },
+      { id: "figma", name: "Figma Assets MCP", url: "https://api.figma.com/v1/mcp", type: "figma", status: "unverified", tools: [] },
     ];
 
     defaults.forEach((s) => this.servers.set(s.id, s));
   }
 
   getServers(): McpServerConfig[] {
-    return Array.from(this.servers.values());
+    return Array.from(this.servers.values(), server => ({ ...server, tools: [...server.tools] }));
   }
 
   async connectMcpServer(url: string, type: McpServerConfig["type"] = "custom"): Promise<boolean> {
-    const id = `mcp-${Date.now()}`;
+    // Do not retain embedded credentials or an arbitrary URL with query tokens.
+    let safeUrl: URL;
+    try { safeUrl = new URL(url); } catch { return false; }
+    if (safeUrl.protocol !== "https:" || safeUrl.username || safeUrl.password || safeUrl.search || safeUrl.hash) return false;
+    const id = `mcp-${Date.now()}-${this.servers.size}`;
     const newServer: McpServerConfig = {
       id,
       name: `MCP Server (${type})`,
-      url,
+      url: safeUrl.toString(),
       type,
-      status: "connected",
-      tools: ["custom_query", "invoke_tool"],
+      status: "unverified",
+      tools: [],
     };
     this.servers.set(id, newServer);
-    return true;
+    // Registration alone cannot prove a server handshake, authentication or tool execution.
+    return false;
   }
 }

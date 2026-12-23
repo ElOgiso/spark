@@ -274,17 +274,13 @@ export function MobileCreativeReview({ onBack, onNavigate, item }: MobileCreativ
   };
 
   const handleApprove = async () => {
-    if (reviewId) {
-      approveReviewItem(reviewId);
+    if (!canonicalMedia.canonicalMasterUrl && activeProd?.id && !isGenerating && mediaView.scenes.some(s=>s.videoUrl) && mergeProductionScenes) {
+      try { await mergeProductionScenes(activeProd.id); setFeedback("Master assembly requested. Review the saved master before approving."); }
+      catch { setFeedback("Master assembly could not be verified. No approval was recorded."); }
+      return;
     }
+    if (!reviewId || !(await approveReviewItem(reviewId))) { setFeedback("Approval blocked: verify the finished master and current review first."); return; }
     setApproved(true);
-    if (activeProd?.id && !canonicalMedia.canonicalMasterUrl && mediaView.scenes.some((s) => s.videoUrl) && mergeProductionScenes) {
-      try {
-        await mergeProductionScenes(activeProd.id);
-      } catch (err: any) {
-        console.warn("[MobileCreativeReview] Post-approve merge notice:", err?.message || err);
-      }
-    }
   };
 
   const prodMode = String(activeProd?.productionMode || brief?.productionMode || "").toLowerCase();
@@ -510,11 +506,9 @@ export function MobileCreativeReview({ onBack, onNavigate, item }: MobileCreativ
                 : undefined
             }
             reviewRequired={activeProd?.review_required !== false}
-            onApprove={() => {
-              if (item?.id) {
-                approveReviewItem(item.id);
-              }
-              setApproved(true);
+            onApprove={async () => {
+              if (item?.id && await approveReviewItem(item.id)) setApproved(true);
+              else setFeedback("Approval could not be verified.");
             }}
           />
         </div>
@@ -923,10 +917,11 @@ export function MobileCreativeReview({ onBack, onNavigate, item }: MobileCreativ
         {/* 5) Approve production (PRIMARY — last, strongest purple CTA) */}
         <button
           onClick={handleApprove}
-          className="w-full py-4 rounded-2xl bg-purple-600 hover:bg-purple-500 active:bg-purple-700 text-white text-base font-semibold tracking-wide flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(168,85,247,0.35)] transition-all active:scale-[0.98]"
+          disabled={isGenerating || (!canonicalMedia.canonicalMasterUrl ? !mediaView.scenes.some(s=>s.videoUrl) : activeProd?.status !== "Ready for Review")}
+          className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-4 rounded-2xl bg-purple-600 hover:bg-purple-500 active:bg-purple-700 text-white text-base font-semibold tracking-wide flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(168,85,247,0.35)] transition-all active:scale-[0.98]"
         >
           <CheckCircle2 className="w-5 h-5 text-white" />
-          <span>Approve Production</span>
+          <span>{!canonicalMedia.canonicalMasterUrl && mediaView.scenes.some(s=>s.videoUrl) ? "Assemble Master" : "Approve Production"}</span>
         </button>
       </div>
     </div>

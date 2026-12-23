@@ -1032,11 +1032,11 @@ export function AdminShell({ currentPath = "/admin/inbox", onNavigate }: AdminSh
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.05]">
                         <span className="text-[10px] uppercase font-mono block text-white/40">Latency</span>
-                        <span className="font-mono font-bold text-white">{p.latencyMs} ms</span>
+                        <span className="font-mono font-bold text-white">{p.latencyMs == null ? "Not measured" : `${p.latencyMs} ms`}</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.05]">
                         <span className="text-[10px] uppercase font-mono block text-white/40">Error Rate</span>
-                        <span className="font-mono font-bold text-white">{(p.errorRate * 100).toFixed(2)}%</span>
+                        <span className="font-mono font-bold text-white">{p.errorRate == null ? "Not measured" : `${(p.errorRate * 100).toFixed(2)}%`}</span>
                       </div>
                     </div>
 

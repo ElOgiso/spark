@@ -284,9 +284,8 @@ function ReviewDetail({ item, onBack, onNavigate }: { item: ReviewItem; onBack: 
 
         {/* 5) Approve production (PRIMARY — last, strongest purple CTA) */}
         <button
-          onClick={() => {
-            approveReviewItem(item.id);
-            setApproved(true);
+          onClick={async () => {
+            if (await approveReviewItem(item.id)) setApproved(true);
           }}
           className="w-full py-4 rounded-2xl bg-purple-600 hover:bg-purple-500 active:bg-purple-700 text-white text-base font-semibold tracking-wide flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(168,85,247,0.35)] transition-all active:scale-[0.98]"
         >

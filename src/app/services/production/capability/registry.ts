@@ -80,7 +80,6 @@ export function resolveHealthSnapshot(providerId: string): ProviderHealthSnapsho
     return {
       providerId,
       status: "unknown",
-      lastCheck: new Date().toISOString(),
     };
   }
   const metrics = monitor.getMetrics(providerId);

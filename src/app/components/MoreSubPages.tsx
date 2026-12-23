@@ -80,6 +80,7 @@ import { ServiceRegistry } from "../services/runtime/serviceRegistry";
 import { IntegrationManager } from "../services/runtime/integrationManager";
 import { ServiceDiscovery } from "../services/runtime/serviceDiscovery";
 import { McpManager } from "../services/runtime/mcpManager";
+import { readProviderConfigurationEvidence } from "../services/runtime/serverProviderProbe";
 import { ServiceHealthMonitor } from "../services/runtime/serviceHealthMonitor";
 import { IntegrationManifest } from "../services/runtime/integrationManifest";
 import { USER_MODE_COPY, presentLedgerEntry } from "../services/production/ui/userProductionExperience";
@@ -1459,18 +1460,14 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
               const matchesCat = integrationsCategory === 'all' || s.category === integrationsCategory;
               
               const status = healthMonitor.getMetrics(s.id).status;
-              if (integrationsFilter === 'connected') return matchesSearch && matchesCat && status !== 'disabled';
+              if (integrationsFilter === 'connected') return matchesSearch && matchesCat && ['healthy','degraded'].includes(status);
               if (integrationsFilter === 'disabled') return matchesSearch && matchesCat && status === 'disabled';
               return matchesSearch && matchesCat;
             });
 
-            // Coverage Calculation
-            const coverageMap = {
-              MediaGeneration: 85,
-              Voice: 75,
-              Research: 90,
-              Publishing: 60
-            };
+            // Coverage is not a measured statistic. A registered manifest is not a connection.
+            const coverageMap = Object.fromEntries(['MediaGeneration', 'Voice', 'Research', 'Publishing'].map(category => [category,
+              allConnected.filter(s => s.category === category && ['healthy','degraded'].includes(healthMonitor.getMetrics(s.id).status)).length]));
 
             return (
               <div className="space-y-6 relative">
@@ -1524,7 +1521,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                           : 'border-transparent text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      {tab}
+                      {tab === "connected" ? "Registered" : tab}
                     </button>
                   ))}
                 </div>
@@ -1538,10 +1535,10 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                         <div key={cat} className="space-y-1">
                           <div className="flex justify-between text-[10px] font-semibold text-muted-foreground">
                             <span>{cat.replace('Media', 'Media ')}</span>
-                            <span>{val}%</span>
+                            <span>{val} observed</span>
                           </div>
                           <div className="h-1.5 w-full bg-border/40 rounded-full overflow-hidden">
-                            <div className="bg-accent h-full rounded-full transition-all duration-500" style={{ width: `${val}%` }} />
+                            <div className="bg-accent h-full rounded-full transition-all duration-500" style={{ width: val ? "100%" : "0%" }} />
                           </div>
                         </div>
                       ))}
@@ -1550,11 +1547,11 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                     {filteredConnected.length === 0 ? (
                       <div className="text-center py-12 border border-border/40 rounded-xl bg-card/20">
                         <Archive className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
-                        <h4 className="text-sm font-semibold text-foreground">No connected services found</h4>
+                        <h4 className="text-sm font-semibold text-foreground">No matching registered services</h4>
                         <p className="text-xs text-muted-foreground max-w-sm mx-auto mt-1.5 mb-4">
                           Expand Spark OS capabilities by adding AI endpoints, custom CLI scripts, or local database services.
                         </p>
-                        <Button onClick={() => setShowAddModal(true)} className="text-xs">Connect your first integration</Button>
+                        <Button onClick={() => setShowAddModal(true)} className="text-xs">Register a service</Button>
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1591,7 +1588,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                                 </div>
                                 <div className="flex items-center gap-1">
                                   <span className={`w-2 h-2 rounded-full ${color.split(' ')[0]}`} />
-                                  <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">{health.status}</span>
+                                  <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">{health.status === "unknown" ? "unverified" : health.status}</span>
                                 </div>
                               </div>
                               <div className="flex gap-1.5 flex-wrap mt-3 border-t border-border/20 pt-3">
@@ -1616,7 +1613,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                 {integrationsTab === 'discover' && (
                   <div className="space-y-6">
                     <div className="text-xs text-muted-foreground mb-4">
-                      Browse available community integrations, REST proxies, and official publishing channels.
+                      Browse example service manifests. Registration does not verify a connection.
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {discoverableDb.map((item) => (
@@ -1635,7 +1632,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                                   <p className="text-[10px] text-muted-foreground mt-0.5">{item.category} • {item.type}</p>
                                 </div>
                               </div>
-                              <span className="text-[9px] bg-accent/10 border border-accent/20 text-accent font-bold px-1.5 py-0.5 rounded-md">Official</span>
+                              <span className="text-[9px] bg-accent/10 border border-accent/20 text-accent font-bold px-1.5 py-0.5 rounded-md">Unverified</span>
                             </div>
                             <div className="flex gap-1.5 flex-wrap mt-3 border-t border-border/20 pt-3">
                               {item.capabilities?.map(cap => (
@@ -1650,7 +1647,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                               onClick={() => triggerInstall(item as IntegrationManifest)}
                               className="text-[10px] font-bold px-3 py-1 bg-accent/15 border border-accent/30 text-accent-foreground hover:bg-accent hover:text-accent-foreground"
                             >
-                              Install Integration
+                              Register Integration
                             </Button>
                           </div>
                         </div>
@@ -1721,14 +1718,11 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                                     <option value="higgsfield">Higgsfield AI (Video)</option>
                                   </select>
                                 </td>
-                                <td className="p-3 text-emerald-500 font-bold font-mono">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                                    Healthy (120ms)
-                                  </span>
+                                <td className="p-3 text-muted-foreground font-mono">
+                                  {selectedVal === "auto" ? "Resolved at execution" : healthMonitor.getMetrics(selectedVal).status}
                                 </td>
                                 <td className="p-3 text-muted-foreground font-mono text-[11px]">
-                                  Automatic Failover Enabled
+                                  Determined by execution policy
                                 </td>
                               </tr>
                             );
@@ -1756,10 +1750,10 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                               <Activity className="w-3.5 h-3.5 text-accent" />
                             </div>
                             <div className="mt-3 leading-relaxed">
-                              <div className="text-xl font-mono font-bold text-foreground/90">{m.dailyUsageCount} requests</div>
+                              <div className="text-xl font-mono font-bold text-foreground/90">{m.status === "unknown" ? "Unverified" : m.status}</div>
                               <div className="text-[10px] text-muted-foreground/80 mt-1 flex justify-between">
-                                <span>Estimated Today: ${m.estimatedCostTodayUsd.toFixed(2)}</span>
-                                <span>Avg: {(m.latencyMs / 1000).toFixed(1)}s</span>
+                                <span>Cost not measured</span>
+                                <span>{m.latencyMs == null ? "Latency not measured" : `Avg: ${(m.latencyMs / 1000).toFixed(1)}s`}</span>
                               </div>
                             </div>
                           </div>
@@ -1782,10 +1776,8 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                       </div>
 
                       <div className="space-y-2.5 font-mono text-[10px] bg-black/40 text-muted-foreground/90 p-4 border border-border/50 rounded-xl max-h-48 overflow-y-auto leading-relaxed">
-                        <div>[03:22:15] [McpManager] Connect handshake completed successfully with Higgsfield MCP Server at localhost:8500.</div>
-                        <div>[03:22:17] [ServiceRegistry] Initialized 3 services: OpenAI, Google Gemini, Fal Flux.</div>
-                        <div>[03:23:44] [ExecutiveDirector] Resolved capability "videoGeneration" dynamically to service: google</div>
-                        <div>[03:24:56] [IntegrationManager] Active integrations status check: OK (SuccessRate: 98%).</div>
+                        {McpManager.getInstance().getServers().map(server => <div key={server.id}>{server.name}: {server.status}. No verified tool access.</div>)}
+                        {allConnected.map(service => <div key={service.id}>{service.provider}: {healthMonitor.getMetrics(service.id).status}; server configuration {readProviderConfigurationEvidence(service.id)} (not proof of authorization).</div>)}
                       </div>
                     </div>
                   </div>
@@ -1818,25 +1810,25 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                       {/* Health Indicator details */}
                       <div className="grid grid-cols-2 gap-3.5">
                         <div className="p-3 bg-muted/15 border border-border/30 rounded-xl">
-                          <span className="text-[9px] text-muted-foreground block mb-0.5">Uptime Status</span>
-                          <span className="text-xs font-bold text-emerald-500 capitalize flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          <span className="text-[9px] text-muted-foreground block mb-0.5">Observed Runtime Status</span>
+                          <span className="text-xs font-bold text-muted-foreground capitalize flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground" />
                             {healthMonitor.getMetrics(selectedIntegration.id).status}
                           </span>
                         </div>
                         <div className="p-3 bg-muted/15 border border-border/30 rounded-xl">
                           <span className="text-[9px] text-muted-foreground block mb-0.5">Latency</span>
-                          <span className="text-xs font-bold text-foreground font-mono">{healthMonitor.getMetrics(selectedIntegration.id).latencyMs}ms</span>
+                          <span className="text-xs font-bold text-foreground font-mono">{healthMonitor.getMetrics(selectedIntegration.id).latencyMs == null ? "Not measured" : `${healthMonitor.getMetrics(selectedIntegration.id).latencyMs}ms`}</span>
                         </div>
                       </div>
 
                       {/* Capabilities */}
                       <div className="space-y-2">
-                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Capabilities Provided</span>
+                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Declared Capabilities (unverified)</span>
                         <div className="flex flex-wrap gap-1.5">
                           {selectedIntegration.capabilities.map(cap => (
                             <span key={cap} className="text-[10px] bg-foreground/5 border border-border/20 text-foreground px-2 py-1 rounded-md capitalize">
-                              ✓ {cap.replace(/([A-Z])/g, ' $1')}
+                              {cap.replace(/([A-Z])/g, ' $1')}
                             </span>
                           ))}
                         </div>
@@ -1844,40 +1836,40 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
 
                       {/* Used By Agents */}
                       <div className="space-y-2">
-                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Used By System Agents</span>
+                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Runtime Availability</span>
                         <div className="text-[10px] text-muted-foreground leading-relaxed p-2.5 bg-muted/10 border border-border/30 rounded-xl space-y-1">
-                          <div>• Production Agent (visual creation pipeline)</div>
-                          <div>• Editor Agent (frame layout analysis)</div>
-                          <div>• Executive Director (cost routing calculations)</div>
+                          <div>A manifest alone does not make a tool executable.</div>
+                          <div>Provider operations require a supported adapter.</div>
+                          <div>Connected-account actions require verified owner authorization.</div>
                         </div>
                       </div>
 
                       {/* Permissions */}
                       <div className="space-y-2 border-t border-border/20 pt-4.5">
-                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Authorization Limits</span>
+                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Manifest Permissions (not authorization)</span>
                         <div className="grid grid-cols-2 gap-2 text-[10px]">
                           <div className="flex justify-between p-2 bg-muted/10 rounded-lg">
                             <span>Read Permissions</span>
                             <span className={selectedIntegration.permissions.read ? 'text-emerald-500 font-bold' : 'text-muted-foreground/60'}>
-                              {selectedIntegration.permissions.read ? 'Allowed' : 'None'}
+                              {selectedIntegration.permissions.read ? 'Declared' : 'None'}
                             </span>
                           </div>
                           <div className="flex justify-between p-2 bg-muted/10 rounded-lg">
                             <span>Write Permissions</span>
                             <span className={selectedIntegration.permissions.write ? 'text-emerald-500 font-bold' : 'text-muted-foreground/60'}>
-                              {selectedIntegration.permissions.write ? 'Allowed' : 'None'}
+                              {selectedIntegration.permissions.write ? 'Declared' : 'None'}
                             </span>
                           </div>
                           <div className="flex justify-between p-2 bg-muted/10 rounded-lg">
                             <span>Execute Permissions</span>
                             <span className={selectedIntegration.permissions.execute ? 'text-emerald-500 font-bold' : 'text-muted-foreground/60'}>
-                              {selectedIntegration.permissions.execute ? 'Allowed' : 'None'}
+                              {selectedIntegration.permissions.execute ? 'Declared' : 'None'}
                             </span>
                           </div>
                           <div className="flex justify-between p-2 bg-muted/10 rounded-lg">
                             <span>Destructive Actions</span>
                             <span className={selectedIntegration.permissions.destructive ? 'text-destructive font-bold' : 'text-emerald-500 font-bold'}>
-                              {selectedIntegration.permissions.destructive ? 'Allowed' : 'Blocked'}
+                              {selectedIntegration.permissions.destructive ? 'Declared' : 'Blocked'}
                             </span>
                           </div>
                         </div>
@@ -1932,7 +1924,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                         <XCircle className="w-5 h-5" />
                       </button>
                       <h3 className="text-base font-bold text-foreground mb-1">Manage Credentials</h3>
-                      <p className="text-[10px] text-muted-foreground mb-4">API authentication tokens are stored locally on your secure storage nodes.</p>
+                      <p className="text-[10px] text-muted-foreground mb-4">Saving a key locally does not verify connectivity or grant tool permissions.</p>
 
                       <div className="space-y-3.5">
                         <div className="space-y-1">
@@ -2001,8 +1993,8 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                       >
                         <XCircle className="w-5 h-5" />
                       </button>
-                      <h3 className="text-base font-bold text-foreground mb-1">Add Connected Service</h3>
-                      <p className="text-[10px] text-muted-foreground mb-4">Paste a raw IntegrationManifest JSON or connect via MCP Server endpoints.</p>
+                      <h3 className="text-base font-bold text-foreground mb-1">Register Service Manifest</h3>
+                      <p className="text-[10px] text-muted-foreground mb-4">Registration does not connect to a provider or grant any permissions.</p>
 
                       <div className="flex gap-1.5 border-b border-border pb-px mb-4">
                         {(['paste', 'url'] as const).map((tab) => (
@@ -2103,7 +2095,7 @@ export function MoreSubPages({ onNavigate, subPath }: SubPageProps & { subPath: 
                           onClick={() => addManifestPreview && triggerInstall(addManifestPreview)}
                           className="px-4 py-2 bg-accent text-accent-foreground text-xs font-semibold rounded-lg disabled:opacity-50 hover:bg-accent/90"
                         >
-                          Install Service
+                          Register Service
                         </button>
                       </div>
                     </div>

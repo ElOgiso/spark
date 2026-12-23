@@ -157,6 +157,7 @@ interface Message {
   timestamp: Date;
   media?: MessageMedia;
   isStreaming?: boolean;
+  persistenceStatus?: "pending" | "saved" | "local_only" | "legacy";
   swarmSteps?: DepartmentStep[];
   activeDepartment?: string;
 }
@@ -411,7 +412,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
 
   // Deliver Executive Return Briefing when user opens chat on fresh session
   useEffect(() => {
-    if (isOpen && messages.length === 0 && !hasDeliveredOpenGreetingRef.current) {
+    if (isOpen && sparkState.conversationHistoryStatus === "ready" && activeSessionId && messages.length === 0 && !hasDeliveredOpenGreetingRef.current) {
       hasDeliveredOpenGreetingRef.current = true;
       const returnBriefing = generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
       addChatMessage({
@@ -422,7 +423,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
 
       // Opening chat is silent by default. Voice is an explicit user action.
     }
-  }, [isOpen, messages.length]);
+  }, [isOpen, messages.length, activeSessionId, sparkState.conversationHistoryStatus]);
 
   // Remember the reader's position. A response/card update should never
   // pull someone away from history, and streamed chunks must not queue smooth scrolls.
@@ -627,7 +628,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
   // Deep Live AI Department Swarm Pipeline Execution Streamer
   const executeNaturalLanguageCommand = async (commandText: string) => {
-    if (sendingRef.current || !commandText.trim()) return;
+    if (sendingRef.current || !commandText.trim() || sparkState.conversationHistoryStatus === "loading" || (!activeSessionId && sparkState.conversationHistoryStatus==="unavailable")) return;
     sendingRef.current = true;
     setIsSending(true);
     followLatestRef.current = true;
@@ -643,7 +644,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     addChatMessage(userMessage);
     setInputText("");
 
-    const sparkMessageId = `spark-msg-${globalThis.crypto?.randomUUID?.() || Date.now()}`;
+    const sparkMessageId = globalThis.crypto.randomUUID();
     activeSparkMsgIdRef.current = sparkMessageId;
     const lower = commandText.toLowerCase().trim();
     // Only explicit settings commands may update saved credit controls. All
@@ -751,11 +752,11 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   const chatScope = {brandId:auth.brand?.id||brand?.id,loadedBrandId:sparkState.workspaceLoad?.brandId,status:sparkState.workspaceLoad?.status};
   const resolveCard = (media:MessageMedia) => resolveChatProductionCard(media,productions,reviewItems,chatScope);
   const addActionNotice = (text:string,media?:MessageMedia) => addChatMessage({sender:"spark",text,timestamp:new Date(),media});
-  const handleActionApprove = (media: MessageMedia) => {
+  const handleActionApprove = async (media: MessageMedia) => {
     const target=resolveCard(media);
     if(!target?.canApprove||!target.review){addActionNotice("Approval blocked: the exact review-ready master and its quality evidence are not verified.");return;}
-    approveReviewItem(target.review.id);
-    addActionNotice(`Approval requested for "${target.production.title}". Publication and scheduling are separate confirmed outcomes.`);
+    if (!(await approveReviewItem(target.review.id))) {addActionNotice("Approval could not be verified. No successful approval is confirmed.");setConfirmAction(null);return;}
+    addActionNotice(`Review approval saved for "${target.production.title}". Publication and scheduling are separate confirmed outcomes.`);
     setConfirmAction(null);
   };
 
@@ -816,25 +817,26 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   };
 
   const handleActionRemoveResearchSource = (sourceId: string) => {
+    if (!researchSources.some((s:any)=>s.id===sourceId) || chatScope.status!=="ready" || chatScope.loadedBrandId!==chatScope.brandId) {addActionNotice("This source is not verified in the active workspace.");setConfirmAction(null);return;}
     if (removeResearchSource) removeResearchSource(sourceId);
-    const feedbackText = `Removed research source from workspace.`;
+    const feedbackText = "Research source removal requested. Refresh sources to verify the saved outcome.";
     addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
     if (readRepliesAloud) speakText(feedbackText, isMuted);
     setConfirmAction(null);
   };
 
-  const handleActionTogglePinMemory = (memoryId: string, currentPin?: boolean) => {
-    if (pinMemoryItem) pinMemoryItem(memoryId);
-    const feedbackText = currentPin ? `Unpinned memory rule.` : `Pinned memory rule to executive briefing context.`;
-    addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-    if (readRepliesAloud) speakText(feedbackText, isMuted);
+  const handleActionTogglePinMemory = async (memoryId: string) => {
+    const item=memoryItems.find((m:any)=>m.id===memoryId);
+    if (!item || chatScope.status!=="ready" || chatScope.loadedBrandId!==chatScope.brandId) {addActionNotice("This memory rule is not verified in the active workspace.");return;}
+    const next=!Boolean(item.pinned);
+    if (!await pinMemoryItem(memoryId,next,true)) {addActionNotice("I couldn’t verify saving the pin change.");return;}
+    addActionNotice(next?"Memory rule pinned.":"Memory rule unpinned.");
   };
 
   const handleActionRemoveMemory = (memoryId: string) => {
+    if (!memoryItems.some((m:any)=>m.id===memoryId) || chatScope.status!=="ready" || chatScope.loadedBrandId!==chatScope.brandId) {addActionNotice("This memory rule is not verified in the active workspace.");setConfirmAction(null);return;}
     if (removeMemoryItem) removeMemoryItem(memoryId);
-    const feedbackText = `Removed memory item from brand memory bank.`;
-    addChatMessage({ sender: "spark", text: feedbackText, timestamp: new Date() });
-    if (readRepliesAloud) speakText(feedbackText, isMuted);
+    addActionNotice("Memory removal requested. Refresh the memory bank to verify the saved outcome.");
     setConfirmAction(null);
   };
 
@@ -1340,6 +1342,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           {/* Messages Chat Area — Locked min-h-0 flex-1 scroll container */}
           <main ref={messagesContainerRef} onScroll={trackReaderScroll} aria-label="Conversation history" className={`flex-1 overflow-y-auto px-4 sm:px-6 py-6 scrollbar-none min-h-0 ${isSparkMediaTheme ? "bg-[#0B0F17]" : ""}`}>
             <div ref={messagesContentRef} className="max-w-3xl mx-auto space-y-6 min-h-full flex flex-col justify-start">
+              {sparkState.conversationHistoryStatus === "unavailable" && <p role="status" className="text-xs text-amber-400">Remote chat history could not be verified. Local messages are not confirmed saved.</p>}
+              {sparkState.conversationHistoryStatus === "loading" && <p role="status" className="text-xs text-muted-foreground">Loading conversation history…</p>}
               {messages.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-md mx-auto my-auto space-y-4">
                   <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border border-purple-500/30 flex items-center justify-center shadow-lg shadow-purple-900/20">
@@ -1385,6 +1389,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                         </div>
                       ) : (<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
+                      {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">
+                        {msg.persistenceStatus === "pending" ? "Saving…" : msg.persistenceStatus === "legacy" ? "Legacy local history" : "Only on this device · not confirmed saved"}
+                        {msg.persistenceStatus === "local_only" && msg.id && /^[0-9a-f-]{36}$/i.test(msg.id) && sparkState.retryChatMessage && <button className="ml-2 underline" onClick={()=>sparkState.retryChatMessage?.(msg.id!)}>Retry save</button>}
+                      </div>}
                       {/* Live Department Swarm Execution Pipeline Widget */}
                       {msg.swarmSteps && msg.swarmSteps.length > 0 && (
                         <DepartmentActivity
@@ -1705,7 +1713,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                                 <>
                                   <button
                                     onClick={() => {
-                                      if (msg.media?.id) syncResearchSource?.(msg.media.id);
+                                      if (msg.media?.id && chatScope.status==="ready" && chatScope.loadedBrandId===chatScope.brandId && researchSources.some((s:any)=>s.id===msg.media!.id)) syncResearchSource?.(msg.media.id);
+                                      else addActionNotice("This source is not verified in the active workspace.");
                                     }}
                                     className="flex-1 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
                                   >
@@ -1805,10 +1814,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                               {msg.media.type === "memory_saved" && (
                                 <>
                                   <button
-                                    onClick={() => handleActionTogglePinMemory(msg.media!.id, msg.media!.isPinned)}
+                                    onClick={() => handleActionTogglePinMemory(msg.media!.id)}
                                     className="flex-1 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-1.5"
                                   >
-                                    <Pin className="w-3 h-3" /> {msg.media.isPinned ? "Unpin" : "Pin Rule"}
+                                    <Pin className="w-3 h-3" /> {memoryItems.find((m:any)=>m.id===msg.media!.id)?.pinned ? "Unpin" : "Pin Rule"}
                                   </button>
                                   <button
                                     onClick={() => setConfirmAction({ cardId: msg.media!.id, type: "delete_memory" })}

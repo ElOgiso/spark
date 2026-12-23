@@ -1,3 +1,5 @@
+import { awaitScopedReceipt } from "../services/chat/actionReceipt";
+import { resolveChatProductionCard } from "../services/production/ui/chatProductionCard";
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { NotificationService } from "../notifications/notificationService";
 import { reviewStatusAfterMaster, userModePresentation, userSafeGenerationMessage } from "../services/production/ui/userProductionExperience";
@@ -37,6 +39,8 @@ import {
 import { normalizeHandle } from "../domain/accountUtils";
 import { resolveGeneratePlan } from "../services/production/resolveGeneratePlan";
 import { conversationSessionRepository } from "../backend/repositories/conversationSessionRepository";
+import { createFinalizedMessageId, listFinalizedConversationMessages, persistFinalizedConversationMessage, type ConversationArtifactRef, type ConversationScope } from "../backend/repositories/conversationRepository";
+import { cacheableChatMessages, conversationArtifactRefs, conversationScopeKey, mergeFinalizedConversation, restoreLocalConversation, type ConversationSaveStatus } from "../services/chat/conversationHydration";
 import { CreditService } from "../services/production/credits/creditService";
 import { generateSessionTitle } from "../services/sessionTitleService";
 import { eventBus } from "../services/runtime/eventBus";
@@ -47,7 +51,6 @@ import { classifyChatMediaRead, resolveChatMediaTarget } from "../services/chat/
 import {
   hydrateWorkspace,
   persistAccountToken,
-  persistExecutiveMessage,
   persistMemoryCreate,
   mergeProductionBrief,
   persistProductionCreate,
@@ -119,6 +122,8 @@ export interface ChatMessage {
   timestamp: Date;
   media?: any;
   isStreaming?: boolean;
+  persistenceStatus?: ConversationSaveStatus;
+  artifactRefs?: ConversationArtifactRef[];
 }
 
 interface SparkContextType {
@@ -151,6 +156,8 @@ interface SparkContextType {
   setActiveSeries?: (series: ProductionSeries | null) => void;
   
   chatMessages?: ChatMessage[];
+  conversationHistoryStatus?: "loading" | "ready" | "local_only" | "unavailable";
+  retryChatMessage?: (id: string) => void;
   activeSessionId?: string | null;
   sessions?: ConversationSession[];
   
@@ -177,12 +184,12 @@ interface SparkContextType {
   deleteProduction: (productionId: string) => void;
   productionGenerationEnabled?: boolean;
   toggleProductionGeneration?: (enabled?: boolean) => void;
-  approveReviewItem: (reviewId: string) => void;
+  approveReviewItem: (reviewId: string) => Promise<boolean>;
   rejectOrRequestEditReviewItem: (reviewId: string, editNote?: string) => void;
-  addMemoryItem: (text: string, type: "learned" | "rule", category?: any) => void;
+  addMemoryItem: (text: string, type: "learned" | "rule", category?: any, requireReceipt?: boolean) => Promise<MemoryItem | null>;
   removeMemoryItem: (id: string) => void;
   updateMemoryItem: (id: string, text: string, type: "learned" | "rule", category?: any) => void;
-  pinMemoryItem: (id: string, pinned: boolean) => void;
+  pinMemoryItem: (id: string, pinned: boolean, requireReceipt?: boolean) => Promise<boolean>;
   archiveMemoryItem: (id: string, archived: boolean) => void;
   addOffer: (offer: Omit<Offer, "id" | "createdAt" | "updatedAt">) => Offer;
   updateOffer: (id: string, updates: Partial<Offer>) => void;
@@ -191,7 +198,7 @@ interface SparkContextType {
   toggleOfferActive: (id: string) => void;
   getDefaultOffer: () => Offer | undefined;
   getActiveOffers: () => Offer[];
-  addResearchSource: (url: string) => Promise<void>;
+  addResearchSource: (url: string, requireReceipt?: boolean) => Promise<ResearchSource | null>;
   removeResearchSource: (id: string) => void;
   syncResearchSource: (id: string, forceManual?: boolean) => Promise<void>;
   planBrandTopics: (userIntent?: string, count?: number, cadenceConfig?: { longFormPerWeek?: number; shortsPerDay?: number; timezone?: string }) => Promise<ViralSpark[]>;
@@ -446,7 +453,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         // Immediately update persistent local storage cache so reloads don't resurrect wiped data
         try {
-          savePersistedState(nextState, currentUserId || undefined, brandId);
+          savePersistedState({ ...nextState, chatMessages: cacheableChatMessages(nextState.chatMessages || []) }, currentUserId || undefined, brandId);
         } catch (saveErr) {
           console.warn("[SparkContext] savePersistedState notice after wipe:", saveErr);
         }
@@ -521,66 +528,111 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return true;
   }, [state]);
 
-  // Hydrate only after authentication and workspace resolution; discard stale requests.
+  // The marker travels atomically with messages; a workspace/session transition cannot
+  // save the preceding session's state to the new cache key.
+  const [conversationHistoryStatus, setConversationHistoryStatus] = useState<"loading" | "ready" | "local_only" | "unavailable">("loading");
+  const conversationDesiredScope = useRef("");
+  const conversationOwnerBrand = useRef("");
+  conversationOwnerBrand.current = JSON.stringify([currentUserId,activeBrandId]);
+  const conversationReady = useRef(new Set<string>());
+  const conversationWrites = useRef(new Set<string>());
+  const conversationWriteTail = useRef(new Map<string,Promise<void>>());
+  const currentConversationScope = currentUserId && activeBrandId && activeSessionId
+    ? {ownerId:currentUserId,brandId:activeBrandId,sessionId:activeSessionId} : null;
+  const currentConversationKey = currentConversationScope ? conversationScopeKey(currentConversationScope) : "";
+  const openConversation = (scope:ConversationScope, localOnly=false) => {
+    const key=conversationScopeKey(scope);
+    conversationDesiredScope.current=key;
+    setActiveSessionId(scope.sessionId);
+    setConversationHistoryStatus(localOnly?"local_only":"loading");
+    const scopedCache=conversationSessionRepository.getSessionMessages(key);
+    const cached=restoreLocalConversation(scopedCache.length?scopedCache:conversationSessionRepository.getSessionMessages(scope.sessionId));
+    setState((prev:any)=>({...prev,chatMessages:cached,chatMessageScopeKey:key}));
+    if (localOnly) return;
+    conversationReady.current.add(key);
+    void listFinalizedConversationMessages(scope).then(rows=>{
+      if(conversationDesiredScope.current!==key || conversationOwnerBrand.current!==JSON.stringify([scope.ownerId,scope.brandId])) return;
+      setState((prev:any)=>prev.chatMessageScopeKey!==key?prev:{...prev,chatMessages:mergeFinalizedConversation(rows,prev.chatMessages||[])});
+      setConversationHistoryStatus("ready");
+    }).catch(()=>{
+      if(conversationDesiredScope.current===key && conversationOwnerBrand.current===JSON.stringify([scope.ownerId,scope.brandId])) setConversationHistoryStatus("unavailable");
+    });
+  };
+  // Hydrate only authenticated owner/brand sessions. Existing unversioned cache is local history.
   useEffect(() => {
-    let cancelled = false;
+    let cancelled=false;
+    conversationDesiredScope.current="";
     setSessions([]);
     setActiveSessionId(null);
-    if (!currentUserId || !activeBrandId) return;
-    const brandId = activeBrandId;
-    conversationSessionRepository.listSessions(brandId).then(async (loadedSessions) => {
-      if (cancelled) return;
-      const resolvedSessions = loadedSessions.length > 0 ? loadedSessions : [
-        await conversationSessionRepository.createSession({
-          brandId,
-          userId: currentUserId,
-          title: "New Executive Session",
-        }),
-      ];
-      if (cancelled) return;
-      setSessions(resolvedSessions);
-      const topSession = resolvedSessions[0];
-      setActiveSessionId(topSession.id);
-      const msgs = conversationSessionRepository.getSessionMessages(topSession.id);
-      setState((prev: any) => ({ ...prev, chatMessages: msgs || [] }));
-    }).catch((err) => {
-      if (!cancelled) console.error("[SparkContext] conversation_sessions remote failure (not treated as an empty session):", err);
-    });
-    return () => { cancelled = true; };
-  }, [currentUserId, activeBrandId]);
+    setConversationHistoryStatus("loading");
+    setState((prev:any)=>({...prev,chatMessages:[],chatMessageScopeKey:""}));
+    if(!currentUserId || !activeBrandId) {setConversationHistoryStatus("local_only");return;}
+    const brandId=activeBrandId;
+    const ownerId=currentUserId;
+    conversationSessionRepository.listSessions(brandId).then(async loaded=>{
+      if(cancelled)return;
+      const owned=loaded.filter(session=>session.brandId===brandId && session.userId===ownerId);
+      const resolved=owned.length?owned:[await conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"})];
+      if(cancelled)return;
+      setSessions(resolved);
+      openConversation({ownerId,brandId,sessionId:resolved[0].id},!isSupabaseConfigured());
+    }).catch(()=>{if(!cancelled)setConversationHistoryStatus("unavailable");});
+    return ()=>{cancelled=true;conversationDesiredScope.current="";};
+  },[currentUserId,activeBrandId]);
 
-  // Save chat messages per session whenever state.chatMessages changes
-  useEffect(() => {
-    if (activeSessionId && state.chatMessages) {
-      conversationSessionRepository.saveSessionMessages(activeSessionId, state.chatMessages);
+  useEffect(()=>{
+    const scope=currentConversationScope;
+    const key=currentConversationKey;
+    if(!scope || !key || conversationDesiredScope.current!==key || (state as any).chatMessageScopeKey!==key) return;
+    conversationSessionRepository.saveSessionMessages(key,cacheableChatMessages(state.chatMessages||[]));
+    if(!isSupabaseConfigured() || !conversationReady.current.has(key)) return;
+    for(const message of state.chatMessages||[]) {
+      if(message.isStreaming || message.persistenceStatus!=="pending" || !message.id) continue;
+      const writeKey=key+":"+message.id;
+      if(conversationWrites.current.has(writeKey))continue;
+      conversationWrites.current.add(writeKey);
+      // Preserve the requested scope even if the user opens another chat during this write.
+      const queued=(conversationWriteTail.current.get(key)||Promise.resolve()).then(()=>persistFinalizedConversationMessage(scope,{id:message.id!,sender:message.sender,text:message.text,artifactRefs:message.artifactRefs,isStreaming:message.isStreaming}))
+        .then(receipt=>{
+          if(conversationDesiredScope.current!==key || conversationOwnerBrand.current!==JSON.stringify([scope.ownerId,scope.brandId]))return;
+          setState((prev:any)=>prev.chatMessageScopeKey!==key?prev:{...prev,chatMessages:(prev.chatMessages||[]).map((m:ChatMessage)=>m.id===receipt.id?{...m,timestamp:receipt.timestamp,persistenceStatus:"saved"}:m)});
+        }).catch(()=>{
+          if(conversationDesiredScope.current!==key || conversationOwnerBrand.current!==JSON.stringify([scope.ownerId,scope.brandId]))return;
+          setState((prev:any)=>prev.chatMessageScopeKey!==key?prev:{...prev,chatMessages:(prev.chatMessages||[]).map((m:ChatMessage)=>m.id===message.id?{...m,persistenceStatus:"local_only"}:m)});
+        }).finally(()=>conversationWrites.current.delete(writeKey));
+      conversationWriteTail.current.set(key,queued);
+      void queued.finally(()=>{if(conversationWriteTail.current.get(key)===queued)conversationWriteTail.current.delete(key);});
     }
-  }, [activeSessionId, state.chatMessages]);
+  },[currentConversationKey,state.chatMessages,conversationHistoryStatus]);
 
   const startNewSession = (): string => {
-    const brandId = getBrandWorkspaceId() || "default-brand";
-    const tempId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const tempSession: ConversationSession = {
-      id: tempId,
-      brandId,
-      userId: currentUserId || undefined,
-      title: "New Executive Session",
-      isArchived: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    setSessions((prev) => [tempSession, ...prev.filter((s) => s.id !== tempId)]);
-    setActiveSessionId(tempId);
-    setState((prev: any) => ({ ...prev, chatMessages: [] }));
-    void conversationSessionRepository.createSession(tempSession).catch((err) => {
-      console.error("[SparkContext] conversation_sessions create failed:", err);
+    const brandId=activeBrandId || getBrandWorkspaceId() || "default-brand";
+    const ownerId=currentUserId;
+    const tempId=`session-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
+    const tempSession:ConversationSession={id:tempId,brandId,userId:ownerId||undefined,title:"New Executive Session",isArchived:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+    setSessions(prev=>[tempSession,...prev.filter(s=>s.id!==tempId)]);
+    if(!ownerId){setActiveSessionId(tempId);setState((prev:any)=>({...prev,chatMessages:[],chatMessageScopeKey:""}));setConversationHistoryStatus("local_only");return tempId;}
+    const scope={ownerId,brandId,sessionId:tempId};
+    const key=conversationScopeKey(scope);
+    openConversation(scope,true);
+    void conversationSessionRepository.createSession(tempSession).then(()=>{
+      if(!isSupabaseConfigured())return;
+      conversationReady.current.add(key);
+      if(conversationDesiredScope.current===key) setConversationHistoryStatus("ready");
+    }).catch(()=>{
+      if(conversationDesiredScope.current===key){
+        setConversationHistoryStatus("unavailable");
+        setState((prev:any)=>prev.chatMessageScopeKey!==key?prev:{...prev,chatMessages:(prev.chatMessages||[]).map((m:ChatMessage)=>m.persistenceStatus==="pending"?{...m,persistenceStatus:"local_only"}:m)});
+      }
     });
     return tempId;
   };
 
-  const switchSession = (sessionId: string) => {
-    setActiveSessionId(sessionId);
-    const msgs = conversationSessionRepository.getSessionMessages(sessionId);
-    setState((prev: any) => ({ ...prev, chatMessages: msgs }));
+  const switchSession=(sessionId:string)=>{
+    if(!currentUserId||!activeBrandId)return;
+    const session=sessions.find(s=>s.id===sessionId&&s.userId===currentUserId&&s.brandId===activeBrandId);
+    if(!session)return;
+    openConversation({ownerId:currentUserId,brandId:activeBrandId,sessionId},!isSupabaseConfigured());
   };
 
   const deleteSession = (sessionId: string) => {
@@ -910,7 +962,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             analyticsInsights: snap.analyticsInsights || [],
           };
 
-          savePersistedState(merged, currentUserId, activeBrandId);
+          savePersistedState({ ...merged, chatMessages: cacheableChatMessages(merged.chatMessages || []) }, currentUserId, activeBrandId);
           return merged;
         });
 
@@ -951,6 +1003,9 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWorkspaceLoad({ brandId: activeBrandId || null, status: "local" });
   }, [currentUserId, activeBrandId, workspaceRefreshVersion]);
 
+  const writeScopeRef = useRef("");
+  const workspaceScope = currentUserId && activeBrandId && workspaceLoad.brandId === activeBrandId && workspaceLoad.status === "ready" ? JSON.stringify([currentUserId,activeBrandId]) : "";
+  writeScopeRef.current = workspaceScope;
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -1142,7 +1197,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Sync to abstracted persistence helper & start Autonomous Runtime Engine
   useEffect(() => {
     if (currentUserId && activeBrandId) {
-      savePersistedState(state, currentUserId, activeBrandId);
+      savePersistedState({ ...state, chatMessages: cacheableChatMessages(state.chatMessages || []) }, currentUserId, activeBrandId);
     }
 
     if (state.automationMode !== "manual") {
@@ -3317,8 +3372,19 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
-  const approveReviewItem = (reviewId: string) => {
+  const approvalInFlight = useRef(new Set<string>());
+  const approveReviewItem = async (reviewId: string): Promise<boolean> => {
+    if (!workspaceScope || !isSupabaseConfigured() || !isUuid(reviewId) || approvalInFlight.current.has(reviewId)) return false;
+    const sameScope = () => writeScopeRef.current === workspaceScope;
+    const eligible = () => resolveChatProductionCard({type:"video",id:reviewId},stateRef.current.productions || [],stateRef.current.reviewItems || [],{brandId:activeBrandId,loadedBrandId:workspaceLoad.brandId,status:workspaceLoad.status})?.canApprove === true;
+    if (!eligible()) return false;
+    approvalInFlight.current.add(reviewId);
+    try {
+      const saved = await awaitScopedReceipt(() => sameScope() && eligible(), () => persistReviewApprove(reviewId));
+      if (!saved || saved.id !== reviewId) return false;
+
     setState((prev: any) => {
+      if (!sameScope()) return prev;
       const review = prev.reviewItems.find((r: any) => r.id === reviewId);
       if (!review) return prev;
 
@@ -3431,10 +3497,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     });
 
-    // Background Supabase persistence if configured
-    if (isSupabaseConfigured()) {
-      void persistReviewApprove(reviewId);
-    }
+      return true;
+    } finally { approvalInFlight.current.delete(reviewId); }
   };
 
   const rejectOrRequestEditReviewItem = (reviewId: string, editNote?: string) => {
@@ -3551,34 +3615,39 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const addMemoryItem = (text: string, type: "learned" | "rule", category?: any) => {
+  const addMemoryItem = async (text: string, type: "learned" | "rule", category?: any, requireReceipt = false): Promise<MemoryItem | null> => {
     const newItem: MemoryItem = {
-      id: `m-${Date.now()}`,
+      id: generateUuid(),
       type,
       text,
       dateAdded: new Date().toISOString().split("T")[0],
       category
     };
-    setState((prev: any) => ({
-      ...prev,
-      memoryItems: [newItem, ...(prev.memoryItems || [])]
-    }));
-
     const brandId = getBrandWorkspaceId();
+    if (requireReceipt) {
+      if (!isSupabaseConfigured() || !brandId || brandId !== activeBrandId || !workspaceScope) return null;
+      const sameScope = () => writeScopeRef.current === workspaceScope;
+      const { persistMemoryCreate } = await import("../backend/workspaceSync");
+      const saved = await awaitScopedReceipt(sameScope, () => persistMemoryCreate(brandId, newItem));
+      if (!saved) return null;
+      setState((prev:any) => sameScope() ? ({
+        ...prev, memoryItems: [saved, ...(prev.memoryItems || []).filter((m:MemoryItem) => m.id !== saved.id)]
+      }) : prev);
+      return saved;
+    }
+    // Preserve existing non-chat editor/onboarding behavior. Its locally added
+    // item is not a chat receipt and cannot be presented as a verified save.
+    setState((prev: any) => ({ ...prev, memoryItems: [newItem, ...(prev.memoryItems || [])] }));
     if (isSupabaseConfigured() && brandId) {
       void import("../backend/workspaceSync").then(({ persistMemoryCreate }) => {
         persistMemoryCreate(brandId, newItem).then((savedItem) => {
-          if (savedItem && savedItem.id) {
-            setState((prev: any) => ({
-              ...prev,
-              memoryItems: (prev.memoryItems || []).map((m: any) =>
-                m.id === newItem.id ? { ...m, id: savedItem.id } : m
-              )
-            }));
+          if (savedItem?.id && getBrandWorkspaceId() === brandId) {
+            setState((prev: any) => ({...prev,memoryItems:(prev.memoryItems || []).map((m:any) => m.id === newItem.id ? savedItem : m)}));
           }
-        });
+        }).catch(() => {});
       });
     }
+    return newItem;
   };
 
   const removeMemoryItem = (id: string) => {
@@ -3609,19 +3678,21 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const pinMemoryItem = (id: string, pinned: boolean) => {
-    setState((prev: any) => ({
-      ...prev,
-      memoryItems: (prev.memoryItems || []).map((m: any) =>
-        m.id === id ? { ...m, pinned } : m
-      )
-    }));
-
-    if (isSupabaseConfigured() && id) {
-      void import("../backend/workspaceSync").then(({ persistMemoryUpdate }) => {
-        void persistMemoryUpdate(id, { pinned });
-      });
+  const pinMemoryItem = async (id: string, pinned: boolean, requireReceipt = false): Promise<boolean> => {
+    if (requireReceipt) {
+      if (!workspaceScope || !isSupabaseConfigured() || !isUuid(id) || !stateRef.current.memoryItems?.some((m:MemoryItem)=>m.id===id)) return false;
+      const sameScope = () => writeScopeRef.current === workspaceScope;
+      const { persistMemoryUpdate } = await import("../backend/workspaceSync");
+      const saved = await awaitScopedReceipt(sameScope, () => persistMemoryUpdate(id,{pinned}));
+      if (!saved || saved.id !== id || Boolean(saved.pinned) !== pinned) return false;
+      setState((prev:any)=>sameScope()?{...prev,memoryItems:(prev.memoryItems||[]).map((m:MemoryItem)=>m.id===id?{...m,...saved}:m)}:prev);
+      return true;
     }
+    setState((prev:any)=>({...prev,memoryItems:(prev.memoryItems||[]).map((m:any)=>m.id===id?{...m,pinned}:m)}));
+    if (isSupabaseConfigured() && id) {
+      void import("../backend/workspaceSync").then(({persistMemoryUpdate})=>{void persistMemoryUpdate(id,{pinned});});
+    }
+    return true;
   };
 
   const archiveMemoryItem = (id: string, archived: boolean) => {
@@ -3724,20 +3795,26 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return currentOffers.filter((o) => o.active);
   };
 
-  const addResearchSource = async (url: string) => {
+  const addResearchSource = async (url: string, requireReceipt = false): Promise<ResearchSource | null> => {
     const { ResearchSourceService } = await import("../services/research/researchSourceService");
     const { ResearchDepartmentService } = await import("../services/research/researchDepartmentService");
     const brandId = getBrandWorkspaceId();
+    if (requireReceipt && (!isSupabaseConfigured() || !brandId || brandId !== activeBrandId || !workspaceScope)) return null;
+    const sameScope = () => writeScopeRef.current === workspaceScope;
+    if (requireReceipt && !sameScope()) return null;
     const result = await ResearchSourceService.registerAndExtract(url, brandId, state.researchSources || [], {
       existingSparks: state.viralSparks || [],
       existingMemories: state.memoryItems || [],
       brand: state.brand,
+      requirePersistence: requireReceipt,
     });
-    if (!result) return;
+    if (!result || (requireReceipt && (!sameScope() || result.persisted !== true || !isUuid(result.source.id)))) return null;
 
     const { source, patterns, videoSparks = [], videoMemories = [], brandPatch } = result;
+    if (requireReceipt && result.isExisting) return source;
 
     setState((prev: any) => {
+      if (requireReceipt && !sameScope()) return prev;
       const { memoryItems: newMemoryItems, viralSparks: newSparks, updatedSparks, updatedMemories } =
         ResearchDepartmentService.processPatterns(
           brandId,
@@ -3787,6 +3864,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         viralSparks: [...uniqueVideoSparks, ...newSparks, ...mergedSparks],
       };
     });
+    return source;
   };
 
   const removeResearchSource = (id: string) => {
@@ -3941,29 +4019,35 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   };
 
-  const addChatMessage = (msg: ChatMessage) => {
-    setState((prev: any) => ({
-      ...prev,
-      chatMessages: [...(prev.chatMessages || []), msg]
-    }));
-
-    if (isSupabaseConfigured()) {
-      void persistExecutiveMessage(
-        state.brand.name,
-        "default-session",
-        msg.sender === "spark" ? "director" : "user",
-        msg.text
-      );
-    }
+  const addChatMessage=(msg:ChatMessage)=>{
+    const id=msg.id || createFinalizedMessageId();
+    const key=currentConversationKey;
+    const validScope=!!key && conversationDesiredScope.current===key;
+    if (key && !validScope) return;
+    setState((prev:any)=>{
+      if(validScope&&prev.chatMessageScopeKey!==key)return prev;
+      const message={...msg,id,artifactRefs:conversationArtifactRefs(msg,(prev.productions||[]).map((p:any)=>p.id)),
+        persistenceStatus:msg.isStreaming?undefined:msg.persistenceStatus==="local_only"?"local_only":validScope&&isSupabaseConfigured()?"pending":"local_only"};
+      return {...prev,chatMessages:[...(prev.chatMessages||[]),message]};
+    });
   };
-
-  const updateChatMessage = (msgId: string, newText: string, isStreaming: boolean = false, media?: any) => {
-    setState((prev: any) => ({
-      ...prev,
-      chatMessages: (prev.chatMessages || []).map((m: any) =>
-        m.id === msgId ? { ...m, text: newText, isStreaming, ...(media ? { media } : {}) } : m
-      )
-    }));
+  const updateChatMessage=(msgId:string,newText:string,isStreaming=false,media?:any)=>{
+    const key=currentConversationKey;
+    const validScope=!!key && conversationDesiredScope.current===key;
+    if (key && !validScope) return;
+    setState((prev:any)=>{
+      if(validScope&&prev.chatMessageScopeKey!==key)return prev;
+      return {...prev,chatMessages:(prev.chatMessages||[]).map((m:ChatMessage)=>{
+        if(m.id!==msgId)return m;
+        const next={...m,text:newText,isStreaming,...(media?{media}:{})};
+        if(!isStreaming && m.isStreaming) return {...next,artifactRefs:conversationArtifactRefs(next,(prev.productions||[]).map((p:any)=>p.id)),persistenceStatus:validScope&&isSupabaseConfigured()?"pending":"local_only"};
+        return next;
+      })};
+    });
+  };
+  const retryChatMessage=(id:string)=>{
+    if(!currentConversationKey||conversationDesiredScope.current!==currentConversationKey||!conversationReady.current.has(currentConversationKey))return;
+    setState((prev:any)=>prev.chatMessageScopeKey!==currentConversationKey?prev:{...prev,chatMessages:(prev.chatMessages||[]).map((m:ChatMessage)=>m.id===id&&!m.isStreaming&&m.persistenceStatus==="local_only"?{...m,persistenceStatus:"pending"}:m)});
   };
 
   const activeAiRequestRef = React.useRef<boolean>(false);
@@ -4196,22 +4280,26 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
     } else if (intentResult?.intent === "creator_preference" || intentResult?.intentType === "creator_preference") {
+      if (!workspaceReady || !scope || !command.confirmed) return resultMessage("Confirm the creator preference in your active workspace first.");
       const formatPatch = intentResult.creatorPreference?.formatPatch || (intentResult.creatorPreferenceCandidate?.aspectRatio ? { aspectMode: intentResult.creatorPreferenceCandidate.aspectRatio.includes("16:9") ? "landscape" : "portrait" } as any : undefined);
       if (formatPatch) {
         if (!(await updateFormatSettings(formatPatch))) return resultMessage("The format preference could not be saved.");
       }
       const styleText = intentResult.creatorPreference?.styleDirective || intentResult.creatorPreferenceCandidate?.visualGenre || prompt;
-      addMemoryItem(styleText, "rule", "Style");
+      const saved = await addMemoryItem(styleText, "rule", "Style", true);
+      if (!saved || chatScopeRef.current !== scope) return resultMessage(formatPatch ? "The format was saved, but I could not verify saving the style rule." : "I could not verify saving the style rule.");
 
-      taskMedia = {
+      return resultMessage("Your creator preference was saved.", {
         type: "memory_saved",
-        id: `pref-${Date.now()}`,
+        id: saved.id,
         title: "Creator Preference Saved",
-        rule: styleText || "Updated global creator settings",
+        rule: saved.text,
         category: "Style",
         source: "Executive Chat",
-        meta: "Applied globally across all productions for this creator.",
-      };
+        status: "Saved",
+        isPinned: Boolean(saved.pinned),
+        meta: "Saved creator style rule in this workspace.",
+      });
     }
 
     // Universal Natural Language Task Router (Only executed with explicit intent or confirmation)
@@ -4414,32 +4502,21 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         meta: "Local cancellation requested. Provider shutdown must be independently confirmed.",
       };
     } else if (isResearchReq && urlMatch) {
-      const targetUrl = urlMatch[0];
-      addResearchSource(targetUrl);
-      const domain = targetUrl.replace(/^https?:\/\/(www\.)?/, "").split("/")[0] || "Research Source";
-      const platform = targetUrl.includes("youtube") ? "YouTube" : targetUrl.includes("tiktok") ? "TikTok" : targetUrl.includes("instagram") ? "Instagram" : "Profile Link";
-      taskMedia = {
-        type: "research_source",
-        id: `rs-${Date.now()}`,
-        title: domain,
-        url: targetUrl,
-        platform,
-        status: "Requested",
-        meta: "Research source submitted. Analysis has not yet been verified.",
-      };
+      if (!workspaceReady || !scope || !command.confirmed) return resultMessage("Confirm the exact research source in your signed-in workspace before starting analysis.");
+      let saved: ResearchSource | null = null;
+      try { saved = await addResearchSource(urlMatch[0], true); } catch {}
+      if (!saved || chatScopeRef.current !== scope) return resultMessage("The research source save could not be verified. No saved research card is available.");
+      return resultMessage(
+        saved.status === "active" ? "The research source was saved. Its recorded analysis and source details are available on the card." : "The research source was saved, but its analysis is unavailable or needs attention.",
+        {type:"research_source",id:saved.id,title:saved.displayName || saved.url,url:saved.url,platform:saved.platform,handle:saved.username,status:saved.status,meta:"Saved source record. Availability reflects recorded research evidence."}
+      );
     } else if (isMemoryReq) {
-      const cleanMem = prompt.replace(/remember|save this|add memory|never forget|note that/gi, "").trim();
-      const ruleText = cleanMem || prompt;
-      addMemoryItem(ruleText, "rule", "Strategy");
-      taskMedia = {
-        type: "memory_saved",
-        id: `mem-${Date.now()}`,
-        title: "Brand Memory Rule Saved",
-        rule: ruleText,
-        category: "Strategy",
-        source: "Executive Chat",
-        meta: "Committed to SPARK workspace memory bank",
-      };
+      if (!workspaceReady || !scope) return resultMessage("Open your signed-in workspace before saving a memory rule. Nothing was saved.");
+      const ruleText = prompt.replace(/^(?:remember|save this|add memory|never forget|note that)\s*[:,-]?\s*/i, "").trim();
+      if (!ruleText) return resultMessage("Tell me the rule you want me to remember.");
+      const saved = await addMemoryItem(ruleText, "rule", "Strategy", true);
+      if (!saved || chatScopeRef.current !== scope) return resultMessage("I couldn’t verify that memory rule was saved. No saved memory card is available.");
+      return resultMessage("I saved that rule in your workspace memory.", {type:"memory_saved",id:saved.id,title:"Brand Memory Rule Saved",rule:saved.text,category:saved.category || "Strategy",source:"Executive Chat",status:"Saved",isPinned:Boolean(saved.pinned),meta:"Saved workspace rule."});
     } else if (isWhatDidWeLearnReq) {
       const retPolicy = state.brand?.settings?.retentionPolicy;
       const interval = retPolicy?.targetOpenLoopIntervalSec;
@@ -4459,21 +4536,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         meta: interval && sampleSize > 0 ? `Target open loop every ~${interval}s (${sampleSize} observation sample).` : "No measured retention policy is available yet.",
       };
     } else if (isSampleReq) {
-      const spark = state.viralSparks?.[0];
-      const sparkId = spark?.id || "vs-1";
-      const created = createProductionFromSpark(sparkId);
-      const realProd = created?.production;
-      const realReview = created?.reviewItem;
-      taskMedia = {
-        type: "storyboard",
-        id: realReview?.id || realProd?.id || `sample-prod-${Date.now()}`,
-        title: realProd?.title || spark?.title || "Sample Storyboard Preview",
-        sceneCount: realProd?.scenes?.length || 3,
-        duration: "3:20",
-        coverFrame: undefined,
-        status: realReview?.status || "Pending Review",
-        meta: `One-time sample storyboard generated for "${realProd?.title || "Cut"}"`,
-      };
+      return resultMessage("Choose an exact existing Viral Spark or production to preview. I won’t substitute an unrelated sample or claim a storyboard has been rendered.");
     } else if (isApprovalReq) {
       // Publishing and review authorization must come from an exact production card, not a text keyword or arbitrary first row.
       return resultMessage("Use Approve on the exact production’s review card after inspecting the finished cut. No video was approved or scheduled.");
@@ -4955,6 +5018,9 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         state,
         thinkingState,
         workspaceLoad,
+        conversationHistoryStatus,
+        chatMessages: currentUserId && isSupabaseConfigured() && (!currentConversationKey || (state as any).chatMessageScopeKey !== currentConversationKey) ? [] : state.chatMessages,
+        retryChatMessage,
         refreshWorkspace,
         activeSessionId,
         sessions,

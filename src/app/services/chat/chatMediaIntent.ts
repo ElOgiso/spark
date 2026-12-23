@@ -6,7 +6,7 @@ export function classifyChatMediaRead(prompt:string):ChatMediaRead|null {
  if (/^(?:please\s+)?(?:create|generate|render|rewrite|edit|fix|make|schedule|publish|approve|retry|cancel|stop|change|set)\b/.test(q)) return null;
  if (/^(?:(?:please|can you|could you|would you)\s+)*(?:show|open|play|let me see|bring up)\b.*\b(?:screenplay|script draft)\b/.test(q))return 'screenplay';
  if (/^(?:(?:please|can you|could you|would you)\s+)*(?:show|open|play|let me see|bring up|where is)\b.*\b(?:video|film|movie|cut|clip)\b/.test(q))return 'video';
- if (/\b(?:what(?:'s| is| are) (?:generating|rendering|in progress|you doing|you working on)|how(?:'s| is) (?:the |my |our )?(?:film|movie|video|production|render|project)(?: doing| coming along| progressing)?|active jobs|active productions|in[- ]?flight|generation progress|pipeline status|rendering status|render progress|production status|any updates on (?:the |my |our )?(?:film|movie|video|production))\b/.test(q))return 'status';
+ if (/\b(?:what(?:'s| is| are) (?:generating|rendering|in progress|you doing|you working on)|what(?:'s| is) (?:the )?(?:current )?status (?:of|on|for) (?:the |my |our )?(?:film|movie|video|production|render|project)|how(?:'s| is) (?:the |my |our )?(?:film|movie|video|production|render|project)(?: doing| coming along| progressing)?|active jobs|active productions|in[- ]?flight|generation progress|pipeline status|rendering status|render progress|production status|any updates on (?:the |my |our )?(?:film|movie|video|production))\b/.test(q))return 'status';
  return null;
 }
 const norm=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();

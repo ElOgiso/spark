@@ -998,17 +998,11 @@ export async function setProviderOperationStatus(
 
   try {
     const healthMonitor = ServiceHealthMonitor.getInstance();
-    const current = healthMonitor.getMetrics(providerId);
-
-    healthMonitor.setMetrics(providerId, {
-      ...current,
-      status: enabled ? "healthy" : "disabled",
-      lastCheck: new Date().toISOString(),
-    });
+    healthMonitor.setEnabled(providerId, enabled);
 
     await logAdminAction(actorId, enabled ? "ENABLE_PROVIDER" : "DISABLE_PROVIDER", null, {
       providerId,
-      status: enabled ? "healthy" : "disabled",
+      status: enabled ? "unknown" : "disabled",
     });
 
     return { data: true, error: null, source: isSupabaseConfigured() ? "supabase" : "local" };

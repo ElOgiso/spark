@@ -903,13 +903,14 @@ export async function persistReviewCreate(brandId: string, item: ReviewItem) {
   return result.data ? reviewRowToDomain(result.data) : null;
 }
 
-export async function persistReviewApprove(id: string) {
-  if (!isSupabaseConfigured() || !isUuid(id)) return;
-  if (isProductionTombstoned(id)) return;
-  await updateReviewItem(id, {
+export async function persistReviewApprove(id: string): Promise<ReviewItem | null> {
+  if (!isSupabaseConfigured() || !isUuid(id) || isProductionTombstoned(id)) return null;
+  const result = await updateReviewItem(id, {
     status: "approved",
     approved_at: new Date().toISOString(),
   } as any);
+  if (result.error || !result.data || result.data.id !== id || result.data.status !== "approved") return null;
+  return reviewRowToDomain(result.data);
 }
 
 function isIgnorableOptionalTableError(error: any): boolean {

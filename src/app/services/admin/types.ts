@@ -106,9 +106,9 @@ export interface AdminProviderHealthItem {
   providerId: string;
   name: string;
   status: HealthStatus;
-  latencyMs: number;
-  errorRate: number;
-  lastCheck: string;
+  latencyMs?: number;
+  errorRate?: number;
+  lastCheck?: string;
   enabled: boolean;
   pricingRulesCount: number;
   pricingRules: PricingRule[];

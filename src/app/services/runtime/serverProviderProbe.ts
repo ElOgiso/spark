@@ -7,6 +7,8 @@ import { runtimeFetch } from "../../backend/runtimeFetch";
 import { mergeLiveModelsIntoCatalog } from "./modelCatalog";
 
 let serverProviderCache: Record<string, boolean> = {};
+let catalogObservedAt = 0;
+let catalogConfiguration: Record<string, boolean> = {};
 let probePromise: Promise<Record<string, boolean>> | null = null;
 
 export function isServerProviderAvailable(providerId: string): boolean {
@@ -23,6 +25,8 @@ export function setServerProviderAvailable(providerId: string, available: boolea
 export function clearServerProviderCache(): void {
   serverProviderCache = {};
   probePromise = null;
+  catalogObservedAt = 0;
+  catalogConfiguration = {};
 }
 
 export function getServerProviderCache(): Record<string, boolean> {
@@ -42,6 +46,8 @@ export async function probeServerProviders(): Promise<Record<string, boolean>> {
         const data = await res.json();
         if (data && typeof data.providers === "object") {
           serverProviderCache = { ...serverProviderCache, ...data.providers };
+          catalogConfiguration = { ...data.providers };
+          catalogObservedAt = typeof data.fetchedAt === "number" ? data.fetchedAt : 0;
         }
         if (data && typeof data.modelsByProvider === "object") {
           mergeLiveModelsIntoCatalog(data.modelsByProvider);
@@ -77,4 +83,11 @@ export async function probeGpuProviderEligibility(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Public catalog only proves server configuration, never owner authorization or tool access. */
+export function readProviderConfigurationEvidence(providerId: string, now = Date.now()): "configured" | "not_configured" | "unverified" {
+  if (!Number.isFinite(catalogObservedAt) || catalogObservedAt <= 0 || catalogObservedAt > now || now - catalogObservedAt > 15 * 60_000) return "unverified";
+  const configured = catalogConfiguration[providerId];
+  return configured === true ? "configured" : configured === false ? "not_configured" : "unverified";
 }

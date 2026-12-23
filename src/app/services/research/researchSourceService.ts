@@ -29,6 +29,8 @@ export interface ResearchWatchContext {
   existingSparks?: ViralSpark[];
   existingMemories?: MemoryItem[];
   brand?: Brand;
+  /** Chat registration must obtain a real source receipt before reporting success. */
+  requirePersistence?: boolean;
 }
 
 export const WATCH_FAIL_DESCRIPTION =
@@ -244,6 +246,7 @@ export class ResearchSourceService {
     source: ResearchSource;
     patterns: ResearchPattern[];
     isExisting?: boolean;
+    persisted?: boolean;
     videoSparks?: ViralSpark[];
     videoMemories?: MemoryItem[];
     brandPatch?: BrandBiblePatch | null;
@@ -258,10 +261,12 @@ export class ResearchSourceService {
     const existing = existingSources.find(
       (s) =>
         this.normalizeUrl(s.url) === normalized ||
-        (s.platform === platform && cleanUrl.includes(String(s.username || "").replace("@", "")))
+        (!ctx?.requirePersistence && s.platform === platform && Boolean(s.username) && cleanUrl.includes(String(s.username).replace("@", "")))
     );
 
     if (existing) {
+      // Chat adds are idempotent; an already-saved source exposes its stable ID. Sync is a separate explicit action.
+      if (ctx?.requirePersistence) return {source:existing,patterns:[],isExisting:true,persisted:true};
       const synced = await this.syncSource(existing, brandId, true, ctx);
       return { ...synced, isExisting: true };
     }
@@ -282,7 +287,7 @@ export class ResearchSourceService {
         },
       ];
 
-      const source: ResearchSource = {
+      let source: ResearchSource = {
         id: sourceId,
         platform,
         url: cleanUrl,
@@ -340,6 +345,18 @@ export class ResearchSourceService {
         updatedAt: now,
       };
 
+      let persisted = false;
+      if (ctx?.requirePersistence) {
+        if (!brandId) return null;
+        const saved = await persistResearchSourceCreate(brandId, source).catch(() => null);
+        if (!saved?.id) return null;
+        source = { ...source, ...saved };
+        persisted = true;
+      } else if (brandId) {
+        persistResearchSourceCreate(brandId, source).catch((err) =>
+          console.warn("[ResearchSourceService] Single video source persist notice:", err)
+        );
+      }
       let videoSparks: ViralSpark[] = [];
       let videoMemories: MemoryItem[] = [];
       let brandPatch: BrandBiblePatch | null = null;
@@ -349,13 +366,8 @@ export class ResearchSourceService {
         videoMemories = tickets.videoMemories;
         brandPatch = tickets.brandPatch || null;
       }
-      if (brandId) {
-        persistResearchSourceCreate(brandId, source).catch((err) =>
-          console.warn("[ResearchSourceService] Single video source persist notice:", err)
-        );
-      }
 
-      return { source, patterns: [], isExisting: false, videoSparks, videoMemories, brandPatch };
+      return { source, patterns: [], isExisting: false, persisted, videoSparks, videoMemories, brandPatch };
     }
 
     let extracted: ExtractedSourceResult;
@@ -408,7 +420,7 @@ export class ResearchSourceService {
       accepted: watchResult.accepted,
       platform,
     });
-    const source: ResearchSource = {
+    let source: ResearchSource = {
       ...draftSource,
       ...outcome,
       recentVideos: this.attachAcceptedWatchFields(draftSource.recentVideos || [], watchResult.accepted),
@@ -417,6 +429,19 @@ export class ResearchSourceService {
       videoResearch: watchResult.accepted[0],
     };
 
+    let persisted = false;
+    if (ctx?.requirePersistence) {
+      if (!brandId) return null;
+      const saved = await persistResearchSourceCreate(brandId, source).catch(() => null);
+      if (!saved?.id) return null;
+      source = { ...source, ...saved };
+      persisted = true;
+    } else if (brandId) {
+      persistResearchSourceCreate(brandId, source).catch((err) =>
+        console.warn("[ResearchSourceService] Source persist notice:", err)
+      );
+    }
+
     const tickets = this.applyWatchTickets({
       brandId,
       source,
@@ -424,16 +449,11 @@ export class ResearchSourceService {
       ctx,
     });
 
-    if (brandId) {
-      persistResearchSourceCreate(brandId, source).catch((err) =>
-        console.warn("[ResearchSourceService] Source persist notice:", err)
-      );
-    }
-
     return {
       source,
       patterns: [],
       isExisting: false,
+      persisted,
       videoSparks: tickets.videoSparks,
       videoMemories: tickets.videoMemories,
       brandPatch: tickets.brandPatch,

@@ -61,3 +61,12 @@ export const conversationRepository = {
     return res.data || null;
   },
 };
+
+// Canonical finalized transport; the legacy methods above are not a durable receipt.
+export {
+  createFinalizedMessageId,
+  listFinalizedConversationMessages,
+  persistFinalizedConversationMessage,
+  normalizeConversationArtifactRefs,
+} from "./finalizedConversationRepository";
+export type { ConversationScope, ConversationArtifactRef, FinalizedConversationInput, FinalizedConversationMessage } from "./finalizedConversationRepository";

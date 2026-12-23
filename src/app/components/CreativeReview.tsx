@@ -346,7 +346,12 @@ export function CreativeReview({ onNavigate, onBack, currentPage }: CreativeRevi
   };
 
   const handleApprove = async () => {
-    approveReviewItem(reviewId);
+    if (!canonicalMedia.canonicalMasterUrl && activeProd?.id && !mediaView.isGenerating && mediaView.scenes.some(s=>s.videoUrl) && mergeProductionScenes) {
+      try { await mergeProductionScenes(activeProd.id); setActionSuccess("Master assembly requested. Review the saved master before approving."); }
+      catch { setActionSuccess("Master assembly could not be verified. No approval was recorded."); }
+      return;
+    }
+    if (!(await approveReviewItem(reviewId))) { setActionSuccess("Approval blocked: verify the finished master and current review first."); return; }
     setActionSuccess("Approved");
     NotificationService.addNotification({
       title: "Production Approved",
@@ -356,14 +361,6 @@ export function CreativeReview({ onNavigate, onBack, currentPage }: CreativeRevi
       actionLabel: "View Calendar",
       relatedRoute: "/calendar"
     });
-
-    if (activeProd?.id && !canonicalMedia.canonicalMasterUrl && mediaView.scenes.some((s) => s.videoUrl) && mergeProductionScenes) {
-      try {
-        await mergeProductionScenes(activeProd.id);
-      } catch (err: any) {
-        console.warn("[CreativeReview] Post-approve merge notice:", err?.message || err);
-      }
-    }
 
     setTimeout(() => {
       onBack?.();
@@ -1406,9 +1403,9 @@ export function CreativeReview({ onNavigate, onBack, currentPage }: CreativeRevi
               className="flex-1 min-w-[160px]"
               icon={<CheckCircle2 className="w-5 h-5" />}
               onClick={handleApprove}
-              disabled={regenerating || exporting || activeProd?.isGeneratingAssets}
+              disabled={regenerating || exporting || mediaView.isGenerating || (!canonicalMedia.canonicalMasterUrl ? !mediaView.scenes.some(s=>s.videoUrl) : activeProd?.status !== "Ready for Review")}
             >
-              Approve Production
+              {!canonicalMedia.canonicalMasterUrl && mediaView.scenes.some(s=>s.videoUrl) ? "Assemble Master" : "Approve Production"}
             </Button>
             <Button
               variant="accent"
