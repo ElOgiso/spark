@@ -39,9 +39,8 @@
  .spark-muse-drawer-host .session-main{padding-left:10px;gap:8px}
  .spark-muse-drawer-host .drawer-entry{font-size:14.5px}
  .spark-muse-drawer-host .new-session{font-size:15px}
- /* A generic icon is honest when actual project cover is unavailable. */
- .spark-muse-drawer-host .proj-poster{display:grid;place-items:center}
- .spark-muse-drawer-host .proj-poster::before,.spark-muse-drawer-host .proj-poster::after{display:none}
+ /* Approved poster thumb: real cover when present, quiet gradient otherwise. */
+ .spark-muse-drawer-host .proj-poster img{position:relative;z-index:1}
  .spark-muse-drawer-host .drawer-close,.spark-muse-drawer-host .m-round{border-radius:50%}
  .spark-muse-settings-overlay{display:block;position:absolute;inset:0;z-index:80}
  .spark-muse-settings-scrim{position:absolute;inset:0;background:rgba(6,3,13,.55);backdrop-filter:blur(5px)}

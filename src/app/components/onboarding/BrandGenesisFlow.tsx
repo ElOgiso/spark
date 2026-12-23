@@ -976,28 +976,61 @@ function FrameEntry({
   );
 }
 
-/** Original welcome presentation, without mounting the old setup flow or any paid voice path. */
+/** Original welcome text/voice, approved v16 presentation: the exact
+ * smaller header Spark centre-screen, talking one line at a time (words
+ * rise as she says them, line fades, next replaces it), mute stops her
+ * voice only, then Get started flies her home into the header. The old
+ * splash/login/FrameEntry flow is untouched. Cache-only audio. */
 export function SparkChatWelcome({onBegin}:{onBegin:()=>void}) {
-  // New theme only. The existing FrameEntry, login and launch animation remain untouched.
   const lines=["Welcome. I'm Super Spark, your executive creative director.","Let's build the brand SPARK will run."];
-  const [line,setLine]=useState(0),[done,setDone]=useState(false),[clip,setClip]=useState<string|null>(null),[speaking,setSpeaking]=useState(false);
+  const emotions=["wave","invite"] as const;
+  const reduce=typeof window!=="undefined"&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [line,setLine]=useState(reduce?lines.length-1:0),[phase,setPhase]=useState<"show"|"out"|"done">(reduce?"done":"show"),[clip,setClip]=useState<string|null>(null),[delight,setDelight]=useState(false),[pop,setPop]=useState(0);
   const [muted,setMuted]=useState(()=>onboardDirectorVoiceService.isMuted());
-  const {displayed,done:typed}=useTypewriter(lines[line],28,220);
-  const audioRef=useRef<HTMLAudioElement>(null),mark=useRef<HTMLDivElement>(null),transitionRef=useRef(false);
-  useEffect(()=>{if(!typed)return;const t=setTimeout(()=>{if(line===0)setLine(1);else setDone(true);},650);return()=>clearTimeout(t);},[line,typed]);
+  const audioRef=useRef<HTMLAudioElement>(null),mark=useRef<HTMLDivElement>(null),transitionRef=useRef(false),delightTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const done=phase==="done";
+  const showDelight=(ms=850)=>{setDelight(true);if(delightTimer.current)clearTimeout(delightTimer.current);delightTimer.current=setTimeout(()=>setDelight(false),ms);};
+  useEffect(()=>()=>{if(delightTimer.current)clearTimeout(delightTimer.current);},[]);
+  useEffect(()=>{
+    if(reduce||done)return;
+    const words=lines[line].split(" ").length;
+    const hold=Math.max(2450,words*330+620);
+    const t=setTimeout(()=>{
+      if(line>=lines.length-1){setPhase("done");showDelight(1150);return;}
+      setPhase("out");
+    },hold);
+    return()=>clearTimeout(t);
+  },[line,phase,reduce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    if(phase!=="out")return;
+    const t=setTimeout(()=>{setLine(l=>Math.min(l+1,lines.length-1));setPhase("show");},480);
+    return()=>clearTimeout(t);
+  },[phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!done){setLine(lines.length-1);setPhase("done");showDelight(1150);}};
+    document.addEventListener("keydown",onKey);return()=>document.removeEventListener("keydown",onKey);
+  },[done]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{let live=true;void onboardDirectorVoiceService.getExistingWelcomeAudio().then(url=>{if(live)setClip(url);});return()=>{live=false;};},[]);
-  useEffect(()=>{if(clip&&!muted)void audioRef.current?.play().catch(()=>setSpeaking(false));},[clip]);
-  const toggle=()=>{const next=!muted;setMuted(next);onboardDirectorVoiceService.setMuted(next);if(next)audioRef.current?.pause();else void audioRef.current?.play().catch(()=>setSpeaking(false));};
-  const begin=()=>{if(transitionRef.current)return;transitionRef.current=true;audioRef.current?.pause();const node=mark.current;if(!node||!node.animate||window.matchMedia("(prefers-reduced-motion: reduce)").matches){onBegin();return;}
+  useEffect(()=>{if(clip&&!muted)void audioRef.current?.play().catch(()=>{});},[clip]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle=()=>{const next=!muted;setMuted(next);onboardDirectorVoiceService.setMuted(next);if(next)audioRef.current?.pause();else void audioRef.current?.play().catch(()=>{});};
+  const tapSpark=()=>{setPop(n=>n+1);showDelight(750);if(!muted)void audioRef.current?.play().catch(()=>{});};
+  const begin=()=>{if(transitionRef.current)return;transitionRef.current=true;audioRef.current?.pause();const node=mark.current;if(!node||!node.animate||reduce){onBegin();return;}
     const r=node.getBoundingClientRect(),narrow=window.innerWidth<=860,x=narrow?window.innerWidth/2:340,y=narrow?52:30,scale=(narrow?72:34)/r.width;
-    const anim=node.animate([{transform:"translate(0,0) scale(1)"},{transform:`translate(${x-r.x-r.width/2}px,${y-r.y-r.height/2}px) scale(${scale})`}],{duration:650,easing:"cubic-bezier(.22,1,.36,1)",fill:"forwards"});void anim.finished.then(onBegin,onBegin);};
-  return <div className="spark-v16-welcome" data-approved-welcome>
-    <button type="button" className="v16-welcome-voice" onClick={toggle} aria-label={muted?"Unmute guide voice":"Mute guide voice"}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>
-    <div className="v16-welcome-inner"><div ref={mark} className="v16-welcome-star spark-muse-header"><div className="agent" data-state={speaking?"dancing":"idle"}><span className="spark-wrap"><ApprovedSparkStar/></span></div></div>
-      <p className="v16-welcome-line" aria-live="off">{displayed}</p><span className="sr-only">{lines[line]}</span>
-      <div className="v16-welcome-cta">{done&&<button type="button" onClick={begin}>Get started</button>}</div>
+    const dx=x-r.x-r.width/2,dy=y-r.y-r.height/2;
+    const anim=node.animate([{transform:"translate(0,0) scale(1) rotate(0deg)"},{transform:`translate(${dx*0.52}px,${dy*0.68-52}px) scale(${(1+scale)/2}) rotate(-7deg)`,offset:0.46},{transform:`translate(${dx}px,${dy}px) scale(${scale}) rotate(0deg)`}],{duration:1020,easing:"cubic-bezier(.22,1,.36,1)",fill:"forwards"});
+    let landed=false;const land=()=>{if(landed)return;landed=true;onBegin();};void anim.finished.then(land,land);setTimeout(land,1600);};
+  const words=lines[line].split(" ");
+  return <div className="spark-v16-welcome" data-approved-welcome role="dialog" aria-modal="true" aria-label="Welcome to Spark">
+    <button type="button" className={`v16-welcome-voice${muted?" muted":""}`} onClick={toggle} aria-pressed={muted} title={muted?"Tap to unmute Spark":"Tap to mute Spark"} aria-label={muted?"Voice muted. Tap to unmute Spark while she is talking":"Voice. Tap to mute Spark while she is talking"}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4Z" fill="currentColor" stroke="none"/>{muted?<path d="m16 9.5 5 5M21 9.5l-5 5"/>:<path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.4 7.4 0 0 1 0 10.4"/>}</svg>
+    </button>
+    <div className="v16-welcome-inner"><h1 className="sr-only">Welcome to Spark</h1>
+      <div ref={mark} className="v16-welcome-star spark-muse-header" onClick={tapSpark} aria-hidden="true"><div className={`agent${delight?" delight":""}`} data-state={done?"idle":"talking"} data-emotion={done?"invite":emotions[line]}><span key={pop} className={`spark-wrap${pop?" pop":""}`}><ApprovedSparkStar/></span></div></div>
+      <p className={`v16-welcome-line${phase==="out"?" out":" show"}`} aria-hidden="true">{words.map((w,i)=><span key={`${line}-${i}`} className={`w-word${/^(spark[,.]?|beautiful|film\.?)$/i.test(w)?" accent":""}`} style={{transitionDelay:reduce||done?"0ms":`${i*88}ms`}}>{w}</span>)}</p>
+      <span className="sr-only" aria-live="polite">{lines[line]}</span>
+      <div className="v16-welcome-cta">{done&&<button type="button" onClick={begin} aria-label="Get started with Spark">Get started</button>}</div>
     </div>
-    {clip&&<audio ref={audioRef} src={clip} preload="auto" onPlay={()=>setSpeaking(true)} onPause={()=>setSpeaking(false)} onEnded={()=>setSpeaking(false)} onError={()=>setSpeaking(false)}/>}
+    {clip&&<audio ref={audioRef} src={clip} preload="auto"/>}
   </div>;
 }
 

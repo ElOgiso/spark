@@ -16,7 +16,7 @@ export interface SparkMuseMobileHeaderProps {
   /** Optional existing, real current-task detail action. Not a preview-pack cycler. */
   onOpenActivity?:()=>void;
 }
-const working=new Set(["dancing","production","generating","singing","magic","posting","warning"]);
+const working=new Set(["talking","dancing","production","generating","singing","magic","posting","warning"]);
 function useTypedActivity(activity:SparkAgentActivity) {
   const [text,setText]=useState(activity.label);
   const [reduce,setReduce]=useState(()=>typeof matchMedia!=="undefined"&&matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -38,11 +38,18 @@ function useTypedActivity(activity:SparkAgentActivity) {
 }
 export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
  const {activity}=props;
- const press=useRef<ReturnType<typeof setTimeout>|null>(null), long=useRef(false);
- const clearPress=()=>{if(press.current){clearTimeout(press.current);press.current=null;}};
- useEffect(()=>()=>clearPress(),[]);
- const startPress=()=>{if(!props.onToggleReadAloud||props.callDisabled)return;clearPress();long.current=false;press.current=setTimeout(()=>{long.current=true;props.onCall();},550);};
- const voiceClick=()=>{if(long.current){long.current=false;return;}(props.onToggleReadAloud||props.onCall)();};
+ // Approved tap/hold separation: tap mutes/unmutes, 550ms hold (ring
+ // fills, pointer or keyboard) opens voice; release click is swallowed.
+ const press=useRef<ReturnType<typeof setTimeout>|null>(null), raf=useRef(0), holdStart=useRef(0), holdFrom=useRef<{x:number;y:number}|null>(null), fired=useRef(false), suppress=useRef(false), keyHolding=useRef(false);
+ const voiceRef=useRef<HTMLButtonElement>(null);
+ const [holding,setHolding]=useState(false);
+ const clearPress=()=>{if(press.current){clearTimeout(press.current);press.current=null;}cancelAnimationFrame(raf.current);holdFrom.current=null;setHolding(false);voiceRef.current?.style.setProperty("--hold","0%");};
+ useEffect(()=>()=>{if(press.current)clearTimeout(press.current);cancelAnimationFrame(raf.current);},[]);
+ const startPress=(x?:number,y?:number)=>{if(!props.onToggleReadAloud||props.callDisabled)return;clearPress();fired.current=false;holdFrom.current=typeof x==="number"&&typeof y==="number"?{x,y}:null;holdStart.current=performance.now();setHolding(true);
+   const tick=()=>{const frac=Math.min(1,(performance.now()-holdStart.current)/550);voiceRef.current?.style.setProperty("--hold",`${frac*100}%`);if(frac<1&&press.current)raf.current=requestAnimationFrame(tick);};
+   raf.current=requestAnimationFrame(tick);
+   press.current=setTimeout(()=>{press.current=null;fired.current=true;suppress.current=true;setHolding(false);voiceRef.current?.style.setProperty("--hold","0%");navigator.vibrate?.(12);props.onCall();setTimeout(()=>{suppress.current=false;},800);},550);};
+ const voiceClick=()=>{if(suppress.current){suppress.current=false;return;}(props.onToggleReadAloud||props.onCall)();};
  const {text,caret}=useTypedActivity(activity);
  const pillRef=useRef<HTMLSpanElement>(null);
  const statusRef=useRef<HTMLSpanElement>(null);
@@ -62,8 +69,16 @@ export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
     </button>
     {props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
     <span className="spark-muse-sr-only" role="status" aria-live="polite" aria-atomic="true">{activity.label}</span>
-    <button className="m-round" type="button" onClick={voiceClick} onPointerDown={startPress} onPointerUp={clearPress} onPointerCancel={clearPress} onPointerLeave={clearPress} aria-label={props.onToggleReadAloud?(props.readAloud?"Mute replies":"Read replies aloud"):"Voice call"} title={props.onToggleReadAloud?"Tap to mute or unmute; hold for voice conversation":"Voice call"} disabled={props.callDisabled}>
-      {props.onToggleReadAloud?<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M4 9H7L12 5V19L7 15H4Z"/>{props.readAloud?<path d="M15 9Q19 12 15 15M18 6Q24 12 18 18"/>:<path d="M16 9L21 15M21 9L16 15"/>}</svg>:<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>}
+    <button ref={voiceRef} className={`m-round${props.onToggleReadAloud?" voice-btn":""}${holding?" holding":""}${props.onToggleReadAloud&&!props.readAloud?" muted":""}`} type="button" onClick={voiceClick}
+      onPointerDown={e=>{if(e.pointerType==="mouse"&&e.button!==0)return;startPress(e.clientX,e.clientY);}}
+      onPointerMove={e=>{if(holdFrom.current&&Math.hypot(e.clientX-holdFrom.current.x,e.clientY-holdFrom.current.y)>14)clearPress();}}
+      onPointerUp={()=>{if(!fired.current)clearPress();}} onPointerCancel={()=>{if(!fired.current)clearPress();}} onPointerLeave={()=>{if(!fired.current)clearPress();}}
+      onContextMenu={e=>{if(props.onToggleReadAloud)e.preventDefault();}}
+      onKeyDown={e=>{if(!props.onToggleReadAloud||(e.key!=="Enter"&&e.key!==" "))return;e.preventDefault();if(e.repeat||keyHolding.current)return;keyHolding.current=true;startPress();}}
+      onKeyUp={e=>{if(!props.onToggleReadAloud||(e.key!=="Enter"&&e.key!==" "))return;e.preventDefault();if(!keyHolding.current)return;keyHolding.current=false;if(fired.current){fired.current=false;return;}clearPress();props.onToggleReadAloud();}}
+      aria-pressed={props.onToggleReadAloud?!props.readAloud:undefined} aria-haspopup={props.onToggleReadAloud?"dialog":undefined}
+      aria-label={props.onToggleReadAloud?(props.readAloud?"Voice. Tap to mute Spark while she is talking. Press and hold to open voice conversation":"Voice muted. Tap to unmute Spark. Press and hold to open voice conversation"):"Voice call"} title={props.onToggleReadAloud?"Tap to mute Spark · Hold for voice conversation":"Voice call"} disabled={props.callDisabled}>
+      {props.onToggleReadAloud?<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4Z" fill="currentColor" stroke="none"/>{props.readAloud?<path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.4 7.4 0 0 1 0 10.4"/>:<path d="m16 9.5 5 5M21 9.5l-5 5"/>}</svg>:<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>}
     </button>
    </div>
  </header>

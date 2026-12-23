@@ -2,9 +2,29 @@ import React from "react";
 import {BarChart3,TrendingUp,Wallet,Film,AlertTriangle,Sparkles} from "lucide-react";
 import type {AnalyticsInsight,ViralSpark} from "../../domain/types";
 export type V16CardKind="trend"|"analytics"|"credits"|"plans"|"refill"|"first_clip";
-export const V16_PLANS=[["Free",0],["Pro",2],["Premium",4],["Super",10],["Ultra",20]] as const;
+/**
+ * Approved v16 plan structure. Connected-account limits are the approved
+ * limits (any platform mix); prices and monthly credits are the prototype's
+ * demo estimates, never final pricing and never a live offer: checkout is
+ * not connected, so nothing here can be bought and no receipt is issued.
+ * Tuple: [name, connectedAccounts, demoMonthlyPriceUsd, demoCreditsPerMonth].
+ */
+export const V16_PLANS=[
+ ["Free",0,0,0],
+ ["Pro",2,19,300],
+ ["Premium",4,49,1200],
+ ["Super",10,99,3000],
+ ["Ultra",20,199,7500],
+] as const;
+/** Demo-estimate refill packs: [credits, demoPriceUsd]. Checkout unavailable. */
+export const V16_REFILL_PACKS=[[100,8.5],[500,39],[1500,105],[5000,325]] as const;
+/** Demo estimate only: credits for one 15-30s clip. */
+export const V16_CLIP_CREDIT_ESTIMATE=15;
 const headers:Record<V16CardKind,string>={trend:"Trending, and right for Spark",analytics:"Your analytics",credits:"Your credits",plans:"Plans and access",refill:"Credit refill",first_clip:"Your first clip"};
 const clean=(v:unknown,max=280)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,max):"";
+const money=(n:number)=>"$"+(Number.isInteger(n)?String(n):n.toFixed(2));
+const clipsFor=(credits:number)=>Math.floor(credits/V16_CLIP_CREDIT_ESTIMATE);
+const CHECKOUT_UNAVAILABLE="Checkout is unavailable in Spark right now: nothing can be bought here, nothing will be charged, and no billing receipt will be issued.";
 export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
  const p=prompt.trim().toLowerCase().replace(/[?!\.]+$/,"").replace(/^(?:please |can you |could you |would you )+/,"");
  if(/^(?:show(?: me)? (?:my |our |the )?(?:actual )?(?:analytics|performance)(?: please)?|how (?:did it|are we) (?:do|doing)|analytics|what(?:'s| is) our performance)$/.test(p))return "analytics";
@@ -25,21 +45,46 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   const rows=(data.insights||[]).filter(i=>i&&clean(i.title)).slice(0,6);
   return [lead,"Latest saved workspace analytics · figures are not a new live refresh",...rows.map(i=>[clean(i.title),clean(i.metric,40)||"Unavailable",clean(i.change,40)||"—",clean(i.description)].join(" · ")),...(rows.length?[]:["No verified performance measurements have been saved yet."])].join("\n");
  }
- if(kind==="credits")return [lead,typeof data.balance==="number"&&Number.isFinite(data.balance)&&data.balance>=0?data.balance.toLocaleString()+" credits available":"Balance unavailable","This is the account balance, not a subscription allowance. Plan expiry and refill purchases are not connected."].join("\n");
- if(kind==="plans")return [lead,"Approved plan structure · prices and billing are not configured.",...V16_PLANS.map(([name,limit])=>name+" · "+(limit?limit+" connected accounts":"One proposed setup and first clip; no ongoing connected accounts")),"No active commercial plan or checkout is verified in Spark."].join("\n");
- if(kind==="refill")return [lead,"Payment and refill purchases are not connected. No pack price or credit purchase is confirmed.","Your existing credits remain available under the current production safeguards."].join("\n");
- return [lead,data.firstClip?"Saved cut: "+clean(data.firstClip):"No playable first clip verified yet.","The proposed one-time free creation entitlement is not connected. Existing credit and approval safeguards still apply."].join("\n");
+ if(kind==="credits"){
+  const balance=typeof data.balance==="number"&&Number.isFinite(data.balance)&&data.balance>=0?data.balance:null;
+  const lines=[lead,balance===null?"Balance unavailable":balance.toLocaleString()+" credits available"];
+  if(balance!==null&&balance<V16_CLIP_CREDIT_ESTIMATE)lines.push("Credits are out for another clip: one 15-30s clip is about "+V16_CLIP_CREDIT_ESTIMATE+" credits (demo estimate), and the exact cost is always shown before Spark generates.");
+  else if(balance!==null&&clipsFor(balance)<=2)lines.push("Running low: about "+clipsFor(balance)+" more 15-30s clip"+(clipsFor(balance)===1?"":"s")+" at the demo estimate of "+V16_CLIP_CREDIT_ESTIMATE+" credits a clip. Spark warns you here before credits run out; the exact cost is always shown before any spend.");
+  lines.push("This is the account balance, not a subscription allowance. Plan period and credit expiry are not connected, so Spark cannot confirm an expiry date here and no expiry is assumed.");
+  lines.push(CHECKOUT_UNAVAILABLE);
+  return lines.join("\n");
+ }
+ if(kind==="plans")return [
+  lead,
+  "Demo estimates, not final pricing · connected accounts can be any platform mix",
+  ...V16_PLANS.map(([name,accounts,price,credits])=>name==="Free"
+   ?"Free · No ongoing connected accounts · $0 · Setup creation + one 15-30s clip to watch and review"
+   :name+" · "+accounts+" connected accounts · "+money(price)+"/month demo estimate · "+credits.toLocaleString()+" credits/month demo estimate · about "+clipsFor(credits)+" clips/month demo estimate"),
+  CHECKOUT_UNAVAILABLE+" No active commercial plan is verified in Spark, and the exact cost is always shown before Spark generates — never a surprise charge.",
+ ].join("\n");
+ if(kind==="refill")return [
+  lead,
+  "Demo estimates, not final pricing · refill packs sit on top of an active plan",
+  ...V16_REFILL_PACKS.map(([credits,price])=>"+"+credits.toLocaleString()+" credits · "+money(price)+" demo estimate · about "+clipsFor(credits)+" clips demo estimate"),
+  "Your existing credits remain available under the current production safeguards, and your plan's connected-account limit still applies. Plan period and credit expiry are not connected, so a refill cannot be shown to extend them. "+CHECKOUT_UNAVAILABLE,
+ ].join("\n");
+ return [
+  lead,
+  data.firstClip?"Saved cut: "+clean(data.firstClip):"No playable first clip verified yet.",
+  "On Free you get your setup creation plus one 15-30s movie clip to watch and review — no card, no charge. That clip is yours to keep; asking for another creation, or to continue it into a film, brings the plans up right here in chat, never a wall, and dismissing them keeps this chat and your clip.",
+  "The one-time free entitlement is not connected to billing yet, so Spark cannot confirm whether it has been used. Existing credit and approval safeguards still apply, and nothing will be charged.",
+ ].join("\n");
 }
 export function v16SnapshotKind(text:string):V16CardKind|undefined{return (Object.keys(headers) as V16CardKind[]).find(k=>text.startsWith(headers[k]+"\n"));}
 export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardKind;text:string;onPrompt:(q:string)=>void;onGallery:()=>void}){
  const [title,subtitle,...rows]=text.split("\n");
- const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:Wallet;
+ const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:Wallet;
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":"Demo estimates · checkout unavailable";
  return <section className="v16-inline-insight" aria-label={title}>
-  <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Production preview":"Plan and billing"}</small></div></header>
+  <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
-  kind==="plans"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Pricing not configured</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<button className="v16-primary-card" disabled>Choose plan · unavailable</button></>:
-  kind==="refill"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> No payment will be taken.</div><button className="v16-primary-card" disabled>Refill unavailable</button></>:
-  kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<button className="v16-primary-card" onClick={onGallery}>Open your gallery</button></>:
+  kind==="plans"||kind==="refill"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Demo estimate · not final pricing</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Checkout unavailable — no payment will be taken and no receipt issued.</div><button className="v16-primary-card" disabled>{kind==="plans"?"Choose plan · checkout unavailable":"Refill · checkout unavailable"}</button>{kind==="refill"&&<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>Or view plans</button></div>}</>:
+  kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
   <><small>{subtitle}</small>{rows.map((r,i)=>{const [heading,...parts]=r.split(" · ");return <article className="v16-insight-row" key={i}><b>{heading}</b>{parts.length>0&&<p>{parts.join(" · ")}</p>}</article>})}{kind==="trend"&&<button className="v16-primary-card" onClick={()=>onPrompt("Help me develop an original idea from my saved research")}>Discuss ideas</button>}</>}
  </section>;
 }

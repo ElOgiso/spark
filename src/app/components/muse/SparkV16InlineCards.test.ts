@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,V16_PLANS} from "./SparkV16InlineCards";
+import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
 test("approved cards read snapshots, never imply model generation or payment",()=>{
  assert.equal(v16ReadOnlyIntent("Show my actual analytics"),"analytics");
  assert.equal(v16ReadOnlyIntent("What is trending for my project?"),"trend");
@@ -13,8 +13,52 @@ test("approved cards read snapshots, never imply model generation or payment",()
  assert.doesNotMatch(makeV16CardText("credits",{ready:false,balance:12345}),/12345|12,345/);
  assert.match(makeV16CardText("credits",{ready:true,balance:50}),/50 credits available/);
  assert.match(makeV16CardText("credits",{ready:true,balance:null}),/Balance unavailable/);
+ // Approved connected-account limits: Free none ongoing, Pro 2, Premium 4, Super 10, Ultra 20.
+ assert.deepEqual(V16_PLANS.map(p=>p[0]),["Free","Pro","Premium","Super","Ultra"]);
  assert.deepEqual(V16_PLANS.map(p=>p[1]),[0,2,4,10,20]);
- assert.match(makeV16CardText("plans",{ready:true}),/prices and billing are not configured/);
- assert.match(makeV16CardText("first_clip",{ready:true}),/No playable first clip verified/);
- assert.doesNotMatch(makeV16CardText("refill",{ready:true}),/\$[0-9]/);
+});
+test("plans and refill show demo-labelled estimates with checkout clearly unavailable",()=>{
+ const plans=makeV16CardText("plans",{ready:true});
+ assert.match(plans,/Free · No ongoing connected accounts · \$0 · Setup creation \+ one 15-30s clip/);
+ assert.match(plans,/Pro · 2 connected accounts · \$19\/month demo estimate · 300 credits\/month demo estimate/);
+ assert.match(plans,/Premium · 4 connected accounts · \$49\/month demo estimate · 1,200 credits\/month demo estimate/);
+ assert.match(plans,/Super · 10 connected accounts · \$99\/month demo estimate · 3,000 credits\/month demo estimate/);
+ assert.match(plans,/Ultra · 20 connected accounts · \$199\/month demo estimate · 7,500 credits\/month demo estimate/);
+ assert.match(plans,/Demo estimates, not final pricing/);
+ assert.match(plans,/Checkout is unavailable/);
+ assert.match(plans,/nothing will be charged, and no billing receipt will be issued/);
+ assert.doesNotMatch(plans,/payment successful|receipt:/i);
+ const refill=makeV16CardText("refill",{ready:true});
+ assert.deepEqual(V16_REFILL_PACKS.map(p=>p[0]),[100,500,1500,5000]);
+ assert.match(refill,/\+100 credits · \$8\.50 demo estimate/);
+ assert.match(refill,/\+500 credits · \$39 demo estimate/);
+ assert.match(refill,/\+1,500 credits · \$105 demo estimate/);
+ assert.match(refill,/\+5,000 credits · \$325 demo estimate/);
+ assert.match(refill,/Demo estimates, not final pricing/);
+ assert.match(refill,/Checkout is unavailable/);
+ assert.match(refill,/no billing receipt will be issued/);
+});
+test("credits low and expiry copy stays honest, with no fake billing state",()=>{
+ const low=makeV16CardText("credits",{ready:true,balance:30});
+ assert.match(low,/30 credits available/);
+ assert.match(low,/Running low: about 2 more 15-30s clips at the demo estimate/);
+ assert.match(low,/credit expiry are not connected, so Spark cannot confirm an expiry date/);
+ assert.match(low,/Checkout is unavailable/);
+ const out=makeV16CardText("credits",{ready:true,balance:0});
+ assert.match(out,/Credits are out for another clip/);
+ const plenty=makeV16CardText("credits",{ready:true,balance:5000});
+ assert.doesNotMatch(plenty,/Running low|Credits are out/);
+ assert.doesNotMatch(plenty,/plan period ends|expires on|renews/i);
+});
+test("free first clip is the 15-30s blocker, inline and never a wall",()=>{
+ const none=makeV16CardText("first_clip",{ready:true});
+ assert.match(none,/No playable first clip verified yet/);
+ assert.match(none,/setup creation plus one 15-30s movie clip/);
+ assert.match(none,/no card, no charge/);
+ assert.match(none,/brings the plans up right here in chat, never a wall/);
+ assert.match(none,/not connected to billing yet, so Spark cannot confirm whether it has been used/);
+ const saved=makeV16CardText("first_clip",{ready:true,firstClip:"Opening cut"});
+ assert.match(saved,/Saved cut: Opening cut/);
+ assert.match(saved,/yours to keep/);
+ assert.doesNotMatch(saved,/gallery/i);
 });

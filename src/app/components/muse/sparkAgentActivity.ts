@@ -1,5 +1,5 @@
 /** Presentation only: callers project existing workspace/turn evidence, never schedule tasks here. */
-export type SparkAgentPack = "idle"|"dancing"|"production"|"generating"|"singing"|"magic"|"posting"|"done"|"blocked"|"warning";
+export type SparkAgentPack = "idle"|"talking"|"dancing"|"production"|"generating"|"singing"|"magic"|"posting"|"done"|"blocked"|"warning";
 export type SparkAgentActivity = { pack:SparkAgentPack; label:string };
 export type ChatActivityEvidence = {
   /** True only for the active owner/workspace/session or verified current production. */
@@ -33,7 +33,7 @@ export function resolveSparkAgentActivity(e:ChatActivityEvidence):SparkAgentActi
   if(e.chatSending){
     // Existing model router emits these generic progress steps. They do not prove actual media generation.
     const known:Record<string,string>={"Reviewing workspace...":"Reviewing workspace…","Researching...":"Working on your request…","Thinking...":"Thinking…","Finalizing...":"Finalizing reply…","Planning...":"Planning your reply…"};
-    return {pack:"production",label:known[e.thinkingStep||""]||"Thinking…"};
+    return {pack:"talking",label:known[e.thinkingStep||""]||"Thinking…"};
   }
   if((e.turn?.state==="done"&&e.turn.verifiedReceipt===true)||(t?.state==="completed"&&t.verifiedReceipt===true))return {pack:"done",label:"Done"};
   return {pack:"idle",label:"Here with you"};
