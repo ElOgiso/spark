@@ -1226,7 +1226,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             className={`relative flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/90 border-b border-white/10 backdrop-blur-md" : "border-b border-border/50 bg-card/40 backdrop-blur-md"}`}
             style={{ paddingTop: "max(0px, env(safe-area-inset-top))" }}
           >
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-3">
               {/* Desktop Toggle Sidebar */}
               <button
                 onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -1239,19 +1239,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               {/* Mobile History Drawer Button */}
               <button
                 onClick={() => setIsMobileDrawerOpen(true)}
-                className="md:hidden flex shrink-0 items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl border border-purple-500/30 bg-purple-500/10 text-purple-300 text-xs font-semibold cursor-pointer"
+                className="md:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-purple-500/30 bg-purple-500/10 text-purple-300 text-xs font-semibold cursor-pointer"
               >
                 <History className="w-3.5 h-3.5" />
                 History
               </button>
 
-              <SparkLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" variant="superspark" />
-              <div className="min-w-0">
-                <h2 className="text-sm sm:text-base whitespace-nowrap font-semibold leading-tight flex items-center gap-1.5">
+              <SparkLogo className="w-9 h-9" variant="superspark" />
+              <div>
+                <h2 className="text-base font-semibold leading-tight flex items-center gap-1.5">
                   Super Spark
                   <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse mt-0.5" />
                 </h2>
-                <p className="text-[10px] sm:text-xs text-muted-foreground truncate"><span className="sm:hidden">Creative Director</span><span className="hidden sm:inline">Executive Creative Director & Media OS Partner</span></p>
+                <p className="text-xs text-muted-foreground">Executive Creative Director & Media OS Partner</p>
               </div>
             </div>
 
@@ -1309,7 +1309,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
                     <div
                       className={`
-                        max-w-[85%] min-w-0 rounded-2xl px-3 sm:px-5 py-4 text-sm leading-relaxed shadow-lg flex flex-col gap-2.5
+                        max-w-[85%] rounded-2xl px-5 py-4 text-sm leading-relaxed shadow-lg flex flex-col gap-2.5
                         ${
                           isSpark
                             ? (isSparkMediaTheme ? "bg-white/[0.04] border border-white/10 text-white/90" : "bg-card border border-border/60 text-foreground")
@@ -1502,7 +1502,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
                           {/* Account status is current, not an assistant claim. */}
                           {msg.media.type === "account_status" && (
-                            <div className="space-y-2 bg-background/50 rounded-lg p-3 border border-border/40 text-xs">
+                            <div className="space-y-1.5 bg-background/50 rounded-lg p-3 border border-border/40 text-xs">
                               {chatScope.status!=="ready"||chatScope.loadedBrandId!==chatScope.brandId ? <p className="text-muted-foreground">Connection status is unavailable until the workspace has loaded.</p> :
                               ["youtube","x","tiktok","instagram"].map(platKey=>{
                                 const acc=accounts.find((a:any)=>normalizePlatformKey(String(a.platform||""))===platKey);
@@ -1585,11 +1585,11 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/30 z-20">
                               {/* Exact production actions: no inferred target, no automatic publish. */}
                               {productionMedia && liveCard && <>
-                                {liveCard.canCancel && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"cancel"})} className="py-2 px-3 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 text-xs font-semibold">Cancel</button>}
-                                {liveCard.canApprove && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"approve"})} className="py-2 px-3 rounded-lg bg-success text-white text-xs font-semibold">Approve</button>}
-                                {liveCard.canRequestEdit && <button onClick={()=>handleActionRequestEdit(msg.media!)} className="py-2 px-3 rounded-lg bg-secondary text-foreground text-xs font-semibold">Request Edit</button>}
-                                {liveCard.canRegenerate && ProductionGenerationGuard.isEnabled(chatScope.brandId) && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"regenerate"})} className="py-2 px-3 rounded-lg bg-secondary text-foreground text-xs font-semibold">{liveCard.production.status==="Drafting"?"Generate":"Regenerate"}</button>}
-                                {onNavigate&&!liveCard.screenplayOnly&&<button onClick={()=>{openProductionReviewDetail(onNavigate,liveCard.production.id);onClose()}} className="py-2 px-3 rounded-lg bg-accent text-accent-foreground text-xs font-semibold">Open Review</button>}
+                                {liveCard.canCancel && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"cancel"})} className="py-2 px-3 rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive border border-destructive/30 text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer">Cancel</button>}
+                                {liveCard.canApprove && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"approve"})} className="flex-1 py-2 rounded-lg bg-success hover:bg-success/90 text-white text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer">Approve</button>}
+                                {liveCard.canRequestEdit && <button onClick={()=>handleActionRequestEdit(msg.media!)} className="flex-1 py-2 rounded-lg bg-destructive hover:bg-destructive/90 text-white text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer">Request Edit</button>}
+                                {liveCard.canRegenerate && ProductionGenerationGuard.isEnabled(chatScope.brandId) && <button onClick={()=>setConfirmAction({cardId:cardKey!,type:"regenerate"})} className="px-3 py-2 rounded-lg bg-secondary hover:bg-secondary/90 text-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer">{liveCard.production.status==="Drafting"?"Generate":"Regenerate"}</button>}
+                                {onNavigate&&!liveCard.screenplayOnly&&<button onClick={()=>{openProductionReviewDetail(onNavigate,liveCard.production.id);onClose()}} className="flex-1 py-2 rounded-lg bg-accent text-accent-foreground text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer">Open Review</button>}
                               </>}
 
                               {/* Character Image Actions */}

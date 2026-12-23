@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {AlertTriangle,Film,Image as ImageIcon} from "lucide-react";
+import {AlertTriangle,Film,Sparkles,Image as ImageIcon} from "lucide-react";
 import type {ChatProductionCardView} from "../services/production/ui/chatProductionCard";
 function Clip({url,label}:{url:string;label:string}){
  const [error,setError]=useState(false);
@@ -25,8 +25,8 @@ export function ChatProductionMedia({view}:{view:ChatProductionCardView|null}){
  </div>;
  return <div className="space-y-3 min-w-0">
   {view.active&&<div className="space-y-1.5 bg-background/50 p-3 rounded-lg border border-border/40" role="status">
-   <div className="flex items-center justify-between gap-2 text-[11px]"><span className="font-semibold">{progress?.stage||"Generation status"}</span><span className="font-mono text-purple-300">{progress?.percent==null?"Undetermined":`${progress.percent}%`}</span></div>
-   {progress?.percent!=null?<progress aria-label="Generation progress" className="w-full h-2 accent-purple-500" max={100} value={progress.percent}/>:<p className="text-[10px] text-muted-foreground">No measured progress is available yet.</p>}
+   <div className="flex items-center justify-between text-[11px]"><span className="font-semibold text-foreground flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-purple-400 animate-spin" />Stage: {progress?.stage||"Generation status"}</span><span className="font-mono text-purple-300 font-bold">{progress?.percent==null?"Undetermined":`${progress.percent}%`}</span></div>
+   {progress?.percent!=null?<div role="progressbar" aria-label="Generation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} className="h-2 w-full rounded-full bg-muted/40 overflow-hidden"><div className="h-full bg-gradient-to-r from-purple-600 to-indigo-500 rounded-full transition-all duration-500" style={{width:`${Math.max(0,Math.min(100,progress.percent))}%`}}/></div>:<p className="text-[10px] text-muted-foreground">No measured progress is available yet.</p>}
    {production.generationProgress?.message&&<p className="text-[10px] text-muted-foreground break-words">{production.generationProgress.message}</p>}
   </div>}
   {(production.lastError||view.pending||view.unknown)&&<div className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 p-2.5 text-[11px] text-muted-foreground"><AlertTriangle className="w-4 h-4 shrink-0 text-destructive"/><span>{view.pending||view.unknown?view.reason:production.lastError}</span></div>}
