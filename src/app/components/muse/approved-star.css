@@ -1,0 +1,337 @@
+  /* ---------- Mobile header: Super Spark agent character (mobile only) ---------- */
+  .spark-muse-header .m-head{display:none}
+  .spark-muse-header .m-round{
+    width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;
+    color:var(--soft);background:rgba(34,27,56,.46);border:0;box-shadow:none;
+    backdrop-filter:blur(16px) saturate(1.35);-webkit-backdrop-filter:blur(16px) saturate(1.35);
+  }
+  .spark-muse-header .m-round:active{transform:scale(.93)}
+  .spark-muse-header .agent{
+    position:relative;display:flex;flex-direction:column;align-items:center;
+    background:none;border:0;padding:0;min-height:0;color:inherit;
+  }
+  .spark-muse-header .agent:focus-visible{outline:2px solid var(--violet2);outline-offset:4px;border-radius:24px}
+  .spark-muse-header .spark-wrap{position:relative;z-index:2;width:86px;height:86px;margin-bottom:-8px;transition:transform .18s ease}
+  .spark-muse-header .agent:active .spark-wrap{transform:scale(.93)}
+  .spark-muse-header .spark-wrap.pop{animation:spark-muse-ss-pop .48s cubic-bezier(.34,1.56,.64,1)}
+  @keyframes spark-muse-ss-pop{0%{transform:scale(.88)}45%{transform:scale(1.13)}72%{transform:scale(.97)}100%{transform:scale(1)}}
+  .spark-muse-header .spark-wrap svg{width:100%;height:100%;overflow:visible}
+  /* Tiny water-glass pill: shrink-wraps the activity text exactly —
+     never wider than the words plus a breath of padding, and its width
+     glides as the text is typed. Clear as water: the conversation shows
+     through it, only a whisper of blur and a top highlight, no border,
+     no rainbow fill. The lettering itself carries the rainbow. */
+  .spark-muse-header .agent-pill{
+    position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;
+    width:fit-content;max-width:min(72vw,300px);
+    padding:3px 11px 4px;border-radius:999px;text-align:center;border:0;
+    background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,.018) 55%,rgba(186,230,253,.028));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(255,255,255,.05),0 6px 22px rgba(5,2,14,.22);
+    backdrop-filter:blur(5px) saturate(1.18);-webkit-backdrop-filter:blur(5px) saturate(1.18);
+    transition:width .18s cubic-bezier(.22,1,.36,1);
+  }
+  .spark-muse-header .agent-pill .status{
+    display:block;font-size:12px;font-weight:600;letter-spacing:.012em;line-height:1.32;
+    white-space:nowrap;min-height:16px;
+    background:linear-gradient(90deg,#f9a8d4,#d8b4fe 22%,#93c5fd 44%,#5eead4 64%,#fde68a 84%,#f9a8d4);
+    background-size:200% 100%;
+    -webkit-background-clip:text;background-clip:text;
+    -webkit-text-fill-color:transparent;color:transparent;
+    filter:drop-shadow(0 1px 5px rgba(6,2,16,.55));
+    animation:spark-muse-ss-rainbow-text 7s linear infinite;
+  }
+  @keyframes spark-muse-ss-rainbow-text{to{background-position:200% 0}}
+  /* Idle: the same rainbow, quieter and slower */
+  .spark-muse-header .agent[data-state="idle"] .status{animation-duration:11s;opacity:.92}
+  .spark-muse-header .agent-pill .caret{
+    display:inline-block;width:2px;height:10px;margin-left:2px;border-radius:2px;
+    background:#f9a8d4;vertical-align:-1px;opacity:0;
+  }
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .caret{
+    opacity:1;animation:spark-muse-ss-caret 1s steps(1) infinite;
+  }
+  @keyframes spark-muse-ss-caret{0%,55%{opacity:1}56%,100%{opacity:0}}
+  .spark-muse-header .agent[data-state="blocked"] .status{background-image:linear-gradient(90deg,#fde68a,#fdba74 45%,#fda4af 82%,#fde68a)}
+  .spark-muse-header .agent[data-state="warning"] .status{background-image:linear-gradient(90deg,#fde68a,#fbbf24 42%,#fb923c 80%,#fde68a)}
+  .spark-muse-header .agent[data-state="warning"] .caret{opacity:1;background:#fbbf24;animation:spark-muse-ss-caret 1s steps(1) infinite}
+  .spark-muse-header .agent[data-state="done"] .status{background-image:linear-gradient(90deg,#a7f3d0,#5eead4 45%,#93c5fd 85%,#a7f3d0)}
+
+  .spark-muse-header .agent .body-group{transform-origin:60px 60px}
+  .spark-muse-header .agent .eyes{transform-origin:60px 56px}
+  .spark-muse-header .agent .pupils{transition:transform .4s ease}
+  .spark-muse-header .agent .mouth-smile,.spark-muse-header .agent .mouth-open,.spark-muse-header .agent .mouth-flat,.spark-muse-header .agent .mouth-sing,.spark-muse-header .agent .mouth-worry{transition:opacity .25s ease}
+  .spark-muse-header .agent .mouth-open,.spark-muse-header .agent .mouth-flat,.spark-muse-header .agent .mouth-sing,.spark-muse-header .agent .mouth-worry,.spark-muse-header .agent .eyes-happy,.spark-muse-header .agent .badge-check,.spark-muse-header .agent .badge-q{opacity:0}
+  /* Animation-pack props: cap, wand, notes, hands. Hidden until their pack. */
+  .spark-muse-header .agent .cap{opacity:0;transform:translateY(-16px) rotate(-14deg) scale(.6);transform-origin:60px 32px;
+    transition:opacity .35s ease,transform .45s cubic-bezier(.34,1.56,.64,1)}
+  .spark-muse-header .agent .wand{opacity:0;transform:scale(.4) rotate(24deg);transform-origin:100px 86px;
+    transition:opacity .3s ease,transform .4s cubic-bezier(.34,1.56,.64,1)}
+  .spark-muse-header .agent .burst{opacity:0;transform-origin:124px 46px}
+  .spark-muse-header .agent .celebrate{opacity:0;transform-origin:60px 44px}
+  /* Generating / posting / warning props. Hidden until their pack. */
+  .spark-muse-header .agent .gen-frame,.spark-muse-header .agent .gen-frame2,.spark-muse-header .agent .gen-dot,.spark-muse-header .agent .plat,.spark-muse-header .agent .plane,.spark-muse-header .agent .plane-trail,.spark-muse-header .agent .warn-badge,.spark-muse-header .agent .warn-ring,.spark-muse-header .agent .warn-spark{opacity:0;transition:opacity .3s ease}
+  .spark-muse-header .agent .gen-frame{transform-origin:103px 14px}
+  .spark-muse-header .agent .gen-frame2{transform-origin:15px 22px}
+  .spark-muse-header .agent .gen-play{transform-origin:103px 15px}
+  .spark-muse-header .agent .gen-dot{transform-box:fill-box;transform-origin:center}
+  .spark-muse-header .agent .gen-dot.d1{fill:#5eead4}.spark-muse-header .agent .gen-dot.d2{fill:#c4b5fd}.spark-muse-header .agent .gen-dot.d3{fill:#fcd34d}
+  .spark-muse-header .agent .plat{transform-box:fill-box;transform-origin:center}
+  .spark-muse-header .agent .plane{transform-origin:115px 15px}
+  .spark-muse-header .agent .warn-badge,.spark-muse-header .agent .warn-ring{transform-origin:101px 25px}
+  .spark-muse-header .agent .brow-l,.spark-muse-header .agent .brow-r{transform-box:fill-box;transform-origin:center;transition:transform .3s ease}
+  .spark-muse-header .agent[data-state="done"] .celebrate{animation:spark-muse-ss-burst 1.15s ease-out 2}
+  .spark-muse-header .agent .note{opacity:0;font-weight:700}
+  .spark-muse-header .agent .hand-l,.spark-muse-header .agent .hand-r{transform:scale(0);transform-box:fill-box;transform-origin:center;
+    transition:transform .35s cubic-bezier(.34,1.56,.64,1)}
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .hand-l,.spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .hand-r{transform:scale(1)}
+  .spark-muse-header .agent[data-state="warning"] .hand-l,.spark-muse-header .agent[data-state="warning"] .hand-r{transform:scale(1)}
+  .spark-muse-header .agent .orbit{opacity:0;transition:opacity .45s ease;transform-origin:60px 58px}
+  .spark-muse-header .agent .halo{transition:opacity .45s ease}
+  .spark-muse-header .agent .arm-l{transform-origin:26px 74px}
+  .spark-muse-header .agent .arm-r{transform-origin:94px 74px}
+  .spark-muse-header .agent .twinkle{transform-origin:center;transform-box:fill-box}
+  .spark-muse-header .agent .brows{transition:transform .3s ease}
+  .spark-muse-header .agent .badge-check,.spark-muse-header .agent .badge-q{transition:opacity .3s ease}
+
+  .spark-muse-header .agent[data-state="idle"] .body-group{animation:spark-muse-ss-breathe 3.6s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="idle"] .eyes{animation:spark-muse-ss-blink 4.6s infinite}
+  .spark-muse-header .agent[data-state="idle"] .pupils{animation:spark-muse-ss-look 7.5s ease-in-out infinite}
+  @keyframes spark-muse-ss-look{0%,58%,100%{transform:translate(0,0)}66%,78%{transform:translate(-2.6px,.6px)}86%,94%{transform:translate(2.6px,-.4px)}}
+  .spark-muse-header .agent[data-state="idle"] .twinkle{animation:spark-muse-ss-twinkle 3.2s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="idle"] .twinkle.t2{animation-delay:1.1s}
+  .spark-muse-header .agent[data-state="idle"] .twinkle.t3{animation-delay:2s}
+  @keyframes spark-muse-ss-breathe{0%,100%{transform:translateY(0) scale(1,1)}50%{transform:translateY(-3.5px) scale(1.015,.99)}}
+  @keyframes spark-muse-ss-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
+  @keyframes spark-muse-ss-twinkle{0%,100%{opacity:.15;transform:scale(.6) rotate(0deg)}50%{opacity:1;transform:scale(1.15) rotate(25deg)}}
+
+  /* Shared while any working pack plays */
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .orbit{opacity:1;animation:spark-muse-ss-orbit 3.4s linear infinite}
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .twinkle{animation:spark-muse-ss-twinkle 1.3s ease-in-out infinite}
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .twinkle.t2{animation-delay:.4s}
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .twinkle.t3{animation-delay:.8s}
+  .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .halo{opacity:.95;animation:spark-muse-ss-hue 7s linear infinite}
+  @keyframes spark-muse-ss-scan{0%,100%{transform:translateX(-2.4px)}50%{transform:translateX(2.4px)}}
+  @keyframes spark-muse-ss-orbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+  @keyframes spark-muse-ss-hue{from{filter:hue-rotate(0deg)}to{filter:hue-rotate(360deg)}}
+
+  /* Pack 1 — Dancing: bounce, sway, spin-hop, hands out waving/conducting */
+  .spark-muse-header .agent[data-state="dancing"] .body-group{animation:spark-muse-ss-dance 2.8s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="dancing"] .eyes{opacity:0}
+  .spark-muse-header .agent[data-state="dancing"] .eyes-happy{opacity:1}
+  .spark-muse-header .agent[data-state="dancing"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="dancing"] .mouth-open{opacity:1}
+  .spark-muse-header .agent[data-state="dancing"] .arm-l{animation:spark-muse-ss-conduct-l .46s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="dancing"] .arm-r{animation:spark-muse-ss-conduct-r .46s ease-in-out infinite alternate}
+  @keyframes spark-muse-ss-dance{
+    0%,100%{transform:translateY(0) rotate(-4deg) scale(1.03,.96)}
+    12%{transform:translateY(-8px) rotate(3deg) scale(.98,1.04)}
+    24%{transform:translateY(0) rotate(5deg) scale(1.04,.95)}
+    36%{transform:translateY(-9px) rotate(-3deg) scale(.98,1.04)}
+    48%{transform:translateY(0) rotate(-5deg) scale(1.03,.96)}
+    60%{transform:translateY(-13px) rotate(0deg) scale(.97,1.05)}
+    74%{transform:translateY(-13px) rotate(180deg) scale(.97,1.05)}
+    86%{transform:translateY(1px) rotate(360deg) scale(1.06,.92)}
+  }
+  @keyframes spark-muse-ss-conduct-l{from{transform:rotate(26deg)}to{transform:rotate(-38deg)}}
+  @keyframes spark-muse-ss-conduct-r{from{transform:rotate(-38deg)}to{transform:rotate(26deg)}}
+
+  /* Pack 2 — Movie production: worker/director cap on, hand points and directs */
+  .spark-muse-header .agent[data-state="production"] .body-group{animation:spark-muse-ss-direct 1.5s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="production"] .eyes{animation:spark-muse-ss-blink 3.4s infinite}
+  .spark-muse-header .agent[data-state="production"] .pupils{animation:spark-muse-ss-scan 1.9s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="production"] .cap{opacity:1;transform:translateY(-6px) rotate(-7deg) scale(1.14)}
+  .spark-muse-header .agent[data-state="production"] .arm-r{animation:spark-muse-ss-point .62s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="production"] .arm-l{animation:spark-muse-ss-steady 1.5s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="production"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="production"] .mouth-open{opacity:1}
+  @keyframes spark-muse-ss-direct{0%,100%{transform:translateY(0) rotate(-1.8deg)}50%{transform:translateY(-4.5px) rotate(1.8deg)}}
+  @keyframes spark-muse-ss-point{from{transform:rotate(-34deg)}to{transform:rotate(-52deg)}}
+  @keyframes spark-muse-ss-steady{0%,100%{transform:rotate(6deg)}50%{transform:rotate(-4deg)}}
+
+  /* Pack 3 — Singing: mouth open in song, notes float out, gentle sway */
+  .spark-muse-header .agent[data-state="singing"] .body-group{animation:spark-muse-ss-sway 2.1s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="singing"] .eyes{opacity:0}
+  .spark-muse-header .agent[data-state="singing"] .eyes-happy{opacity:1}
+  .spark-muse-header .agent[data-state="singing"] .brows{transform:translateY(-2px)}
+  .spark-muse-header .agent[data-state="singing"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="singing"] .mouth-sing{opacity:1;transform-origin:60px 68px;animation:spark-muse-ss-sing-mouth .72s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="singing"] .arm-l{animation:spark-muse-ss-sway-arm-l 2.1s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="singing"] .arm-r{animation:spark-muse-ss-sway-arm-r 2.1s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="singing"] .note{animation:spark-muse-ss-note-float 2.3s ease-out infinite}
+  .spark-muse-header .agent[data-state="singing"] .note.n2{animation-delay:.75s}
+  .spark-muse-header .agent[data-state="singing"] .note.n3{animation-delay:1.5s}
+  @keyframes spark-muse-ss-sway{0%,100%{transform:translateY(0) rotate(-3.2deg)}50%{transform:translateY(-4px) rotate(3.2deg)}}
+  @keyframes spark-muse-ss-sing-mouth{from{transform:scale(.78,.72)}to{transform:scale(1.08,1.18)}}
+  @keyframes spark-muse-ss-sway-arm-l{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(10deg)}}
+  @keyframes spark-muse-ss-sway-arm-r{0%,100%{transform:rotate(16deg)}50%{transform:rotate(-10deg)}}
+  @keyframes spark-muse-ss-note-float{
+    0%{opacity:0;transform:translate(0,4px) rotate(-8deg) scale(.7)}
+    22%{opacity:1}
+    100%{opacity:0;transform:translate(13px,-26px) rotate(14deg) scale(1.12)}
+  }
+
+  /* Pack 4 — Magic wand: wand out, waved, sparkles burst from the tip */
+  .spark-muse-header .agent[data-state="magic"] .body-group{animation:spark-muse-ss-magic-bob 1.7s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="magic"] .eyes{animation:spark-muse-ss-blink 3.8s infinite}
+  .spark-muse-header .agent[data-state="magic"] .pupils{transform:translate(2.6px,-1.2px)}
+  .spark-muse-header .agent[data-state="magic"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="magic"] .mouth-open{opacity:1}
+  .spark-muse-header .agent[data-state="magic"] .wand{opacity:1;animation:spark-muse-ss-wand-wave .85s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="magic"] .arm-r{animation:spark-muse-ss-wand-arm .85s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="magic"] .arm-l{animation:spark-muse-ss-steady 1.7s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="magic"] .burst{animation:spark-muse-ss-burst 1.15s ease-out infinite}
+  @keyframes spark-muse-ss-magic-bob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2.4deg)}}
+  @keyframes spark-muse-ss-wand-wave{from{transform:rotate(-17deg)}to{transform:rotate(15deg)}}
+  @keyframes spark-muse-ss-wand-arm{from{transform:rotate(-14deg)}to{transform:rotate(7deg)}}
+  @keyframes spark-muse-ss-burst{
+    0%{opacity:0;transform:scale(.45) rotate(0deg)}
+    30%{opacity:1}
+    100%{opacity:0;transform:scale(1.35) rotate(38deg)}
+  }
+
+
+  /* Pack 5 — Video generation: she conjures film frames and renders.
+     The main frame spins like a coin she is willing into being, a scan
+     line sweeps its screen, frame chips light in sequence beneath it,
+     and her eyes track between the frames. Progress is in the motion,
+     never a made-up percentage. */
+  .spark-muse-header .agent[data-state="generating"] .body-group{animation:spark-muse-ss-gen-bob 1.9s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="generating"] .eyes{animation:spark-muse-ss-blink 3.6s infinite}
+  .spark-muse-header .agent[data-state="generating"] .pupils{animation:spark-muse-ss-gen-eyes 1.9s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="generating"] .brows{transform:translateY(-1.6px)}
+  .spark-muse-header .agent[data-state="generating"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="generating"] .mouth-open{opacity:1}
+  .spark-muse-header .agent[data-state="generating"] .arm-l{animation:spark-muse-ss-conjure-l .95s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="generating"] .arm-r{animation:spark-muse-ss-conjure-r .95s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="generating"] .gen-frame{opacity:1;animation:spark-muse-ss-gen-frame 3.2s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="generating"] .gen-frame2{opacity:.92;animation:spark-muse-ss-gen-frame2 2.6s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="generating"] .gen-play{animation:spark-muse-ss-gen-play 1.1s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="generating"] .gen-scan{animation:spark-muse-ss-gen-scan 1.5s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="generating"] .gen-dot{animation:spark-muse-ss-gen-dot 1.5s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="generating"] .gen-dot.d2{animation-delay:.5s}
+  .spark-muse-header .agent[data-state="generating"] .gen-dot.d3{animation-delay:1s}
+  @keyframes spark-muse-ss-gen-bob{0%,100%{transform:translateY(0) rotate(-1.6deg)}50%{transform:translateY(-4.5px) rotate(1.6deg)}}
+  @keyframes spark-muse-ss-gen-eyes{from{transform:translate(2.6px,-1.8px)}to{transform:translate(-2.6px,-1.2px)}}
+  @keyframes spark-muse-ss-conjure-l{from{transform:rotate(38deg)}to{transform:rotate(52deg)}}
+  @keyframes spark-muse-ss-conjure-r{from{transform:rotate(-52deg)}to{transform:rotate(-38deg)}}
+  @keyframes spark-muse-ss-gen-frame{
+    0%{transform:translateY(0) rotate(2.5deg) scaleX(1)}
+    25%{transform:translateY(-4px) rotate(0deg) scaleX(0)}
+    50%{transform:translateY(-1px) rotate(-2.5deg) scaleX(-1)}
+    75%{transform:translateY(-4px) rotate(0deg) scaleX(0)}
+    100%{transform:translateY(0) rotate(2.5deg) scaleX(1)}
+  }
+  @keyframes spark-muse-ss-gen-frame2{0%,100%{transform:translateY(0) rotate(-9deg)}50%{transform:translateY(-4px) rotate(-3deg)}}
+  @keyframes spark-muse-ss-gen-play{from{transform:scale(.82)}to{transform:scale(1.14)}}
+  @keyframes spark-muse-ss-gen-scan{from{transform:translateX(0);opacity:.25}to{transform:translateX(20px);opacity:.95}}
+  @keyframes spark-muse-ss-gen-dot{0%,100%{opacity:.22;transform:scale(.8)}35%{opacity:1;transform:scale(1.18)}}
+
+  /* Pack 6 — Posting: she tosses the finished piece out to every
+     platform. Small glyph badges — YouTube, TikTok, Instagram, X —
+     arc up from her hand one by one and settle around her, a paper
+     plane loops away on a dotted trail, and she bounces with the toss. */
+  .spark-muse-header .agent[data-state="posting"] .body-group{animation:spark-muse-ss-post-hop 1.15s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="posting"] .eyes{opacity:0}
+  .spark-muse-header .agent[data-state="posting"] .eyes-happy{opacity:1}
+  .spark-muse-header .agent[data-state="posting"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="posting"] .mouth-open{opacity:1}
+  .spark-muse-header .agent[data-state="posting"] .arm-r{animation:spark-muse-ss-toss-arm 1.15s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="posting"] .arm-l{animation:spark-muse-ss-sway-arm-l 2.3s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="posting"] .plat{animation:spark-muse-ss-toss 5.2s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="posting"] .plat-tt{animation-delay:.8s}
+  .spark-muse-header .agent[data-state="posting"] .plat-ig{animation-delay:1.6s}
+  .spark-muse-header .agent[data-state="posting"] .plat-x{animation-delay:2.4s}
+  .spark-muse-header .agent[data-state="posting"] .plane{animation:spark-muse-ss-plane 3.4s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="posting"] .plane-trail{opacity:.6;animation:spark-muse-ss-trail 1.1s linear infinite}
+  @keyframes spark-muse-ss-post-hop{
+    0%,100%{transform:translateY(0) rotate(-2deg) scale(1.02,.97)}
+    38%{transform:translateY(-7px) rotate(2deg) scale(.98,1.03)}
+    62%{transform:translateY(-7.5px) rotate(1deg) scale(.98,1.03)}
+  }
+  @keyframes spark-muse-ss-toss-arm{0%,100%{transform:rotate(-24deg)}42%{transform:rotate(-80deg)}64%{transform:rotate(-72deg)}}
+  @keyframes spark-muse-ss-toss{
+    0%{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.3) rotate(-20deg)}
+    9%{opacity:1;transform:translate(calc(var(--tx)*.32),calc(var(--ty)*.32 - 15px)) scale(1.12) rotate(6deg)}
+    17%{opacity:1;transform:translate(0,0) scale(1) rotate(0deg)}
+    34%{opacity:1;transform:translate(0,-2.6px) scale(1.02)}
+    52%{opacity:1;transform:translate(0,0) scale(1)}
+    70%{opacity:1;transform:translate(0,-2.6px) scale(1.02)}
+    86%{opacity:1;transform:translate(0,-3px) scale(1)}
+    100%{opacity:0;transform:translate(0,-13px) scale(.88)}
+  }
+  @keyframes spark-muse-ss-plane{
+    0%{opacity:0;transform:translate(-15px,17px) rotate(-9deg)}
+    18%{opacity:1;transform:translate(-6px,7px) rotate(-3deg)}
+    52%{opacity:1;transform:translate(2px,-4px) rotate(4deg)}
+    82%{opacity:1;transform:translate(9px,-11px) rotate(9deg)}
+    100%{opacity:0;transform:translate(15px,-17px) rotate(13deg)}
+  }
+  @keyframes spark-muse-ss-trail{to{stroke-dashoffset:-14}}
+
+  /* Pack 7 — Warning: something needs attention. She startles, shakes
+     it off, hands up, worried brows, amber triangle badge pulsing
+     beside her. Recoverable, never scary — and clearly not blocked,
+     which stays still and quiet with its question mark. */
+  .spark-muse-header .agent[data-state="warning"] .body-group{animation:spark-muse-ss-warn-shake 2.6s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="warning"] .eyes{transform:scale(1.14)}
+  .spark-muse-header .agent[data-state="warning"] .pupils{transform:translate(2.2px,-1.8px)}
+  .spark-muse-header .agent[data-state="warning"] .brow-l{transform:rotate(-16deg) translateY(-2px)}
+  .spark-muse-header .agent[data-state="warning"] .brow-r{transform:rotate(16deg) translateY(-2px)}
+  .spark-muse-header .agent[data-state="warning"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="warning"] .mouth-worry{opacity:1}
+  .spark-muse-header .agent[data-state="warning"] .arm-l{animation:spark-muse-ss-warn-arm-l .52s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="warning"] .arm-r{animation:spark-muse-ss-warn-arm-r .52s ease-in-out infinite alternate}
+  .spark-muse-header .agent[data-state="warning"] .halo{opacity:.55;filter:hue-rotate(-58deg) saturate(1.5);animation:spark-muse-ss-warn-halo 1.6s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="warning"] .twinkle{fill:#fbbf24;animation:spark-muse-ss-twinkle 1.1s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="warning"] .twinkle.t2{animation-delay:.35s}
+  .spark-muse-header .agent[data-state="warning"] .twinkle.t3{animation-delay:.7s}
+  .spark-muse-header .agent[data-state="warning"] .warn-badge{opacity:1;animation:spark-muse-ss-warn-badge 1.6s ease-in-out infinite}
+  .spark-muse-header .agent[data-state="warning"] .warn-ring{animation:spark-muse-ss-warn-ring 1.6s ease-out infinite}
+  .spark-muse-header .agent[data-state="warning"] .warn-spark{opacity:1;animation:spark-muse-ss-twinkle 1.1s ease-in-out infinite}
+  @keyframes spark-muse-ss-warn-shake{
+    0%,100%{transform:translate(0,0) rotate(0deg)}
+    4%{transform:translate(-2.6px,0) rotate(-2.6deg)}
+    8%{transform:translate(2.6px,-1px) rotate(2.4deg)}
+    12%{transform:translate(-2.1px,0) rotate(-1.9deg)}
+    16%{transform:translate(1.7px,.5px) rotate(1.5deg)}
+    21%{transform:translate(-1px,0) rotate(-.8deg)}
+    27%{transform:translate(0,1.2px) rotate(-.4deg)}
+    48%{transform:translate(0,.4px) rotate(.3deg)}
+    74%{transform:translate(0,1.2px) rotate(-.4deg)}
+  }
+  @keyframes spark-muse-ss-warn-arm-l{from{transform:rotate(60deg)}to{transform:rotate(74deg)}}
+  @keyframes spark-muse-ss-warn-arm-r{from{transform:rotate(-74deg)}to{transform:rotate(-60deg)}}
+  @keyframes spark-muse-ss-warn-halo{0%,100%{opacity:.38}50%{opacity:.62}}
+  @keyframes spark-muse-ss-warn-badge{0%,100%{transform:scale(1) rotate(-4deg)}50%{transform:scale(1.13) rotate(4deg)}}
+  @keyframes spark-muse-ss-warn-ring{0%{opacity:.85;transform:scale(.72)}100%{opacity:0;transform:scale(1.45)}}
+
+  .spark-muse-header .agent[data-state="done"] .body-group{animation:spark-muse-ss-hop .9s ease-in-out 2}
+  .spark-muse-header .agent[data-state="done"] .eyes{opacity:0}
+  .spark-muse-header .agent[data-state="done"] .eyes-happy{opacity:1}
+  .spark-muse-header .agent[data-state="done"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="done"] .mouth-open{opacity:1}
+  .spark-muse-header .agent[data-state="done"] .badge-check{opacity:1}
+  .spark-muse-header .agent[data-state="done"] .twinkle{animation:spark-muse-ss-twinkle 1s ease-in-out infinite}
+  @keyframes spark-muse-ss-hop{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-8px) scale(.98,1.03)}65%{transform:translateY(1px) scale(1.04,.95)}}
+
+  .spark-muse-header .agent[data-state="blocked"] .body-group{transform:translateY(2px) rotate(-4deg) scale(.985)}
+  .spark-muse-header .agent[data-state="blocked"] .pupils{transform:translate(2px,-2px)}
+  .spark-muse-header .agent[data-state="blocked"] .halo{opacity:.25}
+  .spark-muse-header .agent[data-state="blocked"] .mouth-smile{opacity:0}
+  .spark-muse-header .agent[data-state="blocked"] .mouth-flat{opacity:1}
+  .spark-muse-header .agent[data-state="blocked"] .badge-q{opacity:1}
+  .spark-muse-header .agent[data-state="blocked"] .brows{transform:translateY(1.6px)}
+
+  @media (prefers-reduced-motion:reduce){
+    .spark-muse-header .agent *,.spark-muse-header .agent *::before,.spark-muse-header .agent *::after{animation:none !important;transition:none !important}
+    .spark-muse-header .agent-pill .status{animation:none !important}
+    .spark-muse-header .agent .caret{display:none}
+    .spark-muse-header .agent:is([data-state="dancing"],[data-state="production"],[data-state="generating"],[data-state="singing"],[data-state="magic"],[data-state="posting"]) .orbit{opacity:1}
+    .spark-muse-header .agent[data-state="singing"] .note{opacity:.95}
+    .spark-muse-header .agent[data-state="magic"] .burst{opacity:.95}
+    .spark-muse-header .agent[data-state="generating"] .gen-frame,.spark-muse-header .agent[data-state="generating"] .gen-frame2,.spark-muse-header .agent[data-state="generating"] .gen-dot,.spark-muse-header .agent[data-state="posting"] .plat,.spark-muse-header .agent[data-state="posting"] .plane,.spark-muse-header .agent[data-state="warning"] .warn-badge,.spark-muse-header .agent[data-state="warning"] .warn-spark{opacity:1}
+    .spark-muse-header .agent[data-state="posting"] .plane-trail{opacity:.6}
+    .spark-muse-header .agent[data-state="warning"] .warn-ring{opacity:.5}
+    .spark-muse-header .agent[data-state="done"] .celebrate{opacity:.95}
+  }
+

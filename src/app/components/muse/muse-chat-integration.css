@@ -1,0 +1,95 @@
+/* Mobile adaptation of approved Muse shell. Existing desktop untouched. */
+.spark-muse-approved-nav,.spark-muse-mobile-only,.spark-muse-settings-overlay{display:none}
+@media(max-width:860px){
+ .spark-muse-chat-host{--bg:#0d0a15;--bg2:#120e1e;--panel:#171226;--panel2:#1c1630;--line:rgba(167,139,250,.16);--line2:rgba(167,139,250,.28);--text:#f2eefa;--muted:#a79fc0;--faint:#7e76a0;--soft:#d8d2ea;--violet:#8b5cf6;--violet2:#a78bfa;--violet-deep:#6d28d9;--amber:#f2c078;--green:#7fd6a4;--red:#ff4e45;--sat:env(safe-area-inset-top,0px);--sab:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--app-h:var(--spark-app-h,100dvh);background:var(--bg)!important;color:var(--text)!important;}
+ .spark-muse-chat-host .spark-muse-desktop-only{display:none!important}
+ .spark-muse-chat-host .spark-muse-mobile-only{display:flex}
+ .spark-muse-chat-host .spark-muse-thread{padding:calc(106px + var(--sat)) max(18px,var(--sar)) 24px max(18px,var(--sal))!important;background:var(--bg)!important}
+ .spark-muse-chat-host .spark-muse-thread-content{max-width:none!important;margin:0!important;min-height:100%}
+ .spark-muse-chat-host .spark-muse-message-list{display:flex;flex-direction:column;gap:0}
+ .spark-muse-chat-host .spark-muse-message-row{margin:0!important;gap:0!important}
+ .spark-muse-chat-host .spark-muse-thread .spark-muse-thread-avatar{display:none!important}
+ .spark-muse-chat-host .spark-muse-thread .spark-muse-user-bubble{max-width:80vw!important;background:#2d283e!important;border:0!important;box-shadow:none!important;padding:13px 17px!important;border-radius:26px!important;font-size:16px!important;line-height:1.55!important;color:#f2eefa!important;margin:0 0 20px auto!important}
+ .spark-muse-chat-host .spark-muse-thread .spark-muse-assistant-message{width:82vw;max-width:calc(100vw - 36px);background:none!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0 0 22px!important;font-size:16px!important;line-height:1.62!important;color:#ece7f8!important}
+ .spark-muse-chat-host .spark-muse-inline-card{width:100%;max-width:82vw;padding:14px!important;border-radius:26px!important;margin:10px 0 2px!important;background:#1c1630!important;border:1px solid var(--line)!important;box-shadow:none!important}
+ .spark-muse-chat-host .spark-muse-inline-card video,.spark-muse-chat-host .spark-muse-inline-card img{max-width:100%;object-fit:contain}
+ .spark-muse-chat-host .spark-muse-composer{padding:6px max(20px,var(--sar)) 8px max(20px,var(--sal))!important;border:0!important;background:var(--bg)!important;display:flex;flex-direction:column;gap:6px!important;backdrop-filter:none!important}
+ .spark-muse-chat-host .spark-muse-composer .spark-muse-quick-actions{display:none!important}
+ .spark-muse-chat-host .spark-muse-composer[data-actions-open="true"] .spark-muse-quick-actions{display:flex!important;flex-wrap:wrap;overflow:visible}
+ .spark-muse-chat-host .spark-muse-composer .spark-muse-compose-pill{width:100%;border-radius:28px;background:#1c1630;border:1px solid rgba(167,139,250,.30);padding:5px 5px 5px 7px;min-height:52px;gap:4px!important;margin:0!important}
+ .spark-muse-chat-host .spark-muse-compose-input{background:none!important;border:0!important;box-shadow:none!important}
+ .spark-muse-chat-host .spark-muse-compose-input input{font-size:16px!important;padding:9px 6px!important}
+ .spark-muse-chat-host .spark-muse-compose-input input:placeholder-shown{text-align:center}
+ .spark-muse-chat-host .spark-muse-compose-action{width:44px;height:44px;min-height:44px;display:grid;place-items:center;padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important;border-radius:50%!important;color:var(--muted)!important}
+ .spark-muse-chat-host .spark-muse-compose-action.spark-muse-send{background:linear-gradient(100deg,#c026d3,#9333ea 62%,#6d28d9)!important;color:#fff!important}
+ .spark-muse-chat-host .spark-muse-send:not([data-has-text="true"]){display:none}
+ .spark-muse-chat-host .spark-muse-nav{padding:4px max(24px,var(--sar)) calc(4px + var(--sab)) max(24px,var(--sal));background:rgba(15,11,26,.96);z-index:31}
+ .spark-muse-chat-host .spark-muse-approved-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;width:100%}
+ .spark-muse-approved-nav button{min-height:44px;color:var(--muted);display:grid;place-items:center;background:none;border:0;border-radius:999px;padding:7px 0;cursor:pointer}
+ .spark-muse-approved-nav button[aria-current="page"]{color:var(--violet2);background:rgba(167,139,250,.16);margin:0 16px}
+ .spark-muse-approved-nav button span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+ .spark-muse-chat-host .spark-muse-shell[data-keyboard-open="true"] .spark-muse-nav{display:none!important}
+ .spark-muse-chat-host .spark-muse-shell[data-keyboard-open="true"] .spark-muse-composer{padding-bottom:calc(8px + var(--sab))!important}
+ .spark-muse-drawer-host{position:relative;z-index:70;--app-h:var(--spark-app-h,100dvh);font:15.5px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--text)}
+ .spark-muse-drawer-host *{box-sizing:border-box}
+ .spark-muse-drawer-host button{font:inherit;cursor:pointer;background:none;border:0;color:inherit;min-height:36px}
+ .spark-muse-drawer-host button:disabled,.spark-muse-approved-nav button:disabled{opacity:.5;cursor:default}
+ .spark-muse-drawer-host .drawer{width:min(322px,84vw)}
+ .spark-muse-drawer-host .session b{font-size:14.5px}
+ .spark-muse-drawer-host .session-main{padding-left:10px;gap:8px}
+ .spark-muse-drawer-host .drawer-entry{font-size:14.5px}
+ .spark-muse-drawer-host .new-session{font-size:15px}
+ /* A generic icon is honest when actual project cover is unavailable. */
+ .spark-muse-drawer-host .proj-poster{display:grid;place-items:center}
+ .spark-muse-drawer-host .proj-poster::before,.spark-muse-drawer-host .proj-poster::after{display:none}
+ .spark-muse-drawer-host .drawer-close,.spark-muse-drawer-host .m-round{border-radius:50%}
+ .spark-muse-settings-overlay{display:block;position:absolute;inset:0;z-index:80}
+ .spark-muse-settings-scrim{position:absolute;inset:0;background:rgba(6,3,13,.55);backdrop-filter:blur(5px)}
+ .spark-muse-settings-sheet{position:absolute;bottom:0;left:0;right:0;max-height:calc(var(--app-h,100dvh)*.86);overflow-y:auto;background:linear-gradient(180deg,#201631,#171226);color:var(--text);border:0;border-radius:28px 28px 0 0;padding:22px max(22px,var(--sar)) calc(22px + var(--sab)) max(22px,var(--sal));overscroll-behavior:contain;font:15.5px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+ .spark-muse-settings-sheet .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+ .spark-muse-settings-sheet h2{font-size:20px;font-weight:700;margin:0}
+ .spark-muse-settings-sheet .sub{font-size:13px;color:var(--muted);margin:0 0 18px}
+ .spark-muse-settings-sheet h3{font-size:12px;color:var(--faint);font-weight:650;margin:20px 0 5px}
+ .spark-muse-settings-sheet .set-row{display:flex;align-items:center;gap:12px;padding:12px 0}
+ .spark-muse-settings-sheet .set-row .grow{flex:1;min-width:0}
+ .spark-muse-settings-sheet .set-row b{display:block;font-size:14px;font-weight:650}
+ .spark-muse-settings-sheet .set-row span{display:block;font-size:12px;color:var(--muted)}
+ .spark-muse-settings-sheet .switch{position:relative;width:46px;height:28px;min-height:28px;border-radius:99px;background:#302547;flex:none;border:0}
+ .spark-muse-settings-sheet .switch[aria-checked="true"]{background:linear-gradient(100deg,#c026d3,#9333ea)}
+ .spark-muse-settings-sheet .switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff}
+ .spark-muse-settings-sheet .switch[aria-checked="true"]::after{transform:translateX(18px)}
+ .spark-muse-settings-sheet .switch[aria-disabled="true"]{opacity:.55}
+ .spark-muse-settings-sheet .icon-btn{width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(255,255,255,.05);color:var(--text)}
+ .spark-muse-chat-host .spark-muse-mobile-glow{display:none}
+}
+@media(prefers-reduced-motion:reduce){.spark-muse-drawer-host *, .spark-muse-settings-overlay *{animation:none!important;transition:none!important}}
+
+@media(max-width:860px){
+ .spark-muse-chat-host .spark-muse-day-label{justify-content:center;margin:0 0 14px!important;font-size:11.5px;line-height:1.6;color:var(--faint)}
+ .spark-muse-chat-host .spark-muse-native-image{width:100%;max-height:none!important;aspect-ratio:auto;border-radius:24px!important;border:0!important}
+ .spark-muse-chat-host .spark-muse-native-image img{width:100%;height:auto;max-height:none;object-fit:contain}
+ .spark-muse-chat-host .spark-muse-composer .spark-muse-quick-actions button:disabled{opacity:.5;cursor:default}
+}
+/* Exact approved screenplay card dimensions, typography and two controls.
+   Text/title/status are the real canonical draft, never the concept sample. */
+@media(max-width:860px){
+ .spark-muse-screenplay-card{background:linear-gradient(180deg,#1c1630,#171226);border:1px solid var(--line);border-radius:26px;padding:14px;margin:10px 0 2px;max-width:82vw;}
+ .spark-muse-screenplay-card .spark-muse-script-head{display:flex;align-items:center;gap:10px;}
+ .spark-muse-screenplay-card .spark-muse-script-icon{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;background:rgba(139,92,246,.16);color:var(--violet2)}
+ .spark-muse-screenplay-card .spark-muse-script-label{min-width:0;}
+ .spark-muse-screenplay-card .spark-muse-script-label b{font-size:14.5px;display:block;line-height:1.3}
+ .spark-muse-screenplay-card .spark-muse-script-label span{font-size:11.5px;color:var(--muted);display:block;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .spark-muse-screenplay-card .spark-muse-script-tag{display:inline-flex;align-items:center;gap:5px;margin-left:auto;flex:none;font-size:11.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+ .spark-muse-screenplay-card .spark-muse-script-tag.is-saved{color:var(--green)}
+ .spark-muse-screenplay-card .spark-muse-script-body{margin:12px 0 2px;padding:14px 15px;border-radius:18px;background:rgba(0,0,0,.28);border:1px solid rgba(167,139,250,.10);font-family:Georgia,"Times New Roman",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,serif;font-size:14px;line-height:1.65;color:#e9e4f8;white-space:pre-wrap;overflow-wrap:anywhere}
+ .spark-muse-screenplay-card .spark-muse-script-body p{margin:8px 0 0}
+ .spark-muse-screenplay-card .spark-muse-script-body .slug{letter-spacing:.06em;font-size:13px;color:var(--muted)}
+ .spark-muse-screenplay-card .script-break{height:8px}
+ .spark-muse-screenplay-card .spark-muse-script-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+ .spark-muse-screenplay-card .spark-muse-script-actions button{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;font-size:13.5px;font-weight:600;min-height:38px;border:1px solid var(--line2);color:var(--text);background:none}
+ .spark-muse-screenplay-card .spark-muse-script-actions button.quiet{border-color:transparent;color:var(--muted)}
+ .spark-muse-screenplay-card .spark-muse-script-actions button:disabled{opacity:.5;cursor:default}
+ .spark-muse-screenplay-card .spark-muse-script-gate{font-size:11.5px;color:var(--muted);margin:8px 0 0}
+}
+@media(max-width:860px){.spark-muse-settings-sheet .switch[aria-checked="mixed"]::after{transform:translateX(9px);background:#c4b5fd}}
+@media(max-width:860px){.spark-muse-drawer-host .drawer-profile .avatar{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,#f2c078,#c2693a);color:#2a1608;font-weight:700;font-size:13px}}
