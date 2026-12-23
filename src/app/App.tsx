@@ -15,6 +15,7 @@ import { SparkProvider, useSpark } from "./state/SparkContext";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { AuthProvider, useAuth, getStoredDemoUser } from "./state/AuthContext";
 import { AuthGate } from "./components/auth/AuthGate";
+import { AIChatModal } from "./components/AIChatModal";
 import { AuthPanel } from "./components/auth/AuthPanel";
 import { BrandGenesisFlow, BrandGenesisData } from "./components/onboarding/BrandGenesisFlow";
 import { SplashReel } from "./components/splash/SplashReel";
@@ -82,6 +83,15 @@ function AppContent() {
 
   // Synchronously evaluate user existence strictly from auth context
   const isUserAuthenticated = auth.isAuthenticated;
+  const eligibleFirstChat = Boolean(auth.isAuthenticated && auth.brand?.id && auth.brand.owner_id === auth.currentUser?.id && !auth.error && !auth.isAdmin && !auth.isPendingApproval && !auth.isBanned && !auth.isRejected && !auth.isOnboardingComplete);
+  const [firstChatScope, setFirstChatScope] = useState<string | null>(null);
+  const [firstChatDismissedScope,setFirstChatDismissedScope]=useState<string|null>(null);
+  const firstScope = auth.currentUser?.id && auth.brand?.id ? auth.currentUser.id + ":" + auth.brand.id : null;
+  const firstChatOpen = Boolean(firstScope && firstChatDismissedScope!==firstScope && (eligibleFirstChat || firstChatScope === firstScope) && !auth.isPendingApproval && !auth.isBanned && !auth.isRejected);
+  useEffect(() => {
+    if (eligibleFirstChat && firstScope) setFirstChatScope(firstScope);
+    else if (!auth.isAuthenticated) {setFirstChatScope(null);setFirstChatDismissedScope(null);}
+  }, [eligibleFirstChat, firstScope, auth.isAuthenticated]);
 
   // Initialize viewState directly from cloud auth context
   const [viewState, setViewState] = useState<ViewState>(() => {
@@ -268,7 +278,7 @@ function AppContent() {
         ...prev,
         creatorName,
       }));
-      auth.updateProfile(creatorName, email);
+      // The verified sign-up profile already carries the submitted name in auth metadata.
     }
 
     if (auth.isAdmin || currentPage.startsWith("/admin")) {
@@ -287,7 +297,7 @@ function AppContent() {
 
     const isComplete = auth.isOnboardingComplete;
     console.log("[SPARK AUTH] routing →", isComplete ? "Spark Dashboard" : "Brand Genesis");
-    setViewState(isComplete ? "dashboard" : "onboarding");
+    setViewState("dashboard");
   };
 
   const genesisCompletedInSessionRef = useRef(false);
@@ -402,7 +412,15 @@ function AppContent() {
     // 1. Session Restoration / Hydration State (Minimal HydrationSplash only)
     // Do not route to Genesis while auth.loading or bootstrap brand query is in flight / errored with no brands
     const hasOwnedBrands = (auth.brands && auth.brands.length > 0) || Boolean(auth.brand);
-    if (auth.loading || (isUserAuthenticated && !hasOwnedBrands && (auth.error || (!auth.profile && !auth.isOnboardingComplete)))) {
+    if (isUserAuthenticated && !auth.loading && !hasOwnedBrands && auth.error) {
+      return <ProtectedRoute><div className="h-screen w-screen bg-[#0B0F17] flex flex-col items-center justify-center text-center p-6 gap-4">
+        <MainLogoAnimated size={96}/>
+        <p role="alert" className="text-sm text-purple-200">Your workspace could not be verified. Nothing has been changed.</p>
+        <button type="button" className="rounded-lg bg-purple-600 px-4 py-2 text-sm text-white" onClick={()=>void auth.refreshSession()}>Retry</button>
+        <button type="button" className="text-sm text-purple-200" onClick={()=>void auth.signOut()}>Sign out</button>
+      </div></ProtectedRoute>;
+    }
+    if (auth.loading || (isUserAuthenticated && !hasOwnedBrands && (!auth.profile && !auth.isOnboardingComplete))) {
       return <HydrationSplash />;
     }
 
@@ -445,25 +463,9 @@ function AppContent() {
         );
       }
 
-      // B. First-time authenticated user whose onboarding is incomplete in cloud -> Brand Genesis
-      // Genesis only when bootstrap succeeded and user truly has ZERO brands in cloud
-      if (!auth.isOnboardingComplete && !hasOwnedBrands) {
-        return (
-          <ProtectedRoute>
-            <BrandGenesisFlow
-              onDraftChange={setGenesisData}
-              onComplete={(data) => {
-                if (data) {
-                  setGenesisData(data);
-                  void handleEnterDashboard(data);
-                } else {
-                  void handleEnterDashboard();
-                }
-              }}
-            />
-          </ProtectedRoute>
-        );
-      }
+      // Initial workspace is provisioned by authenticated bootstrap. Never create a second
+      // onboarding spine or fake a workspace if provisioning is not yet verified.
+      if (!hasOwnedBrands) return <HydrationSplash />;
 
       // C. Non-admin user who completed onboarding but access is pending, rejected, or banned -> Access Gate Freeze
       if (!auth.isAdmin && (auth.isPendingApproval || auth.isBanned || auth.isRejected)) {
@@ -562,8 +564,9 @@ function AppContent() {
   };
 
   return (
-    <AuthGate requireAuth={requireAuth}>
+    <AuthGate requireAuth={requireAuth} appOwnsRouting={auth.isAuthenticated}>
       {renderContent()}
+      {firstChatOpen && !auth.loading && !auth.error && auth.brand?.owner_id===auth.currentUser?.id && !auth.createWorkspaceModalOpen && !getSocialOAuthProvider() && !currentPage.startsWith("/admin") && <AIChatModal key={firstScope!} isOpen={true} onboardingEntry onClose={() => { setFirstChatDismissedScope(firstScope);setFirstChatScope(null); }} onNavigate={setCurrentPage} />}
       <InstallPrompt />
     </AuthGate>
   );

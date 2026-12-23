@@ -46,12 +46,13 @@ export async function signInWithEmail(email: string, password: string): Promise<
 
 export async function signUpWithEmail(
   email: string,
-  password: string
+  password: string,
+  fullName?: string
 ): Promise<AuthResult<User> & { needsEmailConfirmation?: boolean }> {
   const supabase = getSupabaseClient();
   if (!supabase) return unavailable<User>();
 
-  const { data, error } = await supabase.auth.signUp({ email, password });
+  const { data, error } = await supabase.auth.signUp({ email, password, ...(fullName?.trim() ? { options: { data: { full_name: fullName.trim(), display_name: fullName.trim() } } } : {}) });
   // When "Confirm email" is enabled, Supabase returns a user but NO session. The caller must NOT
   // treat this as a completed login (otherwise the app routes forward then snaps back silently).
   return {

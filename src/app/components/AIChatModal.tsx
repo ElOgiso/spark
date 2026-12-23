@@ -56,6 +56,12 @@ import { AIProviderOrchestrator } from "../services/runtime/AIProviderOrchestrat
 import { normalizeHandle, normalizePlatformKey } from "../domain/accountUtils";
 import { getOAuthAuthorizationUrl } from "../services/socialIntegrationService";
 import { getProviderLogo } from "./ui/AIProviderLogos";
+import { LegalFlow } from "./onboarding/BrandGenesisFlow";
+import { CharacterStudioModal } from "./ui/CharacterStudioModal";
+import { VoiceStudioModal } from "./ui/VoiceStudioModal";
+import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
+import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
+import { persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
 
 interface AIChatModalProps {
@@ -64,6 +70,7 @@ interface AIChatModalProps {
   onNavigate?: (path: string) => void;
   /** Prefill only; never sends or triggers generation without the user. */
   initialPrompt?: string;
+  onboardingEntry?: boolean;
 }
 
 export interface MessageMedia {
@@ -213,7 +220,7 @@ const FormattedText: React.FC<{ content: string }> = ({ content }) => {
   );
 };
 
-export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AIChatModalProps) {
+export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboardingEntry = false }: AIChatModalProps) {
   const isSparkMediaTheme = getStoredTheme() === "spark_media";
   const reduceMotion = useReducedMotion() === true;
   const auth = useAuth();
@@ -259,6 +266,76 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
   } = sparkState;
 
   const messages: Message[] = chatMessages || [];
+  const [setupVisible,setSetupVisible] = useState(onboardingEntry);
+  const [legalOpen,setLegalOpen] = useState(false);
+  const [legalAccepted,setLegalAccepted] = useState(false);
+  const [setupStudio,setSetupStudio] = useState<"character"|"voice"|null>(null);
+  const [setupSaving,setSetupSaving] = useState(false);
+  const [setupError,setSetupError] = useState("");
+  const setupOwner=auth.currentUser?.id;
+  const setupBrandId=auth.brand?.id;
+  const setupScopeRef=useRef("");
+  setupScopeRef.current=JSON.stringify([setupOwner,setupBrandId]);
+  const setupReady=Boolean(setupOwner && setupBrandId && auth.brand?.owner_id===setupOwner && sparkState.workspaceLoad?.brandId===setupBrandId && sparkState.workspaceLoad?.status==="ready");
+  const setupBrandSettings=(auth.brand?.audience as any)?.settings;
+  const acceptedExistingAgreement=setupBrandSettings?.chat_legal_agreement_version==="existing-genesis-v1" && Number.isFinite(Date.parse(setupBrandSettings?.chat_legal_accepted_at||""));
+  const needsConsent=Boolean(auth.isAuthenticated && auth.brand?.owner_id===setupOwner && !auth.isOnboardingComplete && !legalAccepted && !acceptedExistingAgreement);
+  const setupConsent=async()=>{
+    if (!setupReady || !setupBrandId || setupSaving) {setLegalOpen(false);setSetupError("Workspace not verified. Please retry.");return;}
+    const scope=setupScopeRef.current;setSetupSaving(true);setSetupError("");
+    try {
+      const acceptedAt=new Date().toISOString();
+      const ok=await persistBrandUpdate(setupBrandId,{settings:{chat_legal_accepted_at:acceptedAt,chat_legal_agreement_version:"existing-genesis-v1"}});
+      if(!ok || scope!==setupScopeRef.current) throw new Error("Could not verify agreement acceptance.");
+      const saved=(await auth.refreshBrands()).find(row=>row.id===setupBrandId&&row.owner_id===setupOwner);
+      if(scope!==setupScopeRef.current || (saved?.audience as any)?.settings?.chat_legal_accepted_at!==acceptedAt || (saved?.audience as any)?.settings?.chat_legal_agreement_version!=="existing-genesis-v1")throw new Error("Agreement receipt unavailable.");
+      auth.setBrand(saved!);
+      setLegalAccepted(true);setLegalOpen(false);
+      addChatMessage({sender:"spark",text:"Thanks. We can set up your workspace now, or you can skip any optional item. What would you like to make?",timestamp:new Date()});
+    } catch(e){setLegalOpen(false);setSetupError("Agreement acceptance could not be saved. Please retry.");}
+    finally{setSetupSaving(false);}
+  };
+  const finishOptionalSetup=async()=>{
+    if(needsConsent || !setupReady || !setupBrandId || setupSaving)return;
+    const scope=setupScopeRef.current;setSetupSaving(true);setSetupError("");
+    try{
+      if(!auth.isOnboardingComplete)await auth.markOnboardingComplete(setupBrandId,true);
+      if(scope!==setupScopeRef.current)return;
+      setSetupVisible(false);
+      addChatMessage({sender:"spark",text:"You can continue working here. Optional workspace, character and voice setup can be resumed by asking me to set up your workspace.",timestamp:new Date()});
+    }catch{setSetupError("Setup completion could not be verified. Please retry.");}
+    finally{setSetupSaving(false);}
+  };
+  const handleSetupMessage=async(text:string)=>{
+    const clean=text.trim();
+    if(needsConsent){addChatMessage({sender:"spark",text:"Before we use production tools, please review the agreements. Workspace, character and voice setup can wait.",timestamp:new Date()});return true;}
+    if(/^(?:help me )?(?:set up|setup|resume setup)(?: my (?:workspace|brand))?[.!]?$/i.test(clean)){
+      setSetupVisible(true);addChatMessage({sender:"spark",text:"Let's set up your workspace. Tell me its name, what you want to create, or choose the character or voice tools. You can skip anything optional.",timestamp:new Date()});return true;
+    }
+    if(!setupVisible)return false;
+    if(/^(?:skip|skip setup|skip for now|finish setup|done)[.!]?$/i.test(clean)){await finishOptionalSetup();return true;}
+    if(/^(?:set up |choose |add )?(?:a |my )?(?:character|cast)[.!]?$/i.test(clean)){if(setupReady)setSetupStudio("character");else setSetupError("Workspace not verified. Please retry.");return true;}
+    if(/^(?:set up |choose |add )?(?:a |my )?(?:voice|narrator)[.!]?$/i.test(clean)){if(setupReady)setSetupStudio("voice");else setSetupError("Workspace not verified. Please retry.");return true;}
+    const request=parseChatSetupRequest(clean);
+    // Optional setup does not hijack ordinary user requests after verified consent.
+    if(request.kind==="unknown")return false;
+    if(request.kind==="invalid_name"){addChatMessage({sender:"spark",text:"Please use a workspace name of 100 characters or fewer.",timestamp:new Date()});return true;}
+    if(!setupReady||!setupBrandId){addChatMessage({sender:"spark",text:"I need the verified workspace before saving. Nothing has been changed.",timestamp:new Date()});return true;}
+    const scope=setupScopeRef.current;
+    const patch=request.kind==="name"?{name:request.name}:{purpose:request.purpose,settings:{sparkUseCase:request.useCase}};
+    const ok=await persistBrandUpdate(setupBrandId,patch);
+    if(scope!==setupScopeRef.current)return true;
+    if(!ok){addChatMessage({sender:"spark",text:"I couldn't verify the workspace setting was saved. Please retry.",timestamp:new Date()});return true;}
+    const saved=(await auth.refreshBrands()).find(row=>row.id===setupBrandId&&row.owner_id===setupOwner);
+    if(scope!==setupScopeRef.current)return true;
+    if(!saved || (request.kind==="name"?saved.name!==request.name:saved.purpose!==request.purpose||(saved.audience as any)?.settings?.sparkUseCase!==request.useCase)){
+      addChatMessage({sender:"spark",text:"The workspace update was requested, but I could not verify the saved record. Refresh before retrying.",timestamp:new Date()});return true;
+    }
+    auth.setBrand(saved);
+    void sparkState.refreshWorkspace();
+    addChatMessage({sender:"spark",text:request.kind==="name"?"Workspace name saved: "+request.name+". What would you like to make?":"Purpose saved: "+useCaseDefinition(request.useCase).label+". You can name this workspace, choose character or voice, or finish setup.",timestamp:new Date()});
+    return true;
+  };
   const [inputText, setInputText] = useState("");
   useEffect(() => { if (isOpen && initialPrompt) setInputText(initialPrompt); }, [isOpen, initialPrompt]);
   const [loadingCardId, setLoadingCardId] = useState<string | null>(null);
@@ -414,7 +491,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
   useEffect(() => {
     if (isOpen && sparkState.conversationHistoryStatus === "ready" && activeSessionId && messages.length === 0 && !hasDeliveredOpenGreetingRef.current) {
       hasDeliveredOpenGreetingRef.current = true;
-      const returnBriefing = generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
+      const returnBriefing = onboardingEntry ? "Welcome"+(auth.profile?.display_name ? ", "+auth.profile.display_name : "")+". I’m Spark. What would you like to create? Let’s begin in this conversation. You decide which optional tools to set up." : generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
       addChatMessage({
         sender: "spark",
         text: returnBriefing,
@@ -519,6 +596,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
 
   const handleCloseModal = () => {
     stopSpeaking();
+    if (needsConsent) { setSetupVisible(true);return; }
     onClose();
   };
 
@@ -644,6 +722,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     addChatMessage(userMessage);
     setInputText("");
 
+    try { if (await handleSetupMessage(commandText)) { finishTurn(); return; } }
+    catch { addChatMessage({sender:"spark",text:"Setup could not be saved. You can retry or continue later.",timestamp:new Date()});finishTurn();return; }
     const sparkMessageId = globalThis.crypto.randomUUID();
     activeSparkMsgIdRef.current = sparkMessageId;
     const lower = commandText.toLowerCase().trim();
@@ -1182,6 +1262,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleToggleReadRepliesAloud}
+                disabled={needsConsent}
                       className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                         readRepliesAloud
                           ? "bg-accent/20 text-accent-foreground border-accent/40"
@@ -1320,6 +1401,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             <div className="flex items-center gap-2">
               <button
                 onClick={handleToggleReadRepliesAloud}
+                disabled={needsConsent}
                 className={`p-2.5 rounded-xl border border-border/80 transition-all duration-200 active:scale-95 cursor-pointer ${
                   readRepliesAloud ? "text-accent-foreground bg-accent/15 border-accent/40 shadow-sm" : "text-muted-foreground bg-accent/5 opacity-70"
                 }`}
@@ -1403,7 +1485,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                       )}
 
                       {/* Interactive Media Card Attachment */}
-                      {msg.media && (
+                      {msg.media && !needsConsent && (
                         <div className="relative mt-2.5 rounded-xl border border-border/80 bg-background/60 backdrop-blur-md p-4 space-y-3.5 overflow-hidden shadow-md">
                           {loadingCardId === msg.media.id && (
                             <div className="absolute inset-0 bg-background/90 z-30 flex flex-col items-center justify-center gap-2">
@@ -1872,6 +1954,21 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   </div>
               )}
 
+              {(setupVisible || needsConsent) && <section aria-label="Workspace setup" className="rounded-2xl border border-border/60 bg-card/40 p-4 space-y-3 text-sm">
+                <p className="font-semibold">Workspace setup</p>
+                {setupError && <p role="alert" className="text-xs text-amber-400">{setupError}</p>}
+                {sparkState.workspaceLoad?.status==="error" && <div role="alert" className="text-xs text-amber-400">Workspace setup could not load. No changes are confirmed. <button type="button" className="underline" onClick={()=>sparkState.refreshWorkspace()}>Retry</button></div>}
+                {needsConsent ? <><p className="text-xs text-muted-foreground">Review the existing agreements before setting up your workspace or using production tools.</p><button type="button" disabled={!setupReady||setupSaving} onClick={()=>setLegalOpen(true)} className="px-3 py-2 rounded-lg bg-purple-600 text-white disabled:opacity-50">Review agreements</button></> : <>
+                  <p className="text-xs text-muted-foreground">Tell Spark your workspace name and what you want to create, or defer optional setup.</p>
+                  <div className="flex flex-wrap gap-2">{SPARK_USE_CASES.map(item=><button key={item.id} type="button" onClick={()=>executeNaturalLanguageCommand("I want to create "+item.label)} disabled={setupSaving} className="px-3 py-2 rounded-lg bg-secondary text-xs">{item.label}</button>)}</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={()=>setSetupStudio("character")} disabled={!setupReady} className="px-3 py-2 rounded-lg bg-secondary text-xs">Character</button>
+                    <button type="button" onClick={()=>setSetupStudio("voice")} disabled={!setupReady} className="px-3 py-2 rounded-lg bg-secondary text-xs">Voice</button>
+                    <button type="button" onClick={()=>executeNaturalLanguageCommand("Skip setup")} disabled={setupSaving||!setupReady} className="px-3 py-2 rounded-lg bg-secondary text-xs">Skip for now</button>
+                    <button type="button" onClick={()=>executeNaturalLanguageCommand("Finish setup")} disabled={setupSaving||!setupReady} className="px-3 py-2 rounded-lg bg-purple-600 text-white text-xs">Finish setup</button>
+                  </div>
+                </>}
+              </section>}
               <div ref={messagesEndRef} />
             </div>
           </main>
@@ -1940,6 +2037,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
               <button
                 onClick={toggleVoiceMode}
+                disabled={needsConsent}
                 className={`
                   relative p-3.5 sm:p-4 rounded-2xl border transition-all duration-300 active:scale-95 overflow-hidden shrink-0 cursor-pointer
                   ${
@@ -1965,6 +2063,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             </div>
           </footer>
         </div>
+        {legalOpen && <div className="fixed inset-0 z-[120]"><LegalFlow onComplete={()=>void setupConsent()} onDecline={()=>void auth.signOut()}/></div>}
+        {setupStudio==="character" && !needsConsent && <CharacterStudioModal isOpen onClose={()=>setSetupStudio(null)}/>}
+        {setupStudio==="voice" && !needsConsent && <VoiceStudioModal isOpen onClose={()=>setSetupStudio(null)}/>}
       </motion.div>}
     </AnimatePresence>
   );

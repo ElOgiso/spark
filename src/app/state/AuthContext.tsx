@@ -49,9 +49,9 @@ type AuthContextValue = {
   refreshBrands: () => Promise<BrandRow[]>;
   setBrand: React.Dispatch<React.SetStateAction<BrandRow | null>>;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
-  signUpWithPassword: (email: string, password: string) => Promise<void>;
+  signUpWithPassword: (email: string, password: string, fullName?: string) => Promise<void>;
   signInWithOAuth: (provider: "google" | "apple", customRedirectTo?: string) => Promise<void>;
   signOut: () => Promise<void>;
   sendPasswordResetEmail: (email: string) => Promise<{ error: string | null }>;
@@ -342,18 +342,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [handleDemoSignIn, isConfigured, bootstrap]);
 
-  const signUp = useCallback(async (email: string, password: string) => {
+  const signUp = useCallback(async (email: string, password: string, fullName?: string) => {
     setError(null);
     setLoading(true);
     console.log("[SPARK AUTH] sign-up started for:", email);
     const targetEmail = email.trim() || "creator@spark.ai";
     if (!isConfigured) {
-      handleDemoSignIn(targetEmail, undefined, true);
+      handleDemoSignIn(targetEmail, fullName, true);
       setLoading(false);
       return;
     }
     try {
-      const result = await sessionSignUp(targetEmail, password);
+      const result = await sessionSignUp(targetEmail, password, fullName);
       console.log("[SPARK AUTH] sign-up result:", result.user ? "success" : "failed", result.error || "");
       if (result.error) {
         setError(result.error);
@@ -744,7 +744,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (targetUserId && isConfigured) {
       try {
         const res = await markProfileOnboardingComplete(targetUserId, targetBrandId, targetAccessStatus);
-        if (res.data) {
+        if (res.data && (!requirePersistedResult || (res.data.id===targetUserId && res.data.onboarding_complete===true))) {
           setProfile(res.data);
         } else if (requirePersistedResult) {
           throw new Error("Your onboarding status could not be saved. Please retry.");

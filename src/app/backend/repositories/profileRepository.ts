@@ -5,7 +5,7 @@ import type { RepositoryResult } from "./repositoryTypes";
 import { repositoryError, unconfiguredResult } from "./repositoryTypes";
 
 function displayNameFromUser(user: User): string {
-  const metadataName = user.user_metadata?.display_name ?? user.user_metadata?.name;
+  const metadataName = user.user_metadata?.display_name ?? user.user_metadata?.full_name ?? user.user_metadata?.name;
   if (typeof metadataName === "string" && metadataName.trim()) {
     return metadataName.trim();
   }
@@ -74,19 +74,7 @@ export async function upsertProfile(user: User): Promise<RepositoryResult<Profil
         if (existing.onboarding_complete !== undefined) refreshPayload.onboarding_complete = existing.onboarding_complete;
         if (existing.active_brand_id) refreshPayload.active_brand_id = existing.active_brand_id;
 
-        // If local storage has onboarding complete or active brand, and existing profile is missing them, heal it
-        try {
-          if (typeof localStorage !== "undefined") {
-            const cachedOnboarding = localStorage.getItem("spark_onboarding_complete");
-            if (cachedOnboarding === "true" && !refreshPayload.onboarding_complete) {
-              refreshPayload.onboarding_complete = true;
-            }
-            const cachedBrand = localStorage.getItem("spark_current_brand_id");
-            if (cachedBrand && !refreshPayload.active_brand_id) {
-              refreshPayload.active_brand_id = cachedBrand;
-            }
-          }
-        } catch {}
+        // Only the authenticated cloud profile is authoritative for legal/setup completion and active workspace.
         const { data: refreshed, error: refreshError } = await (supabase.from("profiles") as any)
           .update(refreshPayload)
           .eq("id", user.id)

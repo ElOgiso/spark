@@ -15,6 +15,7 @@ export function MobileCreateAccountView({
   onAccountCreated,
 }: MobileCreateAccountViewProps) {
   const auth = useAuth();
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -43,7 +44,8 @@ export function MobileCreateAccountView({
     }
 
     try {
-      await auth.signUp(email, password);
+      if(!fullName.trim()){setLocalError("Please enter your name.");return;}
+      await auth.signUp(email, password, fullName.trim());
       // signUp throws on failure or when email confirmation is required, so we only advance on a
       // real authenticated signup and otherwise show the message instead of silently resetting.
       onAccountCreated();
@@ -123,6 +125,7 @@ export function MobileCreateAccountView({
 
           {/* Input Fields */}
           <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div><label htmlFor="spark-mobile-signup-name" className="text-xs font-medium text-purple-200/70 mb-1.5 block">Full name</label><input id="spark-mobile-signup-name" name="name" autoComplete="name" required maxLength={100} value={fullName} onChange={e=>setFullName(e.target.value)} className="w-full bg-[#130d25]/80 border border-[#2b204e] rounded-2xl px-4 py-3.5 text-sm text-white focus:outline-none" placeholder="Your name"/></div>
             <div>
               <label className="text-xs font-medium text-purple-200/70 mb-1.5 block">Email Address</label>
               <div className="relative flex items-center bg-[#130d25]/80 border border-[#2b204e] focus-within:border-[#9333ea] rounded-2xl px-4 py-3.5 transition-all shadow-inner">

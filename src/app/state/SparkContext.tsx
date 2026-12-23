@@ -967,7 +967,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
 
         const hydratedBrand = snap.brand;
-        if (hydratedBrand) {
+        // A newly provisioned draft must remain unconfigured until the owner explicitly sets it up.
+        if (hydratedBrand && auth.isOnboardingComplete) {
           const bible = buildBrandBiblePatch(hydratedBrand, {
             watches: acceptedWatchesFromSources(snap.researchSources || []),
             character: snap.character,
@@ -1200,7 +1201,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       savePersistedState({ ...state, chatMessages: cacheableChatMessages(state.chatMessages || []) }, currentUserId, activeBrandId);
     }
 
-    if (state.automationMode !== "manual") {
+    if (auth.isOnboardingComplete && currentUserId && activeBrandId && workspaceLoad.status==="ready" && workspaceLoad.brandId===activeBrandId && state.brand?.id===activeBrandId && auth.brand?.owner_id===currentUserId && state.automationMode !== "manual") {
       autonomousEngine.start(
         () => stateRef.current,
         (updater) => setState(updater)
@@ -1208,7 +1209,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       autonomousEngine.stop();
     }
-  }, [state, currentUserId, activeBrandId]);
+  }, [state, currentUserId, activeBrandId, auth.isOnboardingComplete, auth.brand?.owner_id, workspaceLoad.status, workspaceLoad.brandId]);
 
   const updateBrand = (brandData: Partial<Brand> & Record<string, any>, opts?: { fromProposer?: boolean }) => {
     const brandId = auth.brand?.id || getBrandWorkspaceId();

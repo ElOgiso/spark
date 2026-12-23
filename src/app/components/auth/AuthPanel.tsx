@@ -151,6 +151,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
   const [showIntro, setShowIntro] = useState<boolean>(showIntroByDefault);
   const [mode, setMode] = useState<"signin" | "signup" | "forgot">(initialMode);
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -160,6 +161,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
     e.preventDefault();
     setErrorMsg("");
 
+    if (mode === "signup" && !fullName.trim()) { setErrorMsg("Enter your name to create an account."); return; }
     if (mode === "signup" && password !== confirmPassword) {
       setErrorMsg("Passwords do not match. Please re-enter.");
       return;
@@ -169,7 +171,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
     try {
       if (mode === "signup") {
-        await auth.signUp(email, password);
+        await auth.signUp(email, password, fullName.trim());
       } else if (mode === "signin") {
         await auth.signIn(email, password);
       } else {
@@ -185,7 +187,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
         return;
       }
       setLoading(false);
-      onSuccess(email, email.split("@")[0], mode === "signup" ? "signup" : "signin");
+      onSuccess(email, mode === "signup" ? fullName.trim() : undefined, mode === "signup" ? "signup" : "signin");
     } catch (err: any) {
       setErrorMsg(err?.message || "Authentication error. Please check your credentials.");
       setLoading(false);
@@ -259,7 +261,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
           </h1>
           <p className="text-xs text-white/45 max-w-xs">
             {mode === "signup"
-              ? "Create your account to start Brand Genesis with your executive team"
+              ? "Create your account and start a conversation with Spark"
               : mode === "signin"
               ? "Access your brand workspace & executive team"
               : "Enter your email to receive a recovery link"}
@@ -307,6 +309,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
       {/* Credentials Form */}
       <form onSubmit={handleSubmit} className="w-full space-y-3.5">
+        {mode === "signup" && <div><label htmlFor="spark-signup-name" className="block text-xs font-medium text-white/50 mb-1.5 pl-1">Full name</label><input id="spark-signup-name" name="name" autoComplete="name" required maxLength={100} value={fullName} onChange={e=>setFullName(e.target.value)} className="w-full bg-[#080C14] border border-white/10 focus:border-purple-500/80 rounded-2xl outline-none py-3 px-3 text-sm text-white placeholder:text-white/25" placeholder="Your name" /></div>}
         <div>
           <label className="block text-xs font-medium text-white/50 mb-1.5 pl-1">Email Address</label>
           <div className="relative flex items-center bg-[#080C14] border border-white/10 focus-within:border-purple-500/80 rounded-2xl transition-all">
@@ -368,7 +371,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
               <>
                 <span>
                   {mode === "signup"
-                    ? "Begin Brand Genesis"
+                    ? "Create account"
                     : mode === "signin"
                     ? "Enter Workspace"
                     : "Send Reset Link"}

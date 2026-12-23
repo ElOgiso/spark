@@ -21,15 +21,16 @@ export function DesktopAuthExperience({ onComplete }: DesktopAuthExperienceProps
     return "sign-in";
   });
 
-  if (showIntro) {
-    return <SparkIntroShowcase onComplete={() => setShowIntro(false)} />;
-  }
-
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetSent, setResetSent] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  if (showIntro) {
+    return <SparkIntroShowcase onComplete={() => setShowIntro(false)} />;
+  }
 
   if (auth.isAuthenticated && auth.isOnboardingComplete) {
     onComplete();
@@ -69,7 +70,8 @@ export function DesktopAuthExperience({ onComplete }: DesktopAuthExperienceProps
     }
 
     try {
-      await auth.signUp(email, password);
+      if(!fullName.trim()) {setLocalError("Please enter your name.");return;}
+      await auth.signUp(email, password, fullName.trim());
       // Only advance on a real, authenticated signup. signUp throws when email confirmation is
       // required or on failure, so we stay on the auth screen and surface the message.
       setViewState("onboarding");
@@ -198,6 +200,7 @@ export function DesktopAuthExperience({ onComplete }: DesktopAuthExperienceProps
             </div>
 
             <div className="space-y-3 pt-2">
+              <div><label htmlFor="spark-desktop-signup-name" className="text-xs font-medium text-muted-foreground mb-1 block">Full name</label><input id="spark-desktop-signup-name" name="name" autoComplete="name" required maxLength={100} value={fullName} onChange={e=>setFullName(e.target.value)} className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500/60" placeholder="Your name"/></div>
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1 block">Work Email</label>
                 <input

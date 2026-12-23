@@ -63,12 +63,12 @@ export async function signIn(email: string, password: string): Promise<{ user: U
   return { user: result.data, error: result.error };
 }
 
-export async function signUp(email: string, password: string): Promise<{ user: User | null; error: string | null; needsEmailConfirmation?: boolean }> {
+export async function signUp(email: string, password: string, fullName?: string): Promise<{ user: User | null; error: string | null; needsEmailConfirmation?: boolean }> {
   if (!isAuthBackendReady()) {
     return { user: null, error: null };
   }
 
-  const result = await signUpWithEmail(email, password);
+  const result = await signUpWithEmail(email, password, fullName);
   return { user: result.data, error: result.error, needsEmailConfirmation: result.needsEmailConfirmation };
 }
 
@@ -165,6 +165,8 @@ export async function bootstrapUserSession(
         const draftRes = await createDraftBrand(user.id, {
           name: localBrand?.name || "Draft Brand",
           niche: localBrand?.niche || null,
+          automation_mode: "manual",
+          audience: {settings:{is_draft:true,production_generation_enabled:false}},
         });
         if (draftRes.error || !draftRes.data) {
           return {
@@ -233,6 +235,8 @@ export async function bootstrapUserSession(
         const isDraftFlag =
           (b.audience as any)?.settings?.is_draft === true ||
           (b.settings as any)?.is_draft === true;
+        // Drafts are unfinished regardless of optional fields saved during chat; name/purpose alone is not agreement or completion.
+        if (isDraftFlag) return false;
         if (b.name && b.name !== "Draft Brand" && !(b.name === "My Brand" && isDraftFlag)) {
           return true;
         }
@@ -255,7 +259,7 @@ export async function bootstrapUserSession(
           isComplete = true;
         } else {
           // Check if user owns characters, accounts, productions, or research_sources on ANY of their brand ids
-          const brandIds = brands.map((b) => b.id).filter(Boolean);
+          const brandIds = brands.filter(b => (b.audience as any)?.settings?.is_draft !== true && (b.settings as any)?.is_draft !== true && b.name !== "Draft Brand").map((b) => b.id).filter(Boolean);
           const supabase = getSupabaseClient();
           if (supabase && brandIds.length > 0) {
             try {

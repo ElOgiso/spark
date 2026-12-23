@@ -10,9 +10,10 @@ type AuthGateProps = {
   children: ReactNode;
   requireAuth?: boolean;
   fallback?: ReactNode;
+  appOwnsRouting?: boolean;
 };
 
-export function AuthGate({ children, requireAuth = false, fallback = null }: AuthGateProps) {
+export function AuthGate({ children, requireAuth = false, fallback = null, appOwnsRouting = false }: AuthGateProps) {
   const auth = useAuth();
   const deviceType = useDeviceType();
   const [complete, setComplete] = useState(false);
@@ -30,7 +31,7 @@ export function AuthGate({ children, requireAuth = false, fallback = null }: Aut
     );
   }
 
-  if (!requireAuth) {
+  if (!requireAuth || appOwnsRouting) {
     return <>{children}</>;
   }
 

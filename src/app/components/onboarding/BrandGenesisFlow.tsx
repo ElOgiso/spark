@@ -2082,7 +2082,7 @@ const LEGAL_SCREENS = [
   },
 ];
 
-function LegalFlow({ onComplete }: { onComplete: () => void }) {
+export function LegalFlow({ onComplete, onDecline }: { onComplete: () => void; onDecline?: () => void }) {
   const [step, setStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -2159,6 +2159,7 @@ function LegalFlow({ onComplete }: { onComplete: () => void }) {
           {screen.agree}
         </button>
         <p className="text-[10px] text-white/18 text-center mt-2">Declining will exit the setup process.</p>
+        {onDecline && <button type="button" className="w-full text-xs text-white/60 py-2" onClick={onDecline}>Decline and sign out</button>}
       </div>
     </div>
   );
