@@ -174,3 +174,19 @@
 .spark-v16-chat .spark-muse-day-label[hidden]{display:none!important}
 .spark-v16-chat .v16-setup-chips{margin-top:12px}
 .spark-v16-chat .v16-setup-chips button{font-weight:600;background:rgba(23,18,38,.8)}
+
+/* Frontend shell correction: true full-screen, approved flush nav everywhere.
+   No backend, auth, credits or data behaviour is changed by these rules. */
+html,body,#root{height:100%}
+body{overscroll-behavior:none}
+.spark-v16-workspace{height:100dvh;max-height:100dvh}
+@media(max-width:860px){
+ .spark-v16-chat{height:100dvh;max-height:100dvh}
+ .spark-v16-chat .spark-muse-shell{height:100dvh}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true]{height:var(--spark-app-h,100dvh)}
+ .spark-v16-workspace .spark-v16-nav{order:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:4px max(24px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));min-height:0;border:0;border-radius:0;background:rgba(15,11,26,.38);backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
+ .spark-v16-workspace .spark-v16-nav button{min-height:44px;display:grid;place-items:center;gap:0;padding:7px 0;background:transparent;box-shadow:none;border-radius:999px;color:#a79fc0}
+ .spark-v16-workspace .spark-v16-nav button[aria-current=page]{margin-inline:16px;background:rgba(196,181,253,.24);color:#a78bfa;box-shadow:none}
+ .spark-v16-workspace .spark-v16-nav button span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+ .spark-v16-workspace .spark-v16-nav button.v16-desktop-channel{display:none!important}
+}

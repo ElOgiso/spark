@@ -16,7 +16,11 @@ export function useSparkMuseViewport(root:React.RefObject<HTMLDivElement|null>, 
     const active=document.activeElement;
     const editing=active instanceof HTMLElement&&!!active.closest(".spark-muse-composer")&&(active.matches("textarea,input,[contenteditable=true]"));
     el.dataset.keyboardOpen=editing?"true":"false";
-    el.style.setProperty("--spark-app-h",`${Math.round(viewport?.height||window.innerHeight)}px`);
+    // True full-screen by default (100dvh in CSS). Only shrink to the
+    // visual viewport while the keyboard is open; using visualViewport
+    // height at rest leaves a blank gap under the footer on mobile Safari.
+    if(editing)el.style.setProperty("--spark-app-h",`${Math.round(viewport?.height||window.innerHeight)}px`);
+    else el.style.removeProperty("--spark-app-h");
    });
   };
   update();window.addEventListener("resize",update);viewport?.addEventListener("resize",update);viewport?.addEventListener("scroll",update);el.addEventListener("focusin",update);el.addEventListener("focusout",update);media.addEventListener?.("change",update);
