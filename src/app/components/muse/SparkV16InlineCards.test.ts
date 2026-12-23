@@ -1,0 +1,20 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,V16_PLANS} from "./SparkV16InlineCards";
+test("approved cards read snapshots, never imply model generation or payment",()=>{
+ assert.equal(v16ReadOnlyIntent("Show my actual analytics"),"analytics");
+ assert.equal(v16ReadOnlyIntent("What is trending for my project?"),"trend");
+ assert.equal(v16ReadOnlyIntent("Show my credits"),"credits");
+ assert.equal(v16ReadOnlyIntent("Credit refill"),"refill");
+ assert.equal(v16ReadOnlyIntent("Buy 500 credits now"),undefined);
+ assert.equal(v16ReadOnlyIntent("Make me a film about trends"),undefined);
+ assert.equal(v16ReadOnlyIntent("Don't show my analytics"),undefined);
+ assert.equal(v16SnapshotKind(makeV16CardText("analytics",{ready:false})),"analytics");
+ assert.doesNotMatch(makeV16CardText("credits",{ready:false,balance:12345}),/12345|12,345/);
+ assert.match(makeV16CardText("credits",{ready:true,balance:50}),/50 credits available/);
+ assert.match(makeV16CardText("credits",{ready:true,balance:null}),/Balance unavailable/);
+ assert.deepEqual(V16_PLANS.map(p=>p[1]),[0,2,4,10,20]);
+ assert.match(makeV16CardText("plans",{ready:true}),/prices and billing are not configured/);
+ assert.match(makeV16CardText("first_clip",{ready:true}),/No playable first clip verified/);
+ assert.doesNotMatch(makeV16CardText("refill",{ready:true}),/\$[0-9]/);
+});

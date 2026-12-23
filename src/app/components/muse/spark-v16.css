@@ -40,3 +40,137 @@
 
 .v16-review-intro :is(.mouth-open,.mouth-flat,.mouth-sing,.mouth-worry,.eyes-happy,.badge-check,.badge-q,.cap,.wand,.burst,.celebrate,.gen-frame,.gen-frame2,.gen-dot,.plat,.plane,.plane-trail,.warn-badge,.warn-ring,.warn-spark,.note,.hand-l,.hand-r,.orbit){opacity:0}
 .v16-review-intro[data-ready=true] .badge-q{opacity:1}
+/* Fidelity corrections, approved Muse HTML typography, spacing and visual shell.
+   These rules are scoped to the new theme. No legacy layout is reskinned globally. */
+.spark-v16-chat,.spark-v16-workspace{font:15.5px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
+.spark-v16-chat .v16-message-time{display:none!important}
+.spark-v16-chat .spark-muse-day-label{display:flex;justify-content:center;color:#7e76a0;font-size:12px;line-height:1.6;margin:0 0 18px!important}
+.spark-v16-chat .spark-muse-thread-content{max-width:694px}
+.spark-v16-chat .spark-muse-composer .spark-muse-compose-pill{max-width:694px;min-height:54px}
+.spark-v16-chat .v16-new-chat{justify-content:flex-start!important;gap:9px;border:1px solid #a78bfa47!important;background:#8b5cf61a!important;box-shadow:none!important;font-size:14px!important;font-weight:600!important;padding:10px 12px!important;margin:12px 0!important}
+.spark-v16-chat .v16-history-row{border:0!important;box-shadow:none!important;padding:8px 12px!important;border-radius:9px!important;color:#a79fc0;background:transparent!important}
+.spark-v16-chat .v16-history-row[data-active=true]{background:#a78bfa1a!important;color:#f2eefa!important}
+.spark-v16-chat .v16-history-row h4{font-size:13.5px!important;font-weight:500!important;line-height:1.6;margin:0!important;color:inherit}
+.spark-v16-chat .v16-history-meta{display:none!important}
+.spark-v16-chat .v16-history-row:focus-within>div:last-child,.spark-v16-chat .v16-history-row:hover>div:last-child{opacity:1}
+.spark-v16-chat .v16-round-avatar{width:30px;height:30px;border-radius:50%;font-size:19px}
+.spark-v16-chat .v16-agent-name{font-size:13px;line-height:1.3;margin:0;color:#f2eefa}
+.spark-v16-chat .spark-muse-message-row{gap:12px}
+.spark-v16-chat .spark-muse-message-list{display:flex;flex-direction:column;gap:0}
+.spark-v16-chat .spark-muse-message-row{margin:0 0 22px!important}
+.spark-v16-chat .spark-muse-assistant-message{width:100%;max-width:calc(100% - 42px)!important;gap:5px!important}
+.spark-v16-chat .spark-muse-user-bubble{max-width:78%}
+.spark-v16-chat .spark-muse-shell{background:radial-gradient(900px 480px at 70% -10%,rgba(109,40,217,.12),transparent 60%),#0d0a15}
+.spark-v16-chat .v16-theme-list{display:grid;gap:7px;padding-top:4px}
+.spark-v16-chat .v16-theme-list button,.spark-v16-chat .set-theme-row{background:#1c1630;border:1px solid #a78bfa36;border-radius:13px;padding:12px;text-align:left;color:#f2eefa}
+.spark-v16-chat .v16-theme-list button[aria-pressed=true]{border-color:#a78bfa;background:#29203f}
+.spark-v16-chat .v16-theme-list b,.spark-v16-chat .v16-theme-list small{display:block}
+.spark-v16-chat .v16-theme-list small,.spark-v16-chat .set-theme-row small{color:#a79fc0;font-size:12px}
+.spark-v16-chat .set-theme-row{display:flex;align-items:center;gap:8px;width:100%;margin:12px 0 0}
+.spark-v16-chat .set-theme-row small{margin-left:auto;text-align:right}
+@media(min-width:861px){
+ .spark-v16-chat header.spark-muse-desktop-only .v16-desktop-brand{border-radius:50%}
+ .spark-v16-chat .spark-muse-composer{padding:8px 24px 12px!important;gap:0!important}
+ .spark-v16-chat .spark-muse-composer .spark-muse-compose-pill{margin:0 auto!important;padding:6px 6px 6px 8px;box-shadow:0 10px 34px #0006}
+ .spark-v16-chat .spark-muse-compose-action.spark-muse-send{width:40px;height:40px;padding:0;display:grid;place-items:center}
+ .spark-v16-chat .spark-muse-compose-input input{padding:9px 4px!important;font-size:15.5px}
+ .spark-v16-chat .spark-muse-inline-card{background:linear-gradient(180deg,#1c1630,#171226)!important;border-color:#a78bfa29!important;border-radius:18px!important}
+ .spark-v16-chat .spark-muse-settings-overlay{display:block;position:absolute;inset:0;z-index:80}
+ .spark-v16-chat .spark-muse-settings-scrim{position:absolute;inset:0;background:#06030d88;backdrop-filter:blur(5px)}
+ .spark-v16-chat .spark-muse-settings-sheet{position:absolute;right:20px;top:20px;bottom:20px;width:min(460px,calc(100% - 40px));overflow:auto;background:#171226;color:#f2eefa;border:1px solid #a78bfa47;border-radius:28px;padding:24px;overscroll-behavior:contain}
+ .spark-v16-chat .spark-muse-settings-sheet .sheet-head{display:flex;justify-content:space-between;align-items:center}
+ .spark-v16-chat .spark-muse-settings-sheet h2{font-size:20px;font-weight:700}
+ .spark-v16-chat .spark-muse-settings-sheet .sub{font-size:13px;color:#a79fc0;margin:12px 0 20px}
+ .spark-v16-chat .spark-muse-settings-sheet h3{color:#7e76a0;text-transform:uppercase;font-size:11.5px;letter-spacing:.08em;margin:24px 0 10px}
+ .spark-v16-chat .spark-muse-settings-sheet .set-row{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #a78bfa22}
+ .spark-v16-chat .spark-muse-settings-sheet .set-row .grow{flex:1}.spark-v16-chat .spark-muse-settings-sheet .set-row b,.spark-v16-chat .spark-muse-settings-sheet .set-row span{display:block}.spark-v16-chat .spark-muse-settings-sheet .set-row span{font-size:12px;color:#a79fc0}
+ .spark-v16-chat .spark-muse-settings-sheet .switch{width:46px;height:28px;border-radius:99px;background:#302547;position:relative;flex:none}.spark-v16-chat .spark-muse-settings-sheet .switch[aria-checked=true]{background:#8b5cf6}.spark-v16-chat .spark-muse-settings-sheet .switch::after{content:"";position:absolute;width:22px;height:22px;background:white;border-radius:50%;top:3px;left:3px}.spark-v16-chat .spark-muse-settings-sheet .switch[aria-checked=true]::after{transform:translateX(18px)}
+}
+@media(max-width:860px){
+ .spark-v16-chat .v16-agent-name{display:none!important}
+ .spark-v16-chat .spark-muse-message-row{margin:0!important;gap:0!important}
+ .spark-v16-chat .spark-muse-assistant-message{width:82vw!important;max-width:100%!important;gap:5px!important}
+ .spark-v16-chat .spark-muse-thread-content{max-width:none!important}
+ .spark-v16-chat .spark-muse-thread{padding-left:max(18px,var(--sal))!important;padding-right:max(18px,var(--sar))!important}
+ .spark-v16-chat .spark-muse-composer{padding:6px max(20px,var(--sar)) 8px max(20px,var(--sal))!important}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav{margin:0 14px max(10px,var(--sab));min-height:58px;padding:4px;max-width:calc(100% - 28px);width:auto;backdrop-filter:blur(18px) saturate(1.35);background:#1c1630b0}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button{min-height:48px}
+ .spark-v16-chat .spark-muse-compose-input input{min-width:0!important}
+ .spark-v16-chat .spark-muse-settings-sheet{background:#171226!important;border-top:1px solid #a78bfa47}
+ .spark-v16-chat .spark-muse-settings-sheet .set-row{border-bottom:1px solid #a78bfa29}
+}
+@media(max-width:360px){.spark-v16-chat .spark-muse-nav .spark-v16-nav{margin-inline:10px;max-width:calc(100% - 20px)}.spark-v16-chat .spark-muse-nav .spark-v16-nav button{font-size:9.5px}.spark-v16-chat .spark-muse-composer{padding-inline:12px!important}}
+.spark-v16-catalogue .v16-home-intro{text-align:center;display:grid;justify-items:center;gap:8px;padding:24px 18px 16px;color:#d8d2ea}.v16-home-intro svg{width:84px;height:84px}.v16-home-intro h2{font-size:22px;font-weight:700;color:#f2eefa}.v16-home-intro p{font-size:15px;color:#a79fc0}
+.v16-home-intro :is(.mouth-open,.mouth-flat,.mouth-sing,.mouth-worry,.eyes-happy,.badge-check,.badge-q,.cap,.wand,.burst,.celebrate,.gen-frame,.gen-frame2,.gen-dot,.plat,.plane,.plane-trail,.warn-badge,.warn-ring,.warn-spark,.note,.hand-l,.hand-r,.orbit){opacity:0}
+.spark-v16-catalogue .v16-project-list{display:grid;gap:8px}.spark-v16-catalogue .v16-project-row{display:flex;align-items:center;gap:12px;text-align:left;padding:14px 12px;border-bottom:1px solid #a78bfa29;color:#f2eefa;min-height:64px;width:100%}.v16-project-row>span:nth-child(2){flex:1;min-width:0}.v16-project-row b,.v16-project-row small{display:block}.v16-project-row small{font-size:12px;color:#a79fc0}.v16-project-row>svg{color:#a79fc0}.v16-project-icon{display:grid;place-items:center;width:38px;height:38px;flex:none;background:#2b2145;border-radius:13px;color:#a78bfa}.spark-v16-workspace .v16-theme-list{display:grid;gap:10px}.spark-v16-workspace .v16-theme-list button{background:#171226;border:1px solid #a78bfa47;border-radius:18px;padding:16px;text-align:left}.spark-v16-workspace .v16-theme-list button[aria-pressed=true]{border-color:#a78bfa;background:#2b2145}.spark-v16-workspace .v16-theme-list b,.spark-v16-workspace .v16-theme-list small{display:block}.spark-v16-workspace .v16-theme-list small{color:#a79fc0;font-size:12px}.spark-v16-catalogue[data-view=home],.spark-v16-catalogue[data-view=projects],.spark-v16-catalogue.v16-settings{max-width:742px}
+@media(max-width:860px){.spark-v16-workspace .spark-v16-nav{margin:0 14px max(10px,env(safe-area-inset-bottom));min-height:58px;padding:4px;backdrop-filter:blur(18px) saturate(1.35);background:#1c1630b0}.spark-v16-catalogue{padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right));padding-bottom:24px}.spark-v16-catalogue .v16-heading{padding-top:0}.spark-v16-workspace .v16-hero-copy{min-height:438px}.spark-v16-workspace .v16-card-copy{padding:18px}.spark-v16-workspace .v16-review-intro{padding:4px 10px 8px}}
+.spark-v16-chat .spark-muse-nav .spark-v16-nav{width:calc(100% - 28px)!important;align-self:stretch!important;}
+.spark-v16-catalogue[data-view=review]>.v16-filters{display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:14px;border:1px solid #a78bfa29;background:#0d0a15;gap:3px;flex-wrap:nowrap}.spark-v16-catalogue[data-view=review]>.v16-filters button{border:0;border-radius:11px;background:transparent;color:#a79fc0}.spark-v16-catalogue[data-view=review]>.v16-filters button[aria-pressed=true]{background:#39235f;color:#f2eefa}
+.spark-v16-workspace .v16-hero h2{font-family:Georgia,"Times New Roman",serif;letter-spacing:.09em;text-transform:uppercase;font-weight:700;line-height:1.15}.spark-v16-workspace .v16-hero .v16-status{position:absolute;top:12px;left:12px}.spark-v16-workspace .v16-hero-copy{padding-bottom:42px}
+.v16-workspace-sidebar .v16-side-brand,.v16-workspace-sidebar .v16-side-profile,.v16-workspace-sidebar .v16-side-new{display:none}
+@media(max-width:860px){.v16-workspace-sidebar{display:contents}.spark-v16-workspace .spark-v16-page{order:0}.spark-v16-workspace .spark-v16-nav{order:1}.spark-v16-chat .spark-muse-nav .spark-v16-nav{width:calc(100% - 28px)!important;flex:1}}
+@media(min-width:861px){.spark-v16-workspace{flex-direction:row}.v16-workspace-sidebar{display:flex;flex-direction:column;width:258px;flex:none;padding:18px 14px 14px;gap:6px;background:linear-gradient(180deg,#141024,#0f0b1a);border-right:1px solid #a78bfa29;min-height:0}.v16-workspace-sidebar .v16-side-brand,.v16-workspace-sidebar .v16-side-profile{display:flex;align-items:center;gap:10px;text-align:left;padding:2px 8px 16px}.v16-workspace-sidebar b,.v16-workspace-sidebar small{display:block}.v16-workspace-sidebar small{color:#a79fc0;font-size:12px}.v16-workspace-sidebar .v16-side-new{display:block;text-align:left;padding:10px 12px;background:#8b5cf61a;border:1px solid #a78bfa47;border-radius:12px;font-weight:600;margin-bottom:14px}.v16-workspace-sidebar .spark-v16-nav{width:100%;margin:0;padding:0;background:transparent;border:0;border-radius:0;grid-template-columns:1fr;gap:2px}.v16-workspace-sidebar .spark-v16-nav button{flex-direction:row;justify-content:flex-start;gap:11px;padding:9px 12px;min-height:40px;border-radius:10px;font-size:14.5px;color:#d8d2ea}.v16-workspace-sidebar .spark-v16-nav button[aria-current=page]{box-shadow:none;background:#8b5cf629;color:#fff}.v16-workspace-sidebar .v16-side-profile{margin-top:auto;border-top:1px solid #a78bfa29;padding-top:12px}.v16-side-profile>span:nth-child(2){min-width:0;flex:1}.v16-side-profile small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.spark-v16-page{min-width:0}}
+@media(max-width:360px){.spark-v16-chat .spark-muse-nav .spark-v16-nav{width:calc(100% - 20px)!important;max-width:calc(100% - 20px)}}
+/* Only the mascot is large, never controls nested in the welcome. */
+.v16-home-intro>.v16-button svg{width:18px;height:18px;flex:none}.v16-home-intro>.v16-button{min-height:46px;padding:11px 18px;font-size:14px}
+/* Muse's explicitly approved v16 navigation: the four icon-only mobile tabs,
+   floating transparent bar, single soft selected pill. No review tab. */
+.spark-v16-chat .v16-gallery-overlay{position:absolute;inset:0;z-index:75;overflow:auto;background:#0d0a15;overscroll-behavior:contain}
+.spark-v16-chat .v16-gallery-overlay .spark-v16-catalogue{max-width:740px;padding:calc(12px + env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+.spark-v16-chat .v16-gallery-overlay .v16-hero-copy{min-height:438px;padding-bottom:28px}.spark-v16-chat .v16-gallery-overlay .v16-hero h2{font:700 clamp(25px,9vw,42px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:.09em;text-transform:uppercase}.spark-v16-chat .v16-gallery-overlay .v16-hero .v16-status{position:absolute;top:12px;left:12px}.spark-v16-chat .v16-actual-video{width:100%;border-radius:14px;max-height:240px;object-fit:contain;background:#000}
+@media(max-width:860px){
+ .spark-v16-chat .spark-muse-nav{padding:4px max(24px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))!important;background:rgba(15,11,26,.38)!important;backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0!important;padding:0!important;max-width:none!important;width:100%!important;min-height:0!important;border:0;background:transparent;box-shadow:none;border-radius:0}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button{min-height:44px;display:grid;place-items:center;gap:0;padding:7px 0;background:transparent;box-shadow:none!important;border-radius:999px;color:#a79fc0}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button[aria-current=page]{margin-inline:16px;background:rgba(196,181,253,.24);color:#a78bfa}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button.v16-desktop-channel{display:none!important}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true] .spark-muse-nav{display:none!important}
+}
+/* Approved welcome still, exact v16 small mascot and single-line presentation;
+   old application's opening splash/login and original voice/text are unchanged. */
+.spark-v16-welcome{position:fixed;inset:0;z-index:101;color:#f2eefa;background:radial-gradient(820px 600px at 50% 34%,rgba(217,70,239,.22),transparent 62%),radial-gradient(700px 540px at 86% 110%,rgba(109,40,217,.28),transparent 62%),radial-gradient(540px 440px at 4% 98%,rgba(56,189,248,.07),transparent 60%),radial-gradient(120% 90% at 50% 45%,transparent 55%,rgba(3,1,8,.55) 100%),#0b0813;font:15.5px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+.v16-welcome-inner{height:100%;height:100dvh;max-width:720px;margin:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:calc(20px + env(safe-area-inset-top)) max(26px,env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(26px,env(safe-area-inset-left));}
+.v16-welcome-voice{position:absolute;top:calc(14px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:40px;height:40px;border-radius:50%;background:#221b3875;display:grid;place-items:center;color:#d8d2ea;z-index:2}
+.spark-v16-welcome .v16-welcome-star{display:block!important;position:relative!important;inset:auto!important;padding:0!important;width:min(52vw,244px);height:min(52vw,244px);flex:none;pointer-events:none;filter:drop-shadow(0 34px 54px rgba(168,85,247,.30))}
+.spark-v16-welcome .v16-welcome-star .spark-wrap{display:block;width:100%!important;height:100%!important;margin:0!important}.spark-v16-welcome .v16-welcome-star .spark-wrap svg{width:100%;height:100%}
+.v16-welcome-line{margin:14px 0 0;max-width:580px;min-height:2.9em;font-size:clamp(21px,5.7vw,28px);line-height:1.42;font-weight:600;color:#f6f2ff;text-shadow:0 2px 24px #060210a6;text-align:center}
+.v16-welcome-cta{margin-top:8px;min-height:58px;display:grid;place-items:center}.v16-welcome-cta button{min-height:56px;padding:15px 42px;border-radius:999px;font-size:17px;font-weight:750;color:white;background:linear-gradient(140deg,#e879f9,#9333ea 62%,#6d28d9);box-shadow:0 18px 44px #a855f77a,inset 0 1px 0 #ffffff59;animation:v16-welcome-rise .45s ease-out}
+@keyframes v16-welcome-rise{from{opacity:0;transform:translateY(16px) scale(.95)}to{opacity:1;transform:none}}
+@media(min-width:861px){.spark-v16-welcome .v16-welcome-star{width:min(28vw,288px);height:min(28vw,288px)}}
+@media(max-height:680px){.spark-v16-welcome .v16-welcome-star{width:min(40vw,188px);height:min(40vw,188px)}}
+@media(prefers-reduced-motion:reduce){.spark-v16-welcome *{animation:none!important;transition:none!important}}
+/* The approved Voice Mode is its own visual screen, not the legacy overlay. */
+.v16-voice-screen{position:absolute;inset:0;z-index:72;display:flex;flex-direction:column;color:#f2eefa;background:radial-gradient(ellipse at 50% 22%,#39206c 0%,#1d113d 38%,#0d0a15 67%);padding:calc(10px + env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));text-align:center;overflow:auto}
+.v16-voice-header{display:flex;align-items:center;justify-content:space-between;gap:12px}.v16-voice-header button{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#a79fc0}.v16-voice-header b,.v16-voice-header small,.v16-voice-profile b,.v16-voice-profile small{display:block;line-height:1.3}.v16-voice-header small,.v16-voice-profile small{font-size:12px;color:#a79fc0}.v16-voice-focus{display:grid;justify-items:center;align-content:start;gap:13px;padding-top:clamp(35px,12vh,130px);flex:1;min-height:200px;color:#d8d2ea}.v16-voice-focus b{font-size:15px;color:#f2eefa}.v16-voice-focus p{font-size:14px;min-height:42px;max-width:440px;overflow-wrap:anywhere}.v16-voice-orb{width:126px;height:126px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 33% 29%,#d9bbff,#8955e2 48%,#41216e 85%);box-shadow:0 0 0 13px #a78bfa18,0 0 0 27px #a78bfa0a,0 0 55px #7c3aed4f;margin-bottom:13px}.v16-voice-orb[data-listening=true]{animation:v16-voice-breathe 2.5s ease-in-out infinite}@keyframes v16-voice-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}.v16-voice-footer{max-width:420px;width:100%;align-self:center;display:grid;gap:15px}.v16-voice-profile{display:flex;align-items:center;gap:12px;text-align:left;background:#171226;border:1px solid #a78bfa29;border-radius:16px;padding:12px 14px;color:#d8d2ea}.v16-voice-profile svg{color:#a78bfa}.v16-voice-actions{display:flex;justify-content:center;gap:14px}.v16-voice-actions button{display:flex;flex-direction:column;align-items:center;gap:8px;color:#a79fc0;font-size:11.5px;width:64px;min-height:76px}.v16-voice-actions button span{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:#2b2145;border:1px solid #a78bfa47;color:white}.v16-voice-actions button:nth-child(2) span{background:#ff4e45;border:none;width:64px;height:64px}.v16-voice-footer p{font-size:12px;color:#a79fc0;margin:0}
+@media(max-height:640px){.v16-voice-focus{padding-top:28px;min-height:155px}.v16-voice-orb{width:95px;height:95px;box-shadow:0 0 0 10px #a78bfa18}.v16-voice-footer{gap:8px}}
+.spark-v16-chat .v16-gallery-overlay .v16-filters{gap:8px;margin:0 0 0}.spark-v16-chat .v16-gallery-overlay .v16-filters button{display:inline-flex;align-items:center;gap:4px;padding:10px 15px;min-height:40px;line-height:1.4}.spark-v16-chat .v16-gallery-overlay .v16-hero-copy{gap:9px}.spark-v16-chat .v16-gallery-eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.23em;font-weight:700;color:#f0abfc}.spark-v16-chat .v16-gallery-overlay .v16-hero-copy .v16-button.primary{font-size:14px;min-height:46px;padding:11px 18px}.spark-v16-chat .v16-gallery-overlay .v16-shelf-heading small{color:#a79fc0;font-size:12px;font-weight:400;margin-left:8px}.v16-gallery-tile{position:relative;overflow:hidden;min-height:190px;border:1px solid #a78bfa47;border-radius:18px;background:#171226;text-align:left}.v16-gallery-tile>.v16-poster{position:absolute;inset:0;height:100%;opacity:.85}.v16-gallery-tile>.v16-status{position:absolute;top:10px;left:10px}.v16-gallery-tile-copy{position:absolute;inset:auto 0 0;padding:12px;background:linear-gradient(transparent,#0d0a15 90%);color:#f2eefa}.v16-gallery-tile-copy b,.v16-gallery-tile-copy small{display:block}.v16-gallery-tile-copy small{font-size:12px;color:#d8d2ea}.v16-gallery-tile-copy progress{width:100%;height:4px;accent-color:#c026d3}.v16-gallery-detail{display:flex;flex-direction:column;gap:12px}.v16-detail-preview{position:relative;border-radius:26px;overflow:hidden;min-height:192px;background:#171226;aspect-ratio:16/9}.v16-detail-preview .v16-poster{position:absolute;inset:0;height:100%}.v16-detail-preview video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.v16-detail-back{position:absolute;top:12px;left:12px;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#0d0a15a8;color:white;z-index:3}.v16-gallery-detail h1{font:700 30px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.08em;text-transform:uppercase;margin-top:5px}.v16-gallery-detail-status{font-size:13px;color:#f0abfc}.v16-gallery-detail>.v16-button{min-height:48px;width:100%;font-size:14px}.v16-gallery-detail-tabs{display:flex;gap:16px;margin-top:12px;padding:8px 0;border-bottom:1px solid #a78bfa29;overflow:auto;white-space:nowrap}.v16-gallery-detail-tabs button{font-size:15px;font-weight:600;color:#7e76a0;padding-bottom:8px}.v16-gallery-detail-tabs button[aria-pressed=true]{color:#f2eefa;border-bottom:3px solid #c026d3}
+.spark-v16-chat .v16-gallery-overlay .v16-hero h2,.spark-v16-chat .v16-gallery-overlay .v16-gallery-detail h1{display:block!important;visibility:visible!important;opacity:1!important;color:#f6f2ff!important;-webkit-text-fill-color:#f6f2ff!important;max-width:100%;text-wrap:balance;overflow-wrap:anywhere}
+.spark-v16-chat .v16-gallery-overlay .v16-film-title{display:block!important;position:static!important;flex:none!important;width:100%!important;min-width:0!important;max-width:100%!important;height:auto!important;min-height:1em!important;overflow:visible!important;clip:auto!important;clip-path:none!important;font:700 clamp(25px,9vw,42px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:.07em;text-transform:uppercase;color:#f6f2ff!important;-webkit-text-fill-color:#f6f2ff!important;white-space:normal;overflow-wrap:anywhere;text-align:center}.v16-gallery-detail .v16-film-title{text-align:left!important;font-size:30px!important}
+.spark-v16-chat .v16-gallery-overlay .v16-film-title{font-family:inherit!important}
+.spark-v16-chat .v16-gallery-overlay .v16-hero>.v16-poster>svg{position:absolute;top:27%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
+/* V16 first question: the approved optional choices belong to the message,
+   not another persistent onboarding screen. */
+.spark-v16-chat .v16-setup-chips{display:flex;flex-wrap:wrap;gap:7px;margin:2px 0 8px}
+.spark-v16-chat .v16-setup-chips button{font-size:12.5px;font-weight:500;line-height:1.2;padding:7px 12px;min-height:36px;border:1px solid rgba(167,139,250,.25);border-radius:999px;background:rgba(139,92,246,.08);color:#ded8ee;cursor:pointer}
+.spark-v16-chat .v16-setup-chips button:hover{background:rgba(139,92,246,.16);color:#fff}
+.spark-v16-chat .v16-setup-chips button:disabled{cursor:default;opacity:.55}
+/* Approved inline card language: same quiet purple layer as the original V16 stills. */
+.spark-v16-chat .v16-inline-insight{width:100%;border:1px solid #a78bfa22;border-radius:19px;background:#181328;padding:14px;display:flex;flex-direction:column;gap:10px;color:#e7def4;font-size:13px;line-height:1.55}
+.spark-v16-chat .v16-inline-insight header{display:flex;align-items:center;gap:10px;text-align:left;padding:0;min-height:40px}
+.spark-v16-chat .v16-inline-insight header b,.spark-v16-chat .v16-inline-insight header small{display:block}.spark-v16-chat .v16-inline-insight header small,.spark-v16-chat .v16-inline-insight small{color:#aaa0c5;font-size:11px}
+.spark-v16-chat .v16-inline-icon{display:grid;place-items:center;background:#32244f;color:#c4b5fd;border-radius:12px;width:37px;height:37px;flex:none}
+.spark-v16-chat .v16-inline-insight p{margin:0;color:#bcb2d0;white-space:normal;overflow-wrap:anywhere}
+.spark-v16-chat .v16-insight-row{border-top:1px solid #a78bfa22;padding:10px 0 3px;display:grid;gap:4px}
+.spark-v16-chat .v16-inline-actions{display:flex;flex-wrap:wrap;gap:8px}
+.spark-v16-chat .v16-inline-actions button,.spark-v16-chat .v16-primary-card{border:1px solid #a78bfa55;border-radius:999px;padding:8px 14px;color:white;font-size:12px;background:#362151;min-height:36px}
+.spark-v16-chat .v16-primary-card{background:linear-gradient(135deg,#b832e4,#7c36d8);align-self:start;font-weight:650}
+.spark-v16-chat .v16-primary-card:disabled{opacity:.5;cursor:default}
+.spark-v16-chat .v16-big-credit{font-size:22px;color:white}.spark-v16-chat .v16-plan-grid{display:grid;gap:8px}
+.spark-v16-chat .v16-plan-grid article{border-radius:13px;border:1px solid #a78bfa38;padding:10px;display:grid;gap:4px}
+.spark-v16-chat .v16-inline-info{display:flex;align-items:center;gap:7px;border:1px solid #fbbf2444;background:#322633;border-radius:11px;padding:9px;font-size:12px;color:#f3d3ad}
+.spark-v16-chat .spark-muse-composer .v16-credit{display:inline-flex!important;margin-left:0;max-width:100%;width:max-content}
+.spark-v16-chat .v16-gallery-synopsis{font-size:14px;color:#bdb3cd;line-height:1.55;margin:4px 0 8px}
+.spark-v16-chat .spark-muse-day-label[hidden]{display:none!important}
+.spark-v16-chat .v16-setup-chips{margin-top:12px}
+.spark-v16-chat .v16-setup-chips button{font-weight:600;background:rgba(23,18,38,.8)}
