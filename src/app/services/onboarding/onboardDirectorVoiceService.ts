@@ -274,6 +274,11 @@ class OnboardDirectorVoiceService {
       .trim();
   }
 
+  /** Cache-only; never synthesize a missing welcome recording. */
+  public async getExistingWelcomeAudio(): Promise<string | null> {
+    return this.getCachedStorageAudio("welcome_super_spark");
+  }
+
   private async getCachedStorageAudio(scriptKey: string): Promise<string | null> {
     if (!supabase) return null;
     try {

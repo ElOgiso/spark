@@ -9,6 +9,12 @@ import { Calendar } from "./components/Calendar";
 import { Analytics } from "./components/Analytics";
 import { MorePage } from "./components/MorePage";
 import { MoreSubPages, FullLegalPage } from "./components/MoreSubPages";
+import { MobileHome } from "./components/mobile/MobileHome";
+import { MobileMySpark } from "./components/mobile/MobileMySpark";
+import { MobileViralSparks } from "./components/mobile/MobileViralSparks";
+import { MobileMore } from "./components/mobile/MobileMore";
+import { MobileAnalytics } from "./components/mobile/MobileAnalytics";
+import { MobileReview } from "./components/mobile/MobileReview";
 import { MobileApp } from "./components/mobile/MobileApp";
 import { useDeviceType, detectDevice } from "./hooks/useDeviceType";
 import { SparkProvider, useSpark } from "./state/SparkContext";
@@ -17,7 +23,7 @@ import { AuthProvider, useAuth, getStoredDemoUser } from "./state/AuthContext";
 import { AuthGate } from "./components/auth/AuthGate";
 import { AIChatModal } from "./components/AIChatModal";
 import { AuthPanel } from "./components/auth/AuthPanel";
-import { BrandGenesisFlow, BrandGenesisData } from "./components/onboarding/BrandGenesisFlow";
+import { SparkChatWelcome, BrandGenesisFlow, BrandGenesisData } from "./components/onboarding/BrandGenesisFlow";
 import { SplashReel } from "./components/splash/SplashReel";
 import { SparkLogo } from "./components/SparkLogo";
 import { GoogleCallbackPage } from "./components/auth/GoogleCallbackPage";
@@ -27,6 +33,11 @@ import { AdminLoginPage } from "./components/admin/AdminLoginPage";
 import { AccessGateFreeze } from "./components/auth/AccessGateFreeze";
 import { getBrandWorkspaceId } from "./services/socialIntegrationService";
 import { isUuid } from "./backend/mappers/workspaceMappers";
+
+import {getStoredTheme} from "./theme";
+import {SparkV16Navigation} from "./components/muse/SparkV16Navigation";
+import {SparkV16Studio} from "./components/muse/SparkV16Studio";
+import "./components/muse/spark-v16.css";
 
 const requireAuth = import.meta.env.VITE_REQUIRE_AUTH === "true";
 
@@ -84,9 +95,24 @@ function AppContent() {
   // Synchronously evaluate user existence strictly from auth context
   const isUserAuthenticated = auth.isAuthenticated;
   const eligibleFirstChat = Boolean(auth.isAuthenticated && auth.brand?.id && auth.brand.owner_id === auth.currentUser?.id && !auth.error && !auth.isAdmin && !auth.isPendingApproval && !auth.isBanned && !auth.isRejected && !auth.isOnboardingComplete);
+  const [theme,setTheme]=useState(getStoredTheme);
+  useEffect(()=>{const sync=()=>setTheme(getStoredTheme());window.addEventListener("spark_theme_change",sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener("spark_theme_change",sync);window.removeEventListener("storage",sync);};},[]);
+  const v16=theme==="spark_chat";
+  const [chatRoot,setChatRoot]=useState(()=>typeof window==="undefined"||["/","/chat","/auth"].includes(window.location.pathname.replace(/\/$/,"")||"/"));
+  const priorV16=useRef(v16);
+  useEffect(()=>{if(v16&&!priorV16.current)setChatRoot(true);priorV16.current=v16;},[v16]);
+  const [welcomeDoneScope,setWelcomeDoneScope]=useState<string|null>(null);
   const [firstChatScope, setFirstChatScope] = useState<string | null>(null);
   const [firstChatDismissedScope,setFirstChatDismissedScope]=useState<string|null>(null);
   const firstScope = auth.currentUser?.id && auth.brand?.id ? auth.currentUser.id + ":" + auth.brand.id : null;
+  const welcomeKey=firstScope?"spark_v16_welcome_seen:"+firstScope:null;
+  const welcomeSeen=Boolean(welcomeKey&&(welcomeDoneScope===firstScope||(()=>{try{return localStorage.getItem(welcomeKey)==="1";}catch{return false;}})()));
+  const showWelcome=v16&&eligibleFirstChat&&!welcomeSeen;
+  const v16Agreement=(auth.brand?.audience as any)?.settings;
+  const v16NeedsConsent=eligibleFirstChat&&!(v16Agreement?.chat_legal_agreement_version==="existing-genesis-v1"&&Number.isFinite(Date.parse(v16Agreement?.chat_legal_accepted_at||"")));
+  const finishWelcome=()=>{if(welcomeKey){try{localStorage.setItem(welcomeKey,"1");}catch{}setWelcomeDoneScope(firstScope);}setChatRoot(true);};
+  const priorV16Scope=useRef(firstScope);
+  useEffect(()=>{if(priorV16Scope.current&&priorV16Scope.current!==firstScope)setChatRoot(true);priorV16Scope.current=firstScope;},[firstScope]);
   const firstChatOpen = Boolean(firstScope && firstChatDismissedScope!==firstScope && (eligibleFirstChat || firstChatScope === firstScope) && !auth.isPendingApproval && !auth.isBanned && !auth.isRejected);
   useEffect(() => {
     if (eligibleFirstChat && firstScope) setFirstChatScope(firstScope);
@@ -211,7 +237,7 @@ function AppContent() {
         if (pathname.startsWith("/admin")) {
           setCurrentPage(pathname);
         } else if (window.history && window.history.replaceState && !pathname.startsWith("/auth/")) {
-          if (!search.includes("resume_onboarding") && pathname !== "/") {
+          if (!v16 && !search.includes("resume_onboarding") && pathname !== "/") {
             window.history.replaceState({}, "", "/");
           }
         }
@@ -297,6 +323,7 @@ function AppContent() {
 
     const isComplete = auth.isOnboardingComplete;
     console.log("[SPARK AUTH] routing →", isComplete ? "Spark Dashboard" : "Brand Genesis");
+    setCurrentPage("/");setChatRoot(true);
     setViewState("dashboard");
   };
 
@@ -345,6 +372,7 @@ function AppContent() {
       case "/viral-sparks":
       case "viral-sparks":
         return <ViralSparks onNavigate={setCurrentPage} />;
+      case "/review/legacy":
       case "/review":
       case "review":
         return <ReviewCenter onNavigate={setCurrentPage} />;
@@ -501,6 +529,32 @@ function AppContent() {
         );
       }
 
+      // New default presentation, same AuthGate, workspace, chat and production controllers.
+      if(v16 && auth.brand?.owner_id===auth.currentUser?.id && !auth.error){
+        const navigateV16=(path:string)=>{if(path==="/chat"){setChatRoot(true);return;}setCurrentPage(path);setChatRoot(false);};
+        if(showWelcome)return <ProtectedRoute><SparkChatWelcome onBegin={finishWelcome}/></ProtectedRoute>;
+        if(chatRoot||currentPage==="/chat"||v16NeedsConsent)return <ProtectedRoute><AIChatModal key={firstScope!} isOpen={true} onboardingEntry={eligibleFirstChat} v16Root onClose={()=>{setChatRoot(false);if(currentPage==="/chat")setCurrentPage("/");}} onNavigate={navigateV16}/></ProtectedRoute>;
+        const renderV16Page=()=>{
+          if(currentPage==="/studio"||currentPage==="/review")return <SparkV16Studio key={firstScope+currentPage} review={currentPage==="/review"} onNavigate={navigateV16}/>;
+          if(currentDevice==="mobile"||deviceType==="mobile"){
+            switch(currentPage.split("?")[0]){
+              case "/":return <MobileHome onNavigate={navigateV16}/>;
+              case "/my-spark":return <MobileMySpark onNavigate={navigateV16}/>;
+              case "/viral-sparks":return <MobileViralSparks onNavigate={navigateV16}/>;
+              case "/review/legacy":return <MobileReview onNavigate={navigateV16}/>;
+              case "/analytics":return <MobileAnalytics onNavigate={navigateV16}/>;
+              case "/more":return <MobileMore onNavigate={navigateV16}/>;
+            }
+          }
+          return renderDesktopPage();
+        };
+        return <ProtectedRoute><div className="spark-v16-workspace">
+          <main className="spark-v16-page">
+            {renderV16Page()}
+          </main><SparkV16Navigation path={currentPage} onNavigate={navigateV16}/>
+        </div></ProtectedRoute>;
+      }
+
       // E. Returning user whose onboarding is complete and active -> straight to dashboard
       if (currentDevice === "mobile" || deviceType === "mobile") {
         return (
@@ -566,7 +620,7 @@ function AppContent() {
   return (
     <AuthGate requireAuth={requireAuth} appOwnsRouting={auth.isAuthenticated}>
       {renderContent()}
-      {firstChatOpen && !auth.loading && !auth.error && auth.brand?.owner_id===auth.currentUser?.id && !auth.createWorkspaceModalOpen && !getSocialOAuthProvider() && !currentPage.startsWith("/admin") && <AIChatModal key={firstScope!} isOpen={true} onboardingEntry onClose={() => { setFirstChatDismissedScope(firstScope);setFirstChatScope(null); }} onNavigate={setCurrentPage} />}
+      {!v16 && firstChatOpen && !auth.loading && !auth.error && auth.brand?.owner_id===auth.currentUser?.id && !auth.createWorkspaceModalOpen && !getSocialOAuthProvider() && !currentPage.startsWith("/admin") && <AIChatModal key={firstScope!} isOpen={true} onboardingEntry onClose={() => { setFirstChatDismissedScope(firstScope);setFirstChatScope(null); }} onNavigate={setCurrentPage} />}
       <InstallPrompt />
     </AuthGate>
   );

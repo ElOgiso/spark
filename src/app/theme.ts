@@ -1,8 +1,14 @@
-export type ThemeMode = "violet" | "slate" | "light" | "spark_media";
+export type ThemeMode = "violet" | "slate" | "light" | "spark_media" | "spark_chat";
 
 export const THEME_KEY = "spark_app_theme";
 
 export const THEME_OPTIONS: { id: ThemeMode; name: string; desc: string; previewColor: string }[] = [
+  {
+    id: "spark_chat",
+    name: "Spark Chat",
+    desc: "Chat-first workspace, review and cinematic studio",
+    previewColor: "bg-gradient-to-r from-fuchsia-600 via-purple-700 to-indigo-900",
+  },
   {
     id: "violet",
     name: "Obsidian & Electric Violet (Dark)",
@@ -30,20 +36,20 @@ export const THEME_OPTIONS: { id: ThemeMode; name: string; desc: string; preview
 ];
 
 export function getStoredTheme(): ThemeMode {
-  if (typeof window === "undefined") return "violet";
+  if (typeof window === "undefined") return "spark_chat";
   try {
     const stored = localStorage.getItem(THEME_KEY);
     if (stored === "system") {
       localStorage.setItem(THEME_KEY, "violet");
       return "violet";
     }
-    if (stored && ["violet", "slate", "light", "spark_media"].includes(stored)) {
+    if (stored && ["violet", "slate", "light", "spark_media", "spark_chat"].includes(stored)) {
       return stored as ThemeMode;
     }
   } catch (e) {
     console.warn("Could not read stored theme:", e);
   }
-  return "violet";
+  return "spark_chat";
 }
 
 export function applyTheme(theme: ThemeMode) {
@@ -55,7 +61,7 @@ export function applyTheme(theme: ThemeMode) {
 
   const effectiveTheme: ThemeMode = (theme as string) === "system" ? "violet" : theme;
 
-  if (effectiveTheme === "violet" || effectiveTheme === "spark_media") {
+  if (effectiveTheme === "violet" || effectiveTheme === "spark_media" || effectiveTheme === "spark_chat") {
     root.classList.add("theme-violet", "dark");
   } else if (effectiveTheme === "slate") {
     root.classList.add("theme-slate", "dark");

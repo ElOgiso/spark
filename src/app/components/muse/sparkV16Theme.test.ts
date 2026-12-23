@@ -1,0 +1,24 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {getStoredTheme,THEME_OPTIONS,THEME_KEY} from "../../theme";
+import {readFileSync} from "node:fs";
+test("fresh users default to Spark Chat but all four saved themes survive",()=>{
+ const map=new Map<string,string>();
+ const prevWindow=Object.getOwnPropertyDescriptor(globalThis,"window");
+ const prevStorage=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+ Object.defineProperty(globalThis,"window",{configurable:true,value:{}});
+ Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:(key:string)=>map.get(key)||null,setItem:(key:string,v:string)=>map.set(key,v)}});
+ try{
+  assert.equal(getStoredTheme(),"spark_chat");
+  for(const theme of ["violet","slate","light","spark_media","spark_chat"]){map.set(THEME_KEY,theme);assert.equal(getStoredTheme(),theme);assert.ok(THEME_OPTIONS.some(t=>t.id===theme));}
+ }finally{if(prevWindow)Object.defineProperty(globalThis,"window",prevWindow);else delete (globalThis as any).window;if(prevStorage)Object.defineProperty(globalThis,"localStorage",prevStorage);else delete (globalThis as any).localStorage;}
+});
+test("v16 welcome uses cache-only source and existing legal gate remains ahead of workspace controls",()=>{
+ const app=readFileSync("src/app/App.tsx","utf8"),genesis=readFileSync("src/app/components/onboarding/BrandGenesisFlow.tsx","utf8"),voice=readFileSync("src/app/services/onboarding/onboardDirectorVoiceService.ts","utf8");
+ assert.ok(app.indexOf("A1. Admin standalone")<app.indexOf("New default presentation"));
+ assert.ok(app.indexOf("AccessGateFreeze",app.indexOf("Non-admin user"))<app.indexOf("New default presentation"));
+ assert.match(app,/chatRoot\|\|currentPage==="\/chat"\|\|v16NeedsConsent/);
+ const entry=genesis.slice(genesis.indexOf("export function SparkChatWelcome"),genesis.indexOf("function FrameConnect"));
+ assert.match(entry,/getExistingWelcomeAudio/);assert.doesNotMatch(entry,/\.speak\(|\.preload\(|generateElevenLabsVoice/);
+ assert.match(voice,/getExistingWelcomeAudio\(\)[\s\S]*?return this\.getCachedStorageAudio\("welcome_super_spark"\)/);
+});

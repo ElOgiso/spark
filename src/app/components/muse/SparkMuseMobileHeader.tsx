@@ -11,6 +11,8 @@ export interface SparkMuseMobileHeaderProps {
   onOpenHistory:()=>void;
   onCall:()=>void;
   callDisabled?:boolean;
+  readAloud?:boolean;
+  onToggleReadAloud?:()=>void;
   /** Optional existing, real current-task detail action. Not a preview-pack cycler. */
   onOpenActivity?:()=>void;
 }
@@ -55,8 +57,8 @@ export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
     </button>
     {props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
     <span className="spark-muse-sr-only" role="status" aria-live="polite" aria-atomic="true">{activity.label}</span>
-    <button className="m-round" type="button" onClick={props.onCall} aria-label="Voice call" disabled={props.callDisabled}>
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
+    <button className="m-round" type="button" onClick={props.onToggleReadAloud||props.onCall} aria-label={props.onToggleReadAloud?(props.readAloud?"Mute replies":"Read replies aloud"):"Voice call"} disabled={props.callDisabled}>
+      {props.onToggleReadAloud?<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M4 9H7L12 5V19L7 15H4Z"/>{props.readAloud?<path d="M15 9Q19 12 15 15M18 6Q24 12 18 18"/>:<path d="M16 9L21 15M21 9L16 15"/>}</svg>:<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>}
     </button>
    </div>
  </header>

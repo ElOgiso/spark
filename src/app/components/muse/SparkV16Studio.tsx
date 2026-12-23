@@ -1,0 +1,47 @@
+import React,{useState} from "react";
+import {useAuth} from "../../state/AuthContext";
+import {useSpark} from "../../state/SparkContext";
+import {hubWorkspaceReady,projectHubProduction} from "../chat/approved/approvedSettingsProjection";
+import {safeChatMediaUrl,type ChatProductionCardView} from "../../services/production/ui/chatProductionCard";
+import {openProductionReviewDetail} from "../../services/production/homeReviewCardMedia";
+import {ApprovedSparkStar} from "./ApprovedSparkStar";
+import {ArrowLeft,Film,Play,Settings,Clapperboard} from "lucide-react";
+import "./spark-v16.css";
+
+function useCatalogue(){
+ const auth=useAuth(),spark=useSpark(),brandId=auth.brand?.id||"";
+ const ready=hubWorkspaceReady({ownerId:auth.currentUser?.id,brandId,brandOwnerId:auth.brand?.owner_id,loadedBrandId:spark.workspaceLoad.brandId,status:spark.workspaceLoad.status,access:auth.accessStatus,authenticated:auth.isAuthenticated})&&spark.brand?.id===brandId;
+ return {auth,spark,ready,...projectHubProduction(brandId,ready,spark.productions||[],spark.reviewItems||[],spark.publishJobs||[])};
+}
+function Poster({card}:{card:ChatProductionCardView}){
+ const poster=safeChatMediaUrl(card.production.thumbnailUrl,"image")||card.scenes.find(s=>s.imageUrl)?.imageUrl||safeChatMediaUrl(card.production.storyboardGridUrl,"image");
+ return <div className="v16-poster">{poster?<img src={poster} alt="" loading="lazy"/>:<Film aria-hidden size={34}/>}</div>;
+}
+function QC({card}:{card:ChatProductionCardView}){
+ // The legacy review mapper defaults all three checks to Passed. Do not
+ // display those defaults as actual evidence in the new review queue.
+ const result=card.production.reasoning?.qc?.passed;
+ return typeof result==="boolean"?<div className="v16-qc"><span data-result={result?"Passed":"Failed"}>Saved production QC record: {result?"passed":"failed"}</span></div>:<p className="v16-muted">QC not verified here. Open the detailed review to check evidence.</p>;
+}
+export function SparkV16Studio({onNavigate,review=false}:{onNavigate:(path:string)=>void;review?:boolean}){
+ const {auth,spark,ready,cards,receipts,jobs}=useCatalogue();
+ const [chosen,setChosen]=useState<string|null>(null),[filter,setFilter]=useState("All"),[decided,setDecided]=useState(false),[detail,setDetail]=useState("Scenes being made");
+ const selected=cards.find(c=>c.production.id===chosen);
+ const openReview=(id:string)=>openProductionReviewDetail(onNavigate,id);
+ const published=new Set(receipts.map(r=>r.production.id));
+ const waiting=cards.filter(c=>c.review?.status==="Pending Review"||c.active||c.status==="Ready for Review"||String(c.status).toLowerCase()==="generating");
+ const decisions=cards.filter(c=>c.review&&c.review.status!=="Pending Review");
+ const readyCuts=cards.filter(c=>!published.has(c.production.id)&&!c.active&&String(c.status).toLowerCase()==="ready for review");
+ const groups=[["In Production",cards.filter(c=>!published.has(c.production.id)&&!readyCuts.includes(c))],["Ready for Review",readyCuts],["Posted / Published",cards.filter(c=>published.has(c.production.id))]] as const;
+ const series=spark.seriesList||[];
+ const kind=(c:ChatProductionCardView)=>{const s=series.find(x=>x.id===c.production.seriesId&&(!x.brandId||x.brandId===auth.brand?.id));if(s?.productionType==="documentary")return "Documentaries";if(s&&["serialized_narrative","episodic_show"].includes(s.productionType||""))return "Series";if(c.production.targetDurationSec!==undefined&&c.production.targetDurationSec<=60)return "Shorts";if(s?.productionType==="standalone")return "Films";return "Production";};
+ const matching=(c:ChatProductionCardView)=>filter==="All"||kind(c)===filter;
+ const renderCard=(c:ChatProductionCardView)=><article className="v16-card" key={c.production.id}><button className="v16-poster-button" onClick={()=>{setChosen(c.production.id);setDetail("Scenes being made");}} aria-label={"Open "+c.production.title}><Poster card={c}/><span className="v16-status">{c.active||String(c.status).toLowerCase()==="generating"?"In production":published.has(c.production.id)?"Published":c.status}</span></button><div className="v16-card-copy"><h3>{c.production.title}</h3><p className="v16-muted">{c.production.seriesId?series.find(s=>s.id===c.production.seriesId)?.title||"Series":kind(c)} {c.production.episodeNumber? " · Episode "+c.production.episodeNumber:""}</p>{c.active&&c.production.generationProgress?.message&&<p>{c.production.generationProgress.message}</p>}{review&&<QC card={c}/>}<button className="v16-button" onClick={()=>review?openReview(c.production.id):setChosen(c.production.id)}>{review?"Watch & review →":"Open production →"}</button></div></article>;
+ return <section className="spark-v16-catalogue">
+  <header className="v16-heading"><span className="v16-brand-icon">✦</span><div><h1>{review?"Review":"Spark Studio"}</h1><small>{review?"Your production decisions":"Your productions"}</small></div><button className="v16-round" aria-label="Settings" onClick={()=>onNavigate("/more")}><Settings size={20}/></button></header>
+  {!ready?<div role="status" className="v16-empty"><h2>{spark.workspaceLoad.status==="error"?"Workspace unavailable":"Loading your workspace…"}</h2><p>No unverified production data will be shown.</p><button className="v16-button" onClick={()=>spark.refreshWorkspace()}>Retry</button></div>:
+   selected?<section><button className="v16-back" onClick={()=>setChosen(null)}><ArrowLeft size={18}/> All productions</button><article className="v16-hero"><Poster card={selected}/><div className="v16-hero-copy"><span className="v16-status">{selected.status}</span><h2>{selected.production.title}</h2><p>{selected.videoLabel}</p><button className="v16-button primary" onClick={()=>openReview(selected.production.id)}><Play size={16}/> Watch & review</button></div></article><div className="v16-filters">{["Scenes being made","Cast & Assets","Posting"].map(t=><button type="button" key={t} aria-pressed={detail===t} onClick={()=>setDetail(t)}>{t}</button>)}</div>{detail==="Scenes being made"?<>{selected.scenes.map(s=><div className="v16-detail-row" key={s.scene}>{s.imageUrl&&<img src={s.imageUrl} alt="" loading="lazy"/>}<div><b>Scene {s.scene}</b><p>{s.description}</p></div></div>)}{!selected.scenes.length&&<p className="v16-muted">No saved scene previews yet.</p>}<button className="v16-button" onClick={()=>openReview(selected.production.id)}>Open detailed production</button></>:detail==="Cast & Assets"?<><p className="v16-muted">Open the existing editor to manage reference revisions and cast.</p><button className="v16-button" onClick={()=>openReview(selected.production.id)}>Production assets</button><button className="v16-button" onClick={()=>onNavigate("/my-spark")}>Project cast</button><button className="v16-button" onClick={()=>onNavigate("/more/assets")}>Asset library</button></>:<>{jobs.filter(j=>j.productionId===selected.production.id).map(j=><div className="v16-detail-row" key={j.id}><b>{j.platform} · {j.status==="Published"&&!receipts.some(r=>r.job.id===j.id)?"Publication unverified":j.status}</b></div>)}{receipts.filter(r=>r.production.id===selected.production.id).map(r=><a className="v16-button" key={r.job.id} href={r.url} target="_blank" rel="noopener noreferrer">View verified post</a>)}<button className="v16-button" onClick={()=>onNavigate("/calendar")}>Publishing calendar</button></>}</section>:
+   review?<><div className="v16-review-intro" data-ready={waiting.some(c=>c.canApprove)}><ApprovedSparkStar/><h2>{waiting.filter(c=>c.canApprove).length} ready for your call.</h2><p>Review the actual saved cuts. Approval does not publish them.</p></div><div className="v16-filters"><button aria-pressed={!decided} onClick={()=>setDecided(false)}>Waiting for you {waiting.length}</button><button aria-pressed={decided} onClick={()=>setDecided(true)}>Decided</button></div><div className="v16-review-cards">{(decided?decisions:waiting).map(renderCard)}</div>{!(decided?decisions:waiting).length&&<p className="v16-empty">Nothing {decided?"decided":"waiting for review"} yet.</p>}<button className="v16-button" onClick={()=>onNavigate("/review/legacy")}>Open full review workspace</button></>:
+   <><div className="v16-filters">{["All","Films","Series","Shorts","Documentaries"].map(t=><button key={t} aria-pressed={filter===t} onClick={()=>setFilter(t)}>{t}</button>)}</div>{cards.filter(matching).length? <>{(()=>{const c=cards.filter(matching)[0];return <article className="v16-hero"><Poster card={c}/><div className="v16-hero-copy"><span className="v16-status">{c.active||String(c.status).toLowerCase()==="generating"?"In production":c.status}</span><h2>{c.production.title}</h2><button className="v16-button primary" onClick={()=>setChosen(c.production.id)}>Continue production</button></div></article>})()}{groups.map(([title,items])=><section key={title}><h2 className="v16-shelf-heading">{title}</h2><div className="v16-shelf">{items.filter(matching).map(renderCard)}</div>{!items.filter(matching).length&&<p className="v16-muted">No saved productions here yet.</p>}</section>)}</>:<div className="v16-empty"><Clapperboard size={34}/><h2>Your studio starts here</h2><p>{cards.length?"No productions match this category.":"Tell Spark what you want to create. Your saved work will appear here."}</p><button className="v16-button primary" onClick={()=>onNavigate("/chat")}>Talk to Spark</button></div>}<button className="v16-button" onClick={()=>onNavigate("/more/assets")}>Manage saved assets</button></>}
+ </section>;
+}

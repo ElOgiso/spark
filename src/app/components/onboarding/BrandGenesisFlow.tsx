@@ -973,6 +973,44 @@ function FrameEntry({
   );
 }
 
+/** Original welcome presentation, without mounting the old setup flow or any paid voice path. */
+export function SparkChatWelcome({onBegin}:{onBegin:()=>void}) {
+  const [clip,setClip]=useState<string|null>(null);
+  const [speaking,setSpeaking]=useState(false);
+  const [muted,setMuted]=useState(()=>onboardDirectorVoiceService.isMuted());
+  const audioRef=useRef<HTMLAudioElement>(null);
+  const rootRef=useRef<HTMLDivElement>(null);
+  const transitionRef=useRef(false);
+  const begin=()=>{
+    if(transitionRef.current)return;
+    transitionRef.current=true;audioRef.current?.pause();
+    const mark=rootRef.current?.querySelector<HTMLElement>(".spark-mark-wrap");
+    if(!mark||window.matchMedia("(prefers-reduced-motion: reduce)").matches||!mark.animate){onBegin();return;}
+    const rect=mark.getBoundingClientRect(),narrow=window.innerWidth<=860;
+    const targetX=narrow?window.innerWidth/2:326,targetY=narrow?52:34;
+    const animation=mark.animate([{transform:"translate(0,0) scale(1)",opacity:1},{transform:`translate(${targetX-rect.x-rect.width/2}px,${targetY-rect.y-rect.height/2}px) scale(.65)`,opacity:.9}],{duration:420,easing:"cubic-bezier(.25,.7,.25,1)",fill:"forwards"});
+    void animation.finished.then(onBegin,onBegin);
+  };
+  useEffect(()=>{
+    let live=true;
+    void onboardDirectorVoiceService.getExistingWelcomeAudio().then(url=>{if(live)setClip(url);});
+    return()=>{live=false;};
+  },[]);
+  const toggle=()=>{
+    const audio=audioRef.current;
+    if(speaking){audio?.pause();setMuted(true);onboardDirectorVoiceService.setMuted(true);}
+    else {setMuted(false);onboardDirectorVoiceService.setMuted(false);if(audio)void audio.play().catch(()=>setSpeaking(false));}
+  };
+  return <div ref={rootRef} className="fixed inset-0 z-[101] flex flex-col items-center justify-center overflow-hidden" style={{background:"#0B0F17",paddingTop:"env(safe-area-inset-top,0px)",paddingBottom:"env(safe-area-inset-bottom,0px)"}}>
+    <style>{STYLES}</style><AmbientOrbs/>
+    <div className="relative z-10 w-full max-w-lg h-full">
+      <FrameEntry isMuted={muted||!speaking} isSpeaking={speaking} onToggleMute={toggle} onBegin={begin}/>
+      {clip&&<audio ref={audioRef} src={clip} preload="auto" onPlay={()=>setSpeaking(true)} onPause={()=>setSpeaking(false)} onEnded={()=>setSpeaking(false)} onError={()=>setSpeaking(false)}/>}
+      {!clip&&<span className="absolute top-20 right-8 text-[10px] text-white/40" role="status">Guide audio unavailable</span>}
+    </div>
+  </div>;
+}
+
 function FrameConnect({
   data,
   onChange,

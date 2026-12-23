@@ -1,3 +1,5 @@
+import {SparkV16Navigation} from "./muse/SparkV16Navigation";
+import "./muse/spark-v16.css";
 import {SparkMuseMobileHeader} from "./muse/SparkMuseMobileHeader";
 import {useSparkMuseViewport} from "./muse/SparkMuseMobileShell";
 import {activityFromExistingSpark} from "./muse/sparkAgentActivity";
@@ -69,7 +71,7 @@ import { CharacterStudioModal } from "./ui/CharacterStudioModal";
 import { VoiceStudioModal } from "./ui/VoiceStudioModal";
 import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
 import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
-import { persistBrandUpdate } from "../backend/workspaceSync";
+import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
 
 interface AIChatModalProps {
@@ -79,6 +81,7 @@ interface AIChatModalProps {
   /** Prefill only; never sends or triggers generation without the user. */
   initialPrompt?: string;
   onboardingEntry?: boolean;
+  v16Root?: boolean;
 }
 
 export interface MessageMedia {
@@ -228,7 +231,7 @@ const FormattedText: React.FC<{ content: string }> = ({ content }) => {
   );
 };
 
-export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboardingEntry = false }: AIChatModalProps) {
+export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboardingEntry = false, v16Root = false }: AIChatModalProps) {
   const isSparkMediaTheme = getStoredTheme() === "spark_media";
   const reduceMotion = useReducedMotion() === true;
   const auth = useAuth();
@@ -280,6 +283,13 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboar
   useSparkMuseViewport(museShellRef,isOpen);
   const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(null);
   const [museActions,setMuseActions]=useState(false);
+  const [attachmentBusy,setAttachmentBusy]=useState(false);
+  const [attachmentNotice,setAttachmentNotice]=useState("");
+  const attachmentFlight=useRef(false);
+  const attachmentInput=useRef<HTMLInputElement>(null);
+  const attachmentAlive=useRef(true);
+  useEffect(()=>{attachmentAlive.current=true;return()=>{attachmentAlive.current=false;}},[]);
+
   const museTurnScope=useRef<string|null>(null);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
   const [legalOpen,setLegalOpen] = useState(false);
@@ -398,7 +408,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboar
   };
 
   // Phase 19C: Session History UI States (Default Closed)
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(v16Root);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMenuSessionId, setActiveMenuSessionId] = useState<string | null>(null);
@@ -418,6 +428,22 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboar
   const [replyAnnouncement, setReplyAnnouncement] = useState("");
   const turnScopeRef = useRef(chatHistoryKey);
   turnScopeRef.current = chatHistoryKey;
+  useEffect(()=>{setAttachmentNotice("");},[chatHistoryKey]);
+  const uploadChatReference=async(file:File)=>{
+    if(!v16Root||!setupReady||needsConsent||!setupBrandId||!activeSessionId||sparkState.conversationHistoryStatus!=="ready"||attachmentFlight.current)return;
+    if(!file.size||file.size>50*1024*1024){setAttachmentNotice("Choose a file up to 50 MB.");return;}
+    const scope=chatHistoryKey;attachmentFlight.current=true;setAttachmentBusy(true);setAttachmentNotice("Saving to your private Library…");
+    try {
+      const saved=await uploadBrandAssetFile(setupBrandId,file);
+      if(!attachmentAlive.current||turnScopeRef.current!==scope)return;
+      if(!saved||!saved.id.startsWith("brands/"+setupBrandId+"/uploads/"))throw new Error("Upload receipt unavailable");
+      setAttachmentNotice("Saved to Library: "+saved.name+". Its contents have not been sent to the AI.");
+      addChatMessage({sender:"user",text:"Added a reference to my private Library: "+saved.name+" ("+saved.size+").",timestamp:new Date()});
+      setMuseActions(false);
+    }catch{if(attachmentAlive.current&&turnScopeRef.current===scope)setAttachmentNotice("Upload not confirmed. Check your Library before retrying.");}
+    finally{attachmentFlight.current=false;if(attachmentAlive.current)setAttachmentBusy(false);}
+  };
+
   useEffect(() => { setReplyAnnouncement(""); }, [chatHistoryKey]);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -506,7 +532,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt, onboar
   useEffect(() => {
     if (isOpen && sparkState.conversationHistoryStatus === "ready" && activeSessionId && messages.length === 0 && !hasDeliveredOpenGreetingRef.current) {
       hasDeliveredOpenGreetingRef.current = true;
-      const returnBriefing = onboardingEntry ? "Welcome"+(auth.profile?.display_name ? ", "+auth.profile.display_name : "")+". I’m Spark. What would you like to create? Let’s begin in this conversation. You decide which optional tools to set up." : generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
+      const returnBriefing = onboardingEntry && v16Root ? "So… what are we making first? A film, a series, a channel of shorts — or tell me the idea in your own words. If you’d rather look around first, say skip; I’ll be right here." : onboardingEntry ? "Welcome"+(auth.profile?.display_name ? ", "+auth.profile.display_name : "")+". I’m Spark. What would you like to create? Let’s begin in this conversation. You decide which optional tools to set up." : generateExecutiveReturnBriefing(sparkState, auth.brand?.id || brand?.id);
       addChatMessage({
         sender: "spark",
         text: returnBriefing,
@@ -818,7 +844,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           activeAudioRef.current = audio;
           await audio.play().catch(async (playErr) => {
             console.log("[AIChatModal] Primary audio playback notice:", playErr?.message || playErr);
-            if (!isMuted && providerId === "gemini") {
+            if (!v16Root && !isMuted && providerId === "gemini") {
               try {
                 const { generateSuperSparkVoice } = await import("../services/geminiService");
                 const fallbackUrl = await generateSuperSparkVoice(finalText, "openai", { superSparkChat: true });
@@ -1136,11 +1162,14 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     );
   };
 
+  const navV16=(path:string)=>{if(path==="/chat"){setMuseSettings(null);return;}if(!needsConsent&&setupReady){setMuseSettings(null);setIsMobileDrawerOpen(false);onNavigate?.(path);}};
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full space-y-4 p-4">
+      {v16Root&&<div className="flex gap-3 items-center"><span className="v16-desktop-brand">✦</span><div><b>Spark</b><p className="text-xs text-muted-foreground">Media OS</p></div></div>}
       {/* Top Action: + New Chat */}
       <button
         onClick={() => {
+          if(v16Root&&(needsConsent||!setupReady))return;
           startNewSession();
           setIsMobileDrawerOpen(false);
         }}
@@ -1150,6 +1179,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         New Chat
       </button>
 
+      {v16Root&&<SparkV16Navigation path="/chat" onNavigate={navV16} blocked={needsConsent||!setupReady}/>}
       {/* Search Input */}
       <div className="relative flex items-center bg-input-background/60 border border-border/60 rounded-xl overflow-hidden shrink-0">
         <Search className="w-3.5 h-3.5 text-muted-foreground ml-3 shrink-0" />
@@ -1200,6 +1230,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           </div>
         )}
       </div>
+      {v16Root&&<button className="v16-desktop-profile" onClick={()=>navV16("/more")}><span className="v16-desktop-brand">{(auth.profile?.display_name||"S").slice(0,1)}</span><span><b>{auth.profile?.display_name||"Account"}</b><small>{auth.brand?.name||"Workspace"}</small></span><span aria-hidden>⚙</span></button>}
     </div>
   );
 
@@ -1211,7 +1242,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         exit={{ opacity: 0 }}
         transition={{duration:reduceMotion ? 0 : 0.18}}
         data-spark-chat-motion="true"
-        className={`spark-muse-chat-host fixed inset-0 z-[100] flex font-sans overflow-hidden ${isSparkMediaTheme ? "bg-[#0B0F17] text-white" : "bg-background text-foreground"}`}
+        className={`spark-muse-chat-host ${v16Root?"spark-v16-chat":""} fixed inset-0 z-[100] flex font-sans overflow-hidden ${isSparkMediaTheme ? "bg-[#0B0F17] text-white" : "bg-background text-foreground"}`}
       >
         <style>{`@media (prefers-reduced-motion: reduce) { [data-spark-chat-motion] *, [data-spark-chat-motion] *::before, [data-spark-chat-motion] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }`}</style>
         <div className={`spark-muse-mobile-glow absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[150px] pointer-events-none ${isSparkMediaTheme ? "bg-purple-600/15" : "bg-accent/10"}`} />
@@ -1379,7 +1410,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             )}
           </AnimatePresence>
           <SparkMuseMobileHeader activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
-            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady}/>
+            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
           {/* Existing desktop header remains unchanged. */}
           <header
             className={`spark-muse-desktop-only relative flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/90 border-b border-white/10 backdrop-blur-md" : "border-b border-border/50 bg-card/40 backdrop-blur-md"}`}
@@ -1404,13 +1435,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 History
               </button>
 
-              <SparkLogo className="w-9 h-9" variant="superspark" />
+              {v16Root?<span className="v16-desktop-brand">✦</span>:<SparkLogo className="w-9 h-9" variant="superspark" />}
               <div>
                 <h2 className="text-base font-semibold leading-tight flex items-center gap-1.5">
                   Super Spark
                   <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse mt-0.5" />
                 </h2>
-                <p className="text-xs text-muted-foreground">Executive Creative Director & Media OS Partner</p>
+                <p className="text-xs text-muted-foreground">{v16Root?auth.brand?.name||"Your workspace":"Executive Creative Director & Media OS Partner"}</p>
               </div>
             </div>
 
@@ -1442,7 +1473,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             <div ref={messagesContentRef} className="spark-muse-thread-content max-w-3xl mx-auto space-y-6 min-h-full flex flex-col justify-start">
               {sparkState.conversationHistoryStatus === "unavailable" && <p role="status" className="text-xs text-amber-400">Remote chat history could not be verified. Local messages are not confirmed saved.</p>}
               {sparkState.conversationHistoryStatus === "loading" && <p role="status" className="text-xs text-muted-foreground">Loading conversation history…</p>}
-              {messages.length === 0 ? (
+              {messages.length === 0 ? v16Root?<div className="v16-first-chat">
+                  <p>{onboardingEntry?"So… what are we making first? A film, a series, a channel of shorts — or tell me the idea in your own words. If you’d rather look around first, say skip; I’ll be right here.":"What would you like to work on today?"}</p>
+                  {onboardingEntry&&!needsConsent&&<div className="v16-filters">{["A short film","A drama series","A talking avatar","Just exploring — skip setup"].map((label,i)=><button key={label} type="button" disabled={!setupReady||setupSaving} onClick={()=>i===3?executeNaturalLanguageCommand("Skip setup"):setInputText(label)}>{label}</button>)}</div>}
+                </div> : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-md mx-auto my-auto space-y-4">
                   <div className="spark-muse-thread-avatar w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border border-purple-500/30 flex items-center justify-center shadow-lg shadow-purple-900/20">
                     <SparkLogo className="w-8 h-8" variant="superspark" />
@@ -1469,7 +1503,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                     transition={{ duration: reduceMotion ? 0 : 0.18 }}
                     className={`spark-muse-message-row flex gap-3.5 ${isSpark ? "justify-start" : "justify-end"}`}
                   >
-                    {isSpark && <SparkLogo className="spark-muse-thread-avatar w-9 h-9 shrink-0" variant="superspark" />}
+                    {isSpark && (v16Root?<span className="spark-muse-thread-avatar v16-desktop-brand">✦</span>:<SparkLogo className="spark-muse-thread-avatar w-9 h-9 shrink-0" variant="superspark" />)}
 
                     <div
                       className={`
@@ -1998,6 +2032,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             className={`spark-muse-composer px-4 sm:px-6 pt-3 space-y-3 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/95 border-t border-white/10 backdrop-blur-md" : "border-t border-border/50 bg-card/95 backdrop-blur-md"}`}
             style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 16px))" }}
           >
+            {v16Root&&typeof auth.profile?.credit_balance==="number"&&<button type="button" className="v16-credit" disabled={needsConsent||!setupReady} onClick={()=>navV16("/more/credit-control")}>✦ {auth.profile.credit_balance} credits</button>}
             {/* Quick Actions Pills */}
             <div className="spark-muse-quick-actions max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               <button
@@ -2026,12 +2061,14 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
             </div>
 
-            {museActions&&<div className="spark-muse-mobile-only flex-col gap-2 text-xs text-muted-foreground">
-              <button type="button" className="text-left text-accent-foreground underline" disabled={needsConsent||!setupReady} onClick={()=>openMuseSettings("library")}>Open Library to upload a reference</button>
-              <p>Files can be saved to your Library. Sending their contents directly to this chat is not available yet.</p>
+            {attachmentNotice&&v16Root&&<p role="status" className="text-xs text-muted-foreground">{attachmentNotice}</p>}
+            {v16Root&&<input ref={attachmentInput} type="file" hidden aria-label="Choose a private reference" onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void uploadChatReference(file);}}/>}
+            {museActions&&<div className={`${v16Root?"flex":"spark-muse-mobile-only"} flex-col gap-2 text-xs text-muted-foreground`}>
+              {v16Root?<button type="button" className="text-left text-accent-foreground underline" disabled={attachmentBusy||needsConsent||!setupReady||!activeSessionId||sparkState.conversationHistoryStatus!=="ready"} onClick={()=>attachmentInput.current?.click()}>Upload reference to private Library</button>:<button type="button" className="text-left text-accent-foreground underline" disabled={needsConsent||!setupReady} onClick={()=>openMuseSettings("library")}>Open Library to upload a reference</button>}
+              <p>Files are saved to your Library. Direct AI reading of file contents is not connected yet.</p>
             </div>}
             <div className="spark-muse-compose-pill max-w-3xl mx-auto flex items-center gap-3">
-              <button type="button" aria-label="Add attachments or actions" aria-expanded={museActions} disabled={needsConsent} className="spark-muse-mobile-only spark-muse-compose-action" onClick={()=>setMuseActions(!museActions)}><Plus size={20}/></button>
+              <button type="button" aria-label="Add attachments or actions" aria-expanded={museActions} disabled={needsConsent} className={`${v16Root?"flex":"spark-muse-mobile-only"} spark-muse-compose-action`} onClick={()=>setMuseActions(!museActions)}><Plus size={20}/></button>
               <div className={`spark-muse-compose-input relative flex-1 flex items-center rounded-2xl overflow-hidden transition-all duration-300 ${isSparkMediaTheme ? "bg-white/[0.05] border border-white/15 focus-within:border-purple-500/60" : "bg-input-background border border-border focus-within:border-accent/50"}`}>
                 <input
                   type="text"
@@ -2044,7 +2081,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                       ? "Voice unavailable."
                       : isRecording
                       ? "Listening to your voice..."
-                      : museCompact ? "Message Super Spark…" : "Ask Super Spark to play a video, approve drafts, or initialize options..."
+                      : (museCompact||v16Root) ? "Message Super Spark…" : "Ask Super Spark to play a video, approve drafts, or initialize options..."
                   }
                   disabled={isRecording}
                   className="w-full bg-transparent px-4 sm:px-5 py-3.5 sm:py-4 text-sm outline-none border-none placeholder:text-muted-foreground/60 disabled:opacity-50"
@@ -2088,7 +2125,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
             </div>
           </footer>
-          <div className="spark-muse-nav spark-muse-mobile-only"><ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/></div>
+          <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path="/chat" onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
           {museSettings&&<ApprovedChatSettingsOverlay page={museSettings} onClose={()=>setMuseSettings(null)} onOpenPage={setMuseSettings} onNavigate={navigateExisting}
             onResumeSetup={()=>{setMuseSettings(null);setSetupVisible(true);}}
             onDraftPrompt={prompt=>{setMuseSettings(null);setInputText(prompt);}} onExitChat={handleCloseModal}

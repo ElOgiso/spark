@@ -31,6 +31,8 @@ export function ApprovedChatSettingsOverlay(p:{page:"home"|ApprovedSettingsPage;
     <LockedSwitch label="Tell me when a task finishes" description="In-chat task notifications are not configured as a durable preference yet."/>
     <LockedSwitch label="Save drafts automatically" description={p.historyVerified?"Finalized chat messages are saved when confirmed; draft production uses its existing saved state.":"Remote conversation saves are not verified in this session."}/>
     <ApprovedSettingsHomeRows onOpenPage={p.onOpenPage} onResumeSetup={p.onResumeSetup}/>
+    <button type="button" className="hub-btn" onClick={()=>p.onNavigate("/more/theme")}>Appearance</button>
+    <button type="button" className="hub-btn" onClick={()=>p.onNavigate("/more")}>All settings</button>
    </>:<><ApprovedSettingsPanel key={p.page} page={p.page} onBack={()=>p.onOpenPage("home")} onNavigate={p.onNavigate} onResumeSetup={p.onResumeSetup} onDraftPrompt={p.onDraftPrompt} readRepliesAloud={p.readRepliesAloud} onReadRepliesAloudChange={p.onReadRepliesAloudChange}/>{p.page==="workspace"&&p.onExitChat&&<div className="spark-approved-hub hub-item"><div className="grow"><b>Close Chat</b><span>Return to the existing workspace.</span></div><button type="button" className="hub-btn" onClick={p.onExitChat}>Close Chat</button></div>}</>}
   </aside>
  </div>
