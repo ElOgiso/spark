@@ -1,7 +1,7 @@
 import { ChatProductionMedia } from "./ChatProductionMedia";
 import { isProductionChatMedia, resolveChatProductionCard, safeChatMediaUrl } from "../services/production/ui/chatProductionCard";
 import { openProductionReviewDetail } from "../services/production/homeReviewCardMedia";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   X,
   Mic,
@@ -40,7 +40,7 @@ import {
   Twitter,
   Link as LinkIcon,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { useSpark } from "../state/SparkContext";
 import { useAuth } from "../state/AuthContext";
 import { eventBus } from "../services/runtime/eventBus";
@@ -214,6 +214,7 @@ const FormattedText: React.FC<{ content: string }> = ({ content }) => {
 
 export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AIChatModalProps) {
   const isSparkMediaTheme = getStoredTheme() === "spark_media";
+  const reduceMotion = useReducedMotion() === true;
   const auth = useAuth();
   const sparkState = useSpark() as any;
   const {
@@ -315,6 +316,16 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
   const { isRecording, status, connect, disconnect, transcript: voiceTranscript, currentText, speakText, stopSpeaking } = useXaiRealtime();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContentRef = useRef<HTMLDivElement>(null);
+  const followLatestRef = useRef(true);
+  const historyRenderRef = useRef<{session:string;count:number}|null>(null);
+  const chatHistoryKey = `${auth.currentUser?.id || auth.session?.user?.id || "local"}:${auth.brand?.id || brand?.id || "local"}:${activeSessionId || "new"}`;
+  const sendingRef = useRef(false);
+  const [isSending, setIsSending] = useState(false);
+  const [replyAnnouncement, setReplyAnnouncement] = useState("");
+  const turnScopeRef = useRef(chatHistoryKey);
+  turnScopeRef.current = chatHistoryKey;
+  useEffect(() => { setReplyAnnouncement(""); }, [chatHistoryKey]);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeSparkMsgIdRef = useRef<string | null>(null);
@@ -413,15 +424,37 @@ export function AIChatModal({ isOpen, onClose, onNavigate, initialPrompt }: AICh
     }
   }, [isOpen, messages.length]);
 
-  // Auto scroll container to bottom without triggering window/page layout scroll shift
-  useEffect(() => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior: "smooth",
-      });
+  // Remember the reader's position. A response/card update should never
+  // pull someone away from history, and streamed chunks must not queue smooth scrolls.
+  useLayoutEffect(() => {
+    const list = messagesContainerRef.current;
+    if (!isOpen || !list) {
+      historyRenderRef.current = null;
+      return;
     }
-  }, [messages, sparkState.thinkingState]);
+    const opening = historyRenderRef.current?.session !== chatHistoryKey;
+    if (opening) followLatestRef.current = true;
+    if (followLatestRef.current) list.scrollTop = list.scrollHeight;
+    historyRenderRef.current = {session:chatHistoryKey,count:messages.length};
+  }, [isOpen, chatHistoryKey, messages, sparkState.thinkingState]);
+
+  useEffect(() => {
+    if (!isOpen || typeof ResizeObserver === "undefined") return;
+    const list = messagesContainerRef.current;
+    const content = messagesContentRef.current;
+    if (!list || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (followLatestRef.current) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isOpen, chatHistoryKey]);
+
+  const trackReaderScroll = () => {
+    const list = messagesContainerRef.current;
+    if (list) followLatestRef.current = list.scrollHeight - list.clientHeight - list.scrollTop <= 72;
+  };
 
   // Sync realtime transcript to input text box as user speaks
   useEffect(() => {
@@ -594,6 +627,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
   // Deep Live AI Department Swarm Pipeline Execution Streamer
   const executeNaturalLanguageCommand = async (commandText: string) => {
+    if (sendingRef.current || !commandText.trim()) return;
+    sendingRef.current = true;
+    setIsSending(true);
+    followLatestRef.current = true;
+    setReplyAnnouncement("");
+    const requestScope = chatHistoryKey;
+    const finishTurn = () => { sendingRef.current = false; setIsSending(false); };
     const userMessage: Message = {
       sender: "user",
       text: commandText,
@@ -603,7 +643,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     addChatMessage(userMessage);
     setInputText("");
 
-    const sparkMessageId = `spark-msg-${Date.now()}`;
+    const sparkMessageId = `spark-msg-${globalThis.crypto?.randomUUID?.() || Date.now()}`;
     activeSparkMsgIdRef.current = sparkMessageId;
     const lower = commandText.toLowerCase().trim();
     // Only explicit settings commands may update saved credit controls. All
@@ -614,10 +654,17 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if (creditMatch && sparkState.updateCreditSettings) {
       try {
         const saved = await sparkState.updateCreditSettings(creditMatch.updated);
-        addChatMessage({sender:"spark",text:saved===true?creditMatch.message+" Saved for this brand.":"Credit setting could not be verified as saved. Please retry.",timestamp:new Date()});
+        const notice = saved === true ? creditMatch.message+" Saved for this brand." : "Credit setting could not be verified as saved. Please retry.";
+        if (turnScopeRef.current === requestScope) {
+          addChatMessage({sender:"spark",text:notice,timestamp:new Date()});
+          setReplyAnnouncement(notice);
+        }
       } catch {
-        addChatMessage({sender:"spark",text:"Credit setting could not be saved.",timestamp:new Date()});
-      }
+        if (turnScopeRef.current === requestScope) {
+          addChatMessage({sender:"spark",text:"Credit setting could not be saved.",timestamp:new Date()});
+          setReplyAnnouncement("Credit setting could not be saved.");
+        }
+      } finally { finishTurn(); }
       return;
     }
     // A generic yes never enables production here. Avoid made-up departments
@@ -626,13 +673,17 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
-      updateChatMessage(sparkMessageId, chunk, true);
+      if (turnScopeRef.current === requestScope) updateChatMessage(sparkMessageId, chunk, true);
     }).then(async (res: any) => {
-      const finalText = typeof res === "string" ? res : res?.text || "";
+      if (turnScopeRef.current !== requestScope) return;
+      const finalText = (typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.";
       const media = typeof res === "object" ? res?.media : null;
       const providerId = typeof res === "object" ? res?.providerId : AIProviderOrchestrator.getLastUsedProviderId();
       let audioUrl = typeof res === "object" ? res?.audioUrl : null;
 
+      // Final text is complete; optional voice must not delay the visible reply.
+      updateChatMessage(sparkMessageId, finalText, false, media || undefined);
+      setReplyAnnouncement(finalText);
       if (!audioUrl && finalText && !isMuted) {
         try {
           const { generateSuperSparkVoice } = await import("../services/geminiService");
@@ -642,6 +693,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         }
       }
 
+      if (turnScopeRef.current !== requestScope) return;
       setState((prev: any) => ({
         ...prev,
         chatMessages: (prev.chatMessages || []).map((m: any) =>
@@ -688,8 +740,12 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         void speakText(finalText, isMuted, providerId);
       }
     }).catch((err:any)=>{
-      updateChatMessage(sparkMessageId,err?.message?"Request could not be completed: "+err.message:"Request could not be completed.",false);
-    });
+      if (turnScopeRef.current === requestScope) {
+        const notice = err?.message ? "Request could not be completed: "+err.message : "Request could not be completed.";
+        updateChatMessage(sparkMessageId,notice,false);
+        setReplyAnnouncement(notice);
+      }
+    }).finally(finishTurn);
   };
 
   const chatScope = {brandId:auth.brand?.id||brand?.id,loadedBrandId:sparkState.workspaceLoad?.brandId,status:sparkState.workspaceLoad?.status};
@@ -830,12 +886,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   };
 
   const handleSendMessage = () => {
-    if (!inputText.trim()) return;
+    if (!inputText.trim() || sendingRef.current) return;
     executeNaturalLanguageCommand(inputText.trim());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
       handleSendMessage();
     }
   };
@@ -1036,40 +1093,43 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     </div>
   );
 
-  if (!isOpen) return null;
-
   return (
     <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
+      {isOpen && <motion.div key="spark-chat-modal"
+        initial={reduceMotion ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
+        transition={{duration:reduceMotion ? 0 : 0.18}}
+        data-spark-chat-motion="true"
         className={`fixed inset-0 z-[100] flex font-sans overflow-hidden ${isSparkMediaTheme ? "bg-[#0B0F17] text-white" : "bg-background text-foreground"}`}
       >
+        <style>{`@media (prefers-reduced-motion: reduce) { [data-spark-chat-motion] *, [data-spark-chat-motion] *::before, [data-spark-chat-motion] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }`}</style>
         <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[150px] pointer-events-none ${isSparkMediaTheme ? "bg-purple-600/15" : "bg-accent/10"}`} />
         <div className={`absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full blur-[150px] pointer-events-none ${isSparkMediaTheme ? "bg-fuchsia-600/10" : "bg-success/5"}`} />
 
         {/* Phase 19C Desktop Left Sidebar (280–320px) */}
+        <AnimatePresence>
         {isSidebarOpen && (
-          <motion.aside
-            initial={{ width: 0, opacity: 0 }}
+          <motion.aside key="spark-history-sidebar"
+            initial={reduceMotion ? false : { width: 0, opacity: 0 }}
             animate={{ width: 300, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
+            transition={{ duration: reduceMotion ? 0 : 0.28, ease: "easeOut" }}
             className="hidden md:flex flex-col border-r border-border/50 bg-card/40 backdrop-blur-2xl shrink-0 z-20"
           >
             {renderSidebarContent()}
           </motion.aside>
         )}
+        </AnimatePresence>
 
         {/* Phase 19C Mobile Full-Height Slide-Over Drawer */}
         <AnimatePresence>
           {isMobileDrawerOpen && (
             <motion.div
-              initial={{ x: "-100%" }}
+              initial={reduceMotion ? false : { x: "-100%" }}
               animate={{ x: 0 }}
-              exit={{ x: "-100%" }}
-              transition={{ duration: 0.28, ease: "easeOut" }}
+              exit={reduceMotion ? {opacity:0} : { x: "-100%" }}
+              transition={{ duration: reduceMotion ? 0 : 0.28, ease: "easeOut" }}
               className="md:hidden fixed inset-y-0 left-0 w-[85%] max-w-sm bg-card/95 backdrop-blur-2xl border-r border-border/60 z-50 shadow-2xl flex flex-col"
             >
               <div className="flex items-center justify-between p-4 border-b border-border/40">
@@ -1095,10 +1155,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           <AnimatePresence>
             {isVoiceModeOpen && (
               <motion.div
-                initial={{ opacity: 0, scale: 0.98 }}
+                initial={reduceMotion ? false : { opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.98 }}
-                transition={{ duration: 0.25, ease: "easeOut" }}
+                exit={reduceMotion ? {opacity:0} : { opacity: 0, scale: 0.98 }}
+                transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeOut" }}
                 className="absolute inset-0 z-40 bg-background/95 backdrop-blur-3xl flex flex-col items-center justify-between p-6 sm:p-8 text-center"
                 style={{
                   paddingTop: "max(1.5rem, env(safe-area-inset-top, 16px))",
@@ -1146,13 +1206,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                     {/* Outer Pulsing Aura Rings */}
                     <motion.div
                       animate={
-                        sparkState.thinkingState
+                        reduceMotion ? {scale:1,rotate:0,opacity:0.4} : sparkState.thinkingState
                           ? { scale: [1, 1.25, 1], rotate: [0, 180, 360], opacity: [0.3, 0.7, 0.3] }
                           : isRecording
                           ? { scale: [1, 1.35, 1], opacity: [0.4, 0.8, 0.4] }
                           : { scale: [1, 1.1, 1], opacity: [0.2, 0.5, 0.2] }
                       }
-                      transition={{ repeat: Infinity, duration: sparkState.thinkingState ? 3 : 2, ease: "easeInOut" }}
+                      transition={{ repeat: reduceMotion ? 0 : Infinity, duration: reduceMotion ? 0 : sparkState.thinkingState ? 3 : 2, ease: "easeInOut" }}
                       className={`w-64 h-64 rounded-full border-2 absolute ${
                         sparkState.thinkingState
                           ? "border-purple-500/40 bg-purple-500/10 shadow-[0_0_80px_rgba(168,85,247,0.3)]"
@@ -1276,9 +1336,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             </div>
           </header>
 
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{replyAnnouncement}</div>
           {/* Messages Chat Area — Locked min-h-0 flex-1 scroll container */}
-          <main ref={messagesContainerRef} className={`flex-1 overflow-y-auto px-4 sm:px-6 py-6 scrollbar-none min-h-0 ${isSparkMediaTheme ? "bg-[#0B0F17]" : ""}`}>
-            <div className="max-w-3xl mx-auto space-y-6 min-h-full flex flex-col justify-start">
+          <main ref={messagesContainerRef} onScroll={trackReaderScroll} aria-label="Conversation history" className={`flex-1 overflow-y-auto px-4 sm:px-6 py-6 scrollbar-none min-h-0 ${isSparkMediaTheme ? "bg-[#0B0F17]" : ""}`}>
+            <div ref={messagesContentRef} className="max-w-3xl mx-auto space-y-6 min-h-full flex flex-col justify-start">
               {messages.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-md mx-auto my-auto space-y-4">
                   <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border border-purple-500/30 flex items-center justify-center shadow-lg shadow-purple-900/20">
@@ -1300,9 +1361,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 return (
                   <motion.div
                     key={msg.id || idx}
-                    initial={{ opacity: 0, y: 15 }}
+                    initial={!reduceMotion && historyRenderRef.current?.session === chatHistoryKey && idx >= historyRenderRef.current.count ? { opacity: 0, y: 8 } : false}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.3 }}
+                    transition={{ duration: reduceMotion ? 0 : 0.18 }}
                     className={`flex gap-3.5 ${isSpark ? "justify-start" : "justify-end"}`}
                   >
                     {isSpark && <SparkLogo className="w-9 h-9 shrink-0" variant="superspark" />}
@@ -1317,7 +1378,12 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                         }
                       `}
                     >
-                      <FormattedText content={msg.text} />
+                      {msg.isStreaming && msg.text === "Thinking…" ? (
+                        <div role="status" className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
+                          <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
+                        </div>
+                      ) : (<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
                       {/* Live Department Swarm Execution Pipeline Widget */}
                       {msg.swarmSteps && msg.swarmSteps.length > 0 && (
@@ -1792,12 +1858,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 );
               })}
 
-              {sparkState.thinkingState && (
-                <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-accent/10 border border-accent/20 text-xs text-accent-foreground font-medium animate-pulse my-2">
-                  <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" />
-                  <span>{formatExecutiveThinkingStep(sparkState.thinkingState.step)}</span>
-                </div>
-              )}
+
 
                   </div>
               )}
@@ -1815,6 +1876,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             <div className="max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               <button
                 onClick={() => executeNaturalLanguageCommand("Create Vertical Short")}
+                disabled={isSending}
                 className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${isSparkMediaTheme ? "bg-purple-600/25 border-purple-500/40 text-purple-200 hover:bg-purple-600/40" : "bg-accent/15 border-accent/30 text-foreground hover:bg-accent/25"}`}
               >
                 <Sparkles className="w-3.5 h-3.5 text-purple-300" />
@@ -1822,6 +1884,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
               <button
                 onClick={() => executeNaturalLanguageCommand("Scan Market Trends")}
+                disabled={isSending}
                 className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${isSparkMediaTheme ? "bg-white/[0.04] border-white/10 text-white/70 hover:text-white" : "bg-card border border-border text-muted-foreground hover:text-foreground"}`}
               >
                 <Sparkles className="w-3.5 h-3.5 text-destructive" />
@@ -1829,6 +1892,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
               <button
                 onClick={() => executeNaturalLanguageCommand("Review Pending Cuts")}
+                disabled={isSending}
                 className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${isSparkMediaTheme ? "bg-white/[0.04] border-white/10 text-white/70 hover:text-white" : "bg-card border border-border text-muted-foreground hover:text-foreground"}`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5 text-warning" />
@@ -1843,7 +1907,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  onFocus={(e) => e.target.scrollIntoView({ behavior: "smooth", block: "nearest" })}
+                  aria-label="Message Super Spark"
                   placeholder={
                     status === "error"
                       ? "Voice unavailable."
@@ -1883,7 +1947,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
               <button
                 onClick={handleSendMessage}
-                disabled={isRecording}
+                aria-label="Send message"
+                disabled={isRecording || isSending}
                 className={`p-3.5 sm:p-4 rounded-2xl transition-all duration-300 active:scale-95 disabled:opacity-50 shrink-0 cursor-pointer shadow-md ${isSparkMediaTheme ? "bg-purple-600 hover:bg-purple-500 text-white" : "bg-foreground text-background hover:bg-foreground/90 shadow-black/25"}`}
               >
                 <Send className="w-5 h-5" />
@@ -1891,7 +1956,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             </div>
           </footer>
         </div>
-      </motion.div>
+      </motion.div>}
     </AnimatePresence>
   );
 }

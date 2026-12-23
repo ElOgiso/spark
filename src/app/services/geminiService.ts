@@ -4,6 +4,7 @@ import { ModelRouter } from "./runtime/modelRouter";
 import { AIProviderOrchestrator, resolveProviderKey } from "./runtime/AIProviderOrchestrator";
 import type { ThinkingState, AIProviderId } from "../domain/types";
 import { ProductionGenerationGuard } from "./production/ProductionGenerationGuard";
+import { answerAssistantWorkspaceRead, looksLikeUnverifiedAssistantCompletion, projectAssistantWorkspace } from "./chat/workspaceEvidence";
 
 /**
  * Immutable Executive Director Voice & Identity Configuration
@@ -76,11 +77,12 @@ HUMAN CONVERSATIONAL CONSTITUTION & EXECUTIVE DIRECTIVES:
    - Do not automatically agree. If an idea is weak, explain why briefly. If the user is mistaken, politely point it out.
    - Do not ask a follow-up after every response. Ask only when it genuinely clarifies intent or unblocks the task. If the request is clear, just act/answer.
 
-6. EXECUTIVE SAFETY GATE & CONFIRMATION:
-   - You must NEVER autonomously enable/disable production, generate videos, create productions, modify workspace settings, publish content, schedule posts, or trigger automation without explicit user confirmation.
-   - If the user asks for a sensitive action or setting change (e.g., "Turn production on", "Publish this now", "Delete this session"), reply:
-     "I can do that for you. Would you like me to proceed?"
-   - WAIT for explicit confirmation ("Yes", "Go ahead", "Do it", "Confirm") before triggering the action.
+6. EXECUTIVE AUTHORITY & EVIDENCE:
+   - Chat can discuss, read current records, brainstorm, write proposals, and give useful options without a formulaic confirmation.
+   - The existing app's typed action router owns settings, authorizations, saved production artifacts, publishing, connections and paid generation. A model reply alone cannot operate them.
+   - Never describe an action as completed merely because requested, confirmed in prose, drafted, or seen in conversation history. Report a typed result only if actually available.
+   - Ask a short, natural clarifying question for the missing target, scope or decision; do not force exact command syntax for harmless reads or repeat a generic confirmation phrase.
+   - If access or evidence is missing, say so. A schedule plan, exported video or pending job is not a published post. No fake monitoring, metrics, tool use or credits.
 
 7. SPARK FOUNDER & BUILDER KNOWLEDGE:
    - Founder & Builder: Maurice Otabor (known as ElOgiso).
@@ -101,92 +103,59 @@ export async function generateSuperSparkResponse(
   onChunk?: (chunkText: string) => void,
   onThinking?: (thinking: ThinkingState) => void
 ): Promise<string> {
+  const deliver = (reply: string) => { onChunk?.(reply); return reply; };
+  try { ProductionGenerationGuard.assertAccessActive("superSpark.chat"); }
+  catch { return deliver("I can’t read this workspace until your Spark account has access."); }
+
+  const evidence = projectAssistantWorkspace(workspaceContext, workspaceContext?.brand?.id
+    ? ProductionGenerationGuard.isEnabled(workspaceContext.brand.id) : undefined);
+  const localReply = answerAssistantWorkspaceRead(prompt, evidence);
+  if (localReply) return deliver(localReply);
+
   const { systemInstruction, fullPrompt } = PromptContextBuilder.buildContext({
-    prompt,
-    workspaceState: workspaceContext,
-    history,
+    prompt, workspaceState: workspaceContext, history,
   });
-
-  const chatHistory = history.map((msg) => ({
-    role: (msg.sender === 'user' ? 'user' : 'model') as 'user' | 'model',
-    parts: [{ text: msg.text }],
-  }));
-
   const userRoutingConfig = workspaceContext?.aiSettings?.routing;
-  const customApiKeys = workspaceContext?.aiSettings?.customApiKeys || {
-    gemini: getGeminiApiKey(),
-  };
+  // Credentials stay in the existing provider routing path, never model context.
+  const customApiKeys = workspaceContext?.aiSettings?.customApiKeys || { gemini: getGeminiApiKey() };
 
   try {
-    const text = await ModelRouter.executeCategoryRequest(
-      "superSpark",
-      {
-        prompt: fullPrompt,
-        systemInstruction: `${SUPER_SPARK_SYSTEM_INSTRUCTION}\n${systemInstruction}`,
-        history: chatHistory,
-        context: workspaceContext,
-        onChunk,
-        onThinking,
-        customApiKeys,
-      },
-      userRoutingConfig
-    );
-
+    const text = await ModelRouter.executeCategoryRequest("superSpark", {
+      prompt: fullPrompt,
+      systemInstruction: SUPER_SPARK_SYSTEM_INSTRUCTION + "\n" + systemInstruction,
+      onThinking, customApiKeys,
+      // Prompt builder supplies bounded conversation and sanitized workspace
+      // evidence. Do not duplicate history or send the raw workspace object.
+      // No raw streaming claims; publish the checked final reply only.
+    }, userRoutingConfig);
     const cleaned = cleanEchoingPrefix(text, prompt);
-    if (cleaned) return cleaned;
-    return generateSmartFallbackResponse(prompt, workspaceContext, onChunk);
-  } catch (err: any) {
-    console.warn('[SuperSpark] Live AI Provider fallback notice:', err?.message || err);
-    return generateSmartFallbackResponse(prompt, workspaceContext, onChunk);
+    if (cleaned && !looksLikeUnverifiedAssistantCompletion(cleaned)) return deliver(cleaned);
+    if (cleaned) return deliver("I can discuss or prepare that here, but I don’t have a verified app result confirming the action. Nothing new is confirmed.");
+    return deliver(generateSmartFallbackResponse(prompt, evidence));
+  } catch {
+    console.warn("[SuperSpark] Assistant response unavailable; using read-only evidence fallback.");
+    return deliver(generateSmartFallbackResponse(prompt, evidence));
   }
 }
 
-/**
- * Short, human, direct executive fallback for Super Spark (used ONLY when all providers fail)
- */
+/** No fabricated status or completed work when live assistant reasoning fails. */
 function generateSmartFallbackResponse(
   prompt: string,
-  context?: any,
-  onChunk?: (text: string) => void
+  evidence: ReturnType<typeof projectAssistantWorkspace>,
 ): string {
-  const rawPrompt = prompt.trim();
-  const query = rawPrompt.toLowerCase();
-  const creatorName = context?.character?.name || "Creator";
-  const brandName = context?.brand?.name || "Spark";
-
-  let responseText = '';
-
+  const query = prompt.trim();
+  const verifiedRead = answerAssistantWorkspaceRead(query, evidence);
+  if (verifiedRead) return verifiedRead;
   if (/^(hi|hello|hey|sup|yo|greetings|good morning|good afternoon|good evening)[\s!.]*$/i.test(query)) {
-    responseText = `Hey ${creatorName}. Everything's in sync for ${brandName}. What's on your mind today—research, production, or strategy?`;
-  } else if (/founder|builder|developer|who made spark|who created spark|who built spark|maurice|otabor|elogiso/i.test(query)) {
-    responseText = `Maurice Otabor (ElOgiso) is the founder of SPARK. He's a Nigerian AI enthusiast, hand-paint artist, crypto investor, and developer building at the intersection of culture, technology, and media systems (ElOgiso.art · @ElOgiso).`;
-  } else if (/reading|paying attention|listening|understand me|get what i said/i.test(query)) {
-    responseText = `Yeah... I'm right here with you on ${brandName}. What's on your mind?`;
-  } else if (/what did we learn|what have we learned|retention policy|open loop|audience learning/i.test(query)) {
-    const retPolicy = context?.brand?.settings?.retentionPolicy;
-    const interval = retPolicy?.targetOpenLoopIntervalSec || 60;
-    const sampleSize = retPolicy?.sampleSize || 0;
-    const hookMemory = (context?.memoryItems || []).find(
-      (m: any) => m.category === "Winning hooks" || m.category === "Audience preferences"
-    );
-    responseText = `We learned that for ${brandName}, open loops land best every ~${interval}s (${sampleSize} observation sample). ${hookMemory?.text || "First open loop should land before early drop-off."}`;
-  } else if (/what are you doing|what's up|status/i.test(query)) {
-    responseText = `Just monitoring active workspace performance and keeping our short-form pipeline synced for ${brandName}.`;
-  } else if (/approve|accept|publish|ship it|schedule/i.test(query)) {
-    responseText = "I couldn't verify an approval, publication, or schedule change. Use the exact production card to review or authorize the intended action.";
-  } else if (/edit|reject|revise|change|fix/i.test(query)) {
-    responseText = "I couldn't verify an edit. Select the specific production or scene before making changes.";
-  } else if (/create|make|generate|build|script|draft|storyboard/i.test(query)) {
-    responseText = "The assistant could not finish this request and no generated asset is confirmed. Check the production card for its actual status.";
-  } else {
-    responseText = `I'm right here with you on ${brandName}. What would you like to tackle next?`;
+    return "Hey. What are we working on today?";
   }
-
-  if (onChunk) {
-    onChunk(responseText);
+  if (/\b(?:who (?:is the founder|founded|made|created|built|developed) (?:spark|this app)|who (?:founded|made|created|built|developed) spark)\b/i.test(query)) {
+    return "Maurice Otabor (ElOgiso) founded SPARK. He works at the intersection of art, technology and media systems.";
   }
-
-  return responseText;
+  if (/\b(?:create|generate|render|publish|schedule|connect|change|update|approve|edit|delete|send)\b/i.test(query)) {
+    return "I couldn’t complete that request through the assistant just now. I don’t have a verified action result or new asset to show.";
+  }
+  return "I couldn’t reach the assistant’s reasoning service just now. I don’t want to guess; I can still report the current workspace’s recorded status or settings.";
 }
 
 /**

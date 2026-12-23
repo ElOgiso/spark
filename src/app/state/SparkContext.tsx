@@ -43,6 +43,7 @@ import { eventBus } from "../services/runtime/eventBus";
 import { resolveSeriesBible, advanceSeriesCanon } from "../services/memory/seriesBibleService";
 import { interpretProductionIntent } from "../services/production/intent/productionIntentInterpreter";
 import { explicitYoutubeConnection, isExplicitChatAction, parseChatCadence, resolveScopedChatCommand, type PendingChatCommand } from "../services/chat/scopedChatCommand";
+import { classifyChatMediaRead, resolveChatMediaTarget } from "../services/chat/chatMediaIntent";
 import {
   hydrateWorkspace,
   persistAccountToken,
@@ -3973,7 +3974,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const sendMessage = async (prompt: string, onChunk?: (chunk: string) => void) => {
     if (activeAiRequestRef.current) {
-      const busyMsg = "I am currently processing your active request. Please allow me a moment to complete it.";
+      const busyMsg = "I’m working on your previous request. Give me a moment to finish it.";
       if (onChunk) onChunk(busyMsg);
       return { text: busyMsg, media: null, providerId: null, audioUrl: null };
     }
@@ -3986,13 +3987,39 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const command = resolveScopedChatCommand(prompt, scope, pendingChatCommandRef.current);
     // A new request, confirmation or cancellation consumes any previous pending command.
     pendingChatCommandRef.current = command.kind === "confirm" ? command.pending : null;
-    if (command.kind === "confirm") return resultMessage(`Confirm this action in the current workspace: ${command.pending.prompt}. Reply yes to proceed or no to cancel.`);
-    if (command.kind === "cancelled") return resultMessage("Cancelled. No action was taken.");
-    if (command.kind === "unbound_confirmation") return resultMessage("No current action is awaiting confirmation. Please name the action you want to take.");
+    if (command.kind === "confirm") return resultMessage(`I can do that in ${state.brand?.name || "this workspace"}. Here’s the exact request: “${command.pending.prompt}”. Want me to proceed?`);
+    if (command.kind === "cancelled") return resultMessage("Okay, I’ve left it as it was.");
+    if (command.kind === "unbound_confirmation") return resultMessage("I’m with you. No current action is awaiting confirmation. Which task should I continue?");
     prompt = command.prompt;
     const lower = prompt.toLowerCase();
     const explicitAction = isExplicitChatAction(prompt);
     let taskMedia: any = null;
+    const workspaceReady = Boolean(currentUserId && activeBrandId && workspaceLoad.brandId === activeBrandId && workspaceLoad.status === "ready");
+    const mediaRead = !command.confirmed ? classifyChatMediaRead(prompt) : null;
+    if (mediaRead) {
+      const recentProductionIds = (state.chatMessages || []).slice().reverse().flatMap((m: any) => {
+        const media = m?.media;
+        if (m.sender !== "spark" || !media || !["video", "production_status", "storyboard"].includes(media.type)) return [];
+        const id = media.productionId || (state.reviewItems || []).find((item: any) => item.id === media.id)?.productionId || media.id;
+        return typeof id === "string" ? [id] : [];
+      });
+      const target = resolveChatMediaTarget({ prompt, kind: mediaRead, productions: state.productions || [], brandId: activeBrandId || "", workspaceReady, recentProductionIds });
+      if (target.kind === "unavailable") return resultMessage("I can’t see your workspace records just yet. Let’s refresh them before I report a status.");
+      if (target.kind === "choices") {
+        if (!target.productions.length) return resultMessage("I don’t see a saved production for that in this workspace yet.");
+        const choices = target.productions.map(p => `${p.title} (${p.status || "status unavailable"})`).join("; ");
+        return resultMessage(`Which one do you mean? ${choices}.`);
+      }
+      const p = target.production;
+      const stage = p.generationProgress?.stage;
+      const percent = p.generationProgress?.percent;
+      const type = mediaRead === "video" ? "video" : "production_status";
+      const status = p.status || "Status unavailable";
+      const text = mediaRead === "status" ? `The workspace records show “${p.title}” as ${String(status).toLowerCase()}.${stage ? ` ${stage}${typeof percent === "number" ? ` (${percent}%)` : ""}.` : ""} That’s its latest recorded status, not a live renderer check.` : mediaRead === "screenplay" ? `Here’s the saved screenplay for “${p.title},” if available.` : `Here’s the saved media and current status for “${p.title}.”`;
+      return resultMessage(text, { type, id: p.id, productionId: p.id, title: p.title, status, stage, percent });
+    }
+    // Never operate on stale or unresolved user data even when a model labels a request as an action.
+    if (explicitAction && !workspaceReady && isSupabaseConfigured()) return resultMessage("I need your current workspace to finish loading before I can change anything. No action was taken.");
 
     const cadencePatch = parseChatCadence(prompt);
     if (cadencePatch) {
@@ -4006,13 +4033,13 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return resultMessage("Production planning cadence saved. This does not upload or schedule any YouTube video.", { type: "settings", id: `cadence-${Date.now()}`, title: "Saved production cadence", status: "Planning only", settingsPayload: { brandName: state.brand.name, summaryText: summary }, meta: summary });
     }
 
-    let effectiveState = state;
+    let effectiveState = { ...state, workspaceLoad, activeBrandId };
 
     // Self-Aware Intent Interpretation (Scoped Authority: Creator vs Series vs Episode vs Scene)
     let intentResult: import("../services/production/intent/productionIntentInterpreter").ProductionIntentResult | null = null;
     try {
-      if (explicitAction || /^(?:episode\s+\d+|from now on|always use|continue the story)\b/i.test(lower)) intentResult = await interpretProductionIntent(prompt, state.activeSeries, {
-        activeProductionId: state.productions?.[0]?.id,
+      if (command.confirmed && !explicitYoutubeConnection(prompt)) intentResult = await interpretProductionIntent(prompt, state.activeSeries, {
+        activeProductionId: state.productions?.length === 1 ? state.productions[0].id : undefined,
       });
     } catch (err) {
       console.warn("[SparkContext] Production intent interpretation notice:", err);
@@ -4078,23 +4105,23 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         id: `spark-ep-${epNum}-${Date.now()}`,
         title: epTitle,
         hook: epHook,
-        views: "120K",
-        velocity: "high",
+        views: "Not measured",
+        velocity: "Not measured",
         platformFit: "YouTube Shorts",
-        brandFitScore: 95,
-        category: "hot",
-        timeWindow: "7d",
-        productionTime: "3m",
+        brandFitScore: 0,
+        category: "niche",
+        timeWindow: "User request",
+        productionTime: "Not estimated",
         whyNow: "Episodic story canon continuation",
         audienceEmotion: "Anticipation",
-        expectedRetention: "85%",
+        expectedRetention: "Not measured",
         difficulty: "Medium",
         riskLevel: "Low",
         suggestedFormat: "Series Episode",
         suggestedProductionMode: "express",
         format: "Series Episode",
-        estimatedViews: "120K",
-        confidence: 0.95,
+        estimatedViews: "Not measured",
+        confidence: 0,
         angle: epInstructions,
         whyItWorks: state.activeSeries?.storyCanon?.unresolvedPlotThreads?.length
           ? `Carries over unresolved narrative threads from previous episode: ${state.activeSeries.storyCanon.unresolvedPlotThreads.slice(-2).join("; ")}`
@@ -4171,7 +4198,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else if (intentResult?.intent === "creator_preference" || intentResult?.intentType === "creator_preference") {
       const formatPatch = intentResult.creatorPreference?.formatPatch || (intentResult.creatorPreferenceCandidate?.aspectRatio ? { aspectMode: intentResult.creatorPreferenceCandidate.aspectRatio.includes("16:9") ? "landscape" : "portrait" } as any : undefined);
       if (formatPatch) {
-        void updateFormatSettings(formatPatch);
+        if (!(await updateFormatSettings(formatPatch))) return resultMessage("The format preference could not be saved.");
       }
       const styleText = intentResult.creatorPreference?.styleDirective || intentResult.creatorPreferenceCandidate?.visualGenre || prompt;
       addMemoryItem(styleText, "rule", "Style");
@@ -4195,14 +4222,13 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const isProdTurnOn = !taskMedia && explicitAction && /\b(turn production on|turn on production|enable production|resume production)\b/i.test(lower);
     const isProdTurnOff = !taskMedia && explicitAction && /\b(turn production off|turn off production|disable production|pause production)\b/i.test(lower);
     const isProdCancel = !taskMedia && explicitAction && /\b(cancel production|cancel generation|stop generation|abort generation|cancel video)\b/i.test(lower);
-    const isProgressReq = !taskMedia && /\b(what'?s generating|what is generating|active jobs|active productions|in[- ]?flight|generation progress|pipeline status|rendering status|render progress)\b/i.test(lower);
     const isRegenerateReq = !taskMedia && explicitAction && /\b(regenerate failed|regenerate video|regenerate cut|regenerate scenes|re-render|retry generation)\b/i.test(lower);
     const isCharacterReq = !taskMedia && explicitAction && /\b(create character|generate character|draw character|new character|design character|character design|character concept)\b/i.test(lower);
     const isVoiceReq = !taskMedia && /\b(list voices|preview voice|brand voice|switch voice|change voice|narrator voice|voice options|voice preview)\b/i.test(lower);
     const isAccountReq = !taskMedia && (explicitYoutubeConnection(prompt) || /\b(is youtube connected|connected accounts|connected platforms|diagnose accounts|analytics status|why is analytics empty|check connection|account status)\b/i.test(lower));
     const isWorkspaceReq = !taskMedia && /\b(switch workspace|switch to workspace|change workspace|create workspace|list workspaces|my workspaces|active workspace)\b/i.test(lower);
     const urlMatch = prompt.match(/https?:\/\/[^\s]+/i);
-    const isResearchReq = !taskMedia && (/\b(research this|study this|add this channel|add this creator|add this video|add this as research)\b/i.test(lower) || !!urlMatch);
+    const isResearchReq = !taskMedia && /^(?:(?:please|can you|could you|would you)\s+)*(?:research this|study this|add this channel|add this creator|add this video|add this as research)\b/i.test(lower);
     const isMemoryReq = !taskMedia && /^(remember|save this|add memory|never forget|note that)\b/i.test(lower);
     const isWhatDidWeLearnReq =
       !taskMedia &&
@@ -4223,6 +4249,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       /\b(format|aspect|duration|length|set|mode|video|style|target|engine|clip|provider|model|switch|use)\b/i.test(lower);
 
     if (isFormatCommand && explicitAction && !isCreateReq && !isCharacterReq) {
+      if (!command.confirmed) return resultMessage("Tell me the exact format or duration setting you want to change first.");
       let aspectMode: import("../domain/types").AspectMode | undefined = undefined;
       if (/\b(landscape|16:9|youtube long)\b/i.test(lower)) aspectMode = "landscape";
       else if (/\b(portrait|9:16|shorts|tiktok)\b/i.test(lower)) aspectMode = "portrait";
@@ -4283,24 +4310,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (explicitAction && /^(?:(?:please|can you|could you)\s+)*(?:schedule|publish)\b/i.test(prompt)) {
       return resultMessage("Choose the exact finished video and connected channel before scheduling. Automatic YouTube upload and schedule verification are not enabled yet; no public post or scheduled upload was created.");
     }
-    if (isProgressReq) {
-      const activeProd = state.productions?.find((p: any) => p.isGeneratingAssets || p.status === "Drafting" || p.status === "Generating" || (p.generationProgress && p.generationProgress.percent < 100 && p.generationProgress.stage !== "Complete" && p.generationProgress.stage !== "Cancelled")) || state.productions?.[0];
-      if (activeProd) {
-        const isGen = activeProd.isGeneratingAssets || activeProd.status === "Generating" || activeProd.status === "Drafting";
-        taskMedia = {
-          type: "production_status",
-          id: activeProd.id,
-          productionId: activeProd.id,
-          title: activeProd.title,
-          status: activeProd.status,
-          stage: activeProd.generationProgress?.stage,
-          percent: activeProd.generationProgress?.percent,
-          meta: activeProd.generationProgress?.message || (isGen ? "Generation detail has not reported yet." : "Current saved production status."),
-        };
-        return resultMessage(`Current status: ${activeProd.status}.`, taskMedia);
-      }
-      return resultMessage("There is no production in this workspace yet.");
-    } else if (isRegenerateReq) {
+    if (isRegenerateReq) {
+      if (!command.confirmed || !ProductionGenerationGuard.isEnabled(productionGuardBrandId())) return resultMessage("Confirm which failed production to retry, with Production enabled.");
       const target = state.reviewItems?.filter((r: any) => r.status === "Needs Edit" || r.status === "Pending Review");
       if (target?.length !== 1) return resultMessage("Select the exact production to retry in its existing review card.");
       const uniqueTarget = target[0];
@@ -4344,28 +4355,15 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
       return resultMessage("Here is the returned character concept for review.", taskMedia);
     } else if (isVoiceReq) {
-      const voiceName = SPARK_EXECUTIVE_VOICE_PROFILE.name;
-      let voiceAudioUrl: string | null = null;
-      try {
-        const { generateSuperSparkVoice } = await import("../services/geminiService");
-        voiceAudioUrl = await generateSuperSparkVoice(`Hello! This is a preview of the default narrator voice profile for ${state.brand?.name || "your brand"}.`, "openai");
-      } catch (err) {
-        console.warn("[SparkContext] Voice preview notice:", err);
-      }
-      taskMedia = {
-        type: "voice_audio",
-        id: `voice-${Date.now()}`,
-        title: `Voice Profile: ${voiceName}`,
-        voiceName,
-        audioUrl: voiceAudioUrl || undefined,
-        status: "Available",
-        meta: "Neural voice profile for multi-scene video voiceover synthesis.",
-      };
+      const profile = state.character?.voice;
+      const currentName = profile?.name || SPARK_EXECUTIVE_VOICE_PROFILE.name;
+      // Voice settings inquiries are read-only. Previewing with a provider can cost money.
+      return resultMessage(`The current voice profile is ${currentName}. No voice audio was generated. You can change or preview the voice through its existing control.`);
     } else if (isAccountReq) {
       const accountsSummary = (state.accounts || []).map((acc: any) => ({
         platform: acc.platform,
         handle: normalizeHandle(acc.username || acc.handle),
-        status: acc.status || "connected",
+        status: acc.status || "unverified",
       }));
       taskMedia = {
         type: "account_status",
@@ -4426,8 +4424,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         title: domain,
         url: targetUrl,
         platform,
-        status: "Synced",
-        meta: "Research source added and analyzed by AI",
+        status: "Requested",
+        meta: "Research source submitted. Analysis has not yet been verified.",
       };
     } else if (isMemoryReq) {
       const cleanMem = prompt.replace(/remember|save this|add memory|never forget|note that/gi, "").trim();
@@ -4444,7 +4442,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     } else if (isWhatDidWeLearnReq) {
       const retPolicy = state.brand?.settings?.retentionPolicy;
-      const interval = retPolicy?.targetOpenLoopIntervalSec || 60;
+      const interval = retPolicy?.targetOpenLoopIntervalSec;
       const sampleSize = retPolicy?.sampleSize || 0;
       const hookMemory = (state.memoryItems || []).find(
         (m: any) => m.category === "Winning hooks" || m.category === "Audience preferences"
@@ -4457,8 +4455,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         sampleSize,
         notes: retPolicy?.notes || ["Default baseline pacing; pending live observation data."],
         winningHookRule: hookMemory?.text,
-        status: "Active Policy",
-        meta: `Target open loop every ~${interval}s (${sampleSize} observation sample).`,
+        status: sampleSize > 0 ? "Recorded Policy" : "No verified learning",
+        meta: interval && sampleSize > 0 ? `Target open loop every ~${interval}s (${sampleSize} observation sample).` : "No measured retention policy is available yet.",
       };
     } else if (isSampleReq) {
       const spark = state.viralSparks?.[0];
@@ -4480,7 +4478,9 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Publishing and review authorization must come from an exact production card, not a text keyword or arbitrary first row.
       return resultMessage("Use Approve on the exact production’s review card after inspecting the finished cut. No video was approved or scheduled.");
     } else if (isEditReq) {
-      const targetReview = state.reviewItems?.find((r: any) => r.status === "Pending Review") || state.reviewItems?.[0];
+      const candidates = state.reviewItems?.filter((r: any) => r.status === "Pending Review") || [];
+      if (!command.confirmed || candidates.length !== 1) return resultMessage("Select the exact review card and request an edit there; no production was changed.");
+      const targetReview = candidates[0];
       if (targetReview) {
         rejectOrRequestEditReviewItem(targetReview.id);
         taskMedia = {
@@ -4537,9 +4537,9 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         meta: narrativeFilm ? "Original screenplay requested. No media approved or dispatched." : "Created from your requested project. The generated cut is not yet available.",
       };
       return resultMessage(narrativeFilm ? "Your original film is being prepared as a screenplay draft first. Media rendering remains gated." : "Your requested production has entered the existing pipeline. The card will show its saved status and actual outputs when available.", taskMedia);
-    } else if (lower.includes("autonomous mode") || lower.includes("full auto")) {
+    } else if (explicitAction && command.confirmed && (lower.includes("autonomous mode") || lower.includes("full auto"))) {
       updateAutomationMode("autonomous");
-    } else if (lower.includes("copilot mode") || lower.includes("semi auto")) {
+    } else if (explicitAction && command.confirmed && (lower.includes("copilot mode") || lower.includes("semi auto"))) {
       updateAutomationMode("balanced");
     } else if (isTopicsReq) {
       const isCalendarBatch = /\b(calendar|schedule|cadence|batch|week|month)\b/i.test(lower);
@@ -4613,7 +4613,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-      if (taskMedia && explicitAction) return resultMessage(taskMedia.meta || `Current status: ${taskMedia.status || "Requested"}.`, taskMedia);
+      if (taskMedia) return resultMessage(taskMedia.meta || `Current status: ${taskMedia.status || "Requested"}.`, taskMedia);
       const responseText = await generateSuperSparkResponse(
         prompt,
         history,

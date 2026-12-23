@@ -12,16 +12,16 @@ export type ChatCommandResult =
 
 const YES = /^(yes|yeah|sure|go ahead|do it|confirm|proceed|ok|okay|approve it)[\s!.]*$/i;
 const NO = /^(no|cancel|never mind|not now|don't proceed)[\s!.]*$/i;
-const ACTION = /^(?:(?:please|can you|could you|would you|i want you to|i want to|let's|now)\s+)*(?:cancel\b|stop\b|abort\b|reject\b|request edit\b|show sample\b|preview\b|draft\b|write\b|turn\b|enable\b|disable\b|resume\b|pause\b|generate\b|create\b|make\b|design\b|draw\b|render\b|retry\b|regenerate\b|publish\b|schedule\b|set\b|switch\b|activate\b|approve\b|ship\b|connect\b|log\s*in\b|sign\s*in\b)/i;
-const WRITE = /\b(?:production|video|film|movie|clip|scene|character|storyboard|screenplay|script|episode|series|short|reel|cut|autonomous mode|full auto|publish|schedule|cadence|format|aspect|duration|model|workspace)\b/i;
-export const isExplicitChatAction = (prompt: string): boolean => ACTION.test(prompt.trim()) || /^(?:episode\s+\d+|continue the story)[\s.!]*$/i.test(prompt.trim());
+const ACTION = /^(?:(?:please|can you|could you|would you|i want you to|i want to|let's|now)\s+)*(?:change\b|update\b|adjust\b|use\b|cancel\b|stop\b|abort\b|reject\b|request edit\b|show sample\b|preview\b|draft\b|write\b|turn\b|enable\b|disable\b|resume\b|pause\b|generate\b|create\b|make\b|design\b|draw\b|render\b|retry\b|regenerate\b|publish\b|schedule\b|set\b|switch\b|activate\b|approve\b|ship\b|connect\b|log\s*in\b|sign\s*in\b)/i;
+const WRITE = /\b(?:production|video|film|movie|clip|scene|character|storyboard|screenplay|script|episode|series|short|reel|cut|autonomous mode|full auto|copilot mode|semi auto|publish|schedule|cadence|format|aspect|duration|length|model|workspace|landscape|portrait|16:9|9:16|\d+\s*(?:seconds?|sec|minutes?|min|s|m)\b)\b/i;
+export const isExplicitChatAction = (prompt: string): boolean => ACTION.test(prompt.trim()) || /^(?:from now on|always use)\b/i.test(prompt.trim()) || /^(?:episode\s+\d+|continue the story)[\s.!]*$/i.test(prompt.trim());
 export function resolveScopedChatCommand(prompt: string, scope: string, pending: PendingChatCommand | null, now = Date.now()): ChatCommandResult {
   const clean = prompt.trim();
   const valid = Boolean(scope && pending?.scope === scope && now - pending.createdAt >= 0 && now - pending.createdAt <= 15 * 60_000);
   if (YES.test(clean)) return valid ? { kind: "execute", prompt: pending!.prompt, confirmed: true } : { kind: "unbound_confirmation" };
   if (NO.test(clean) && valid) return { kind: "cancelled" };
   // Read-only questions and negation must not trigger the mutation path.
-  if (isExplicitChatAction(clean) && WRITE.test(clean) && !/^(?:please\s+)?(?:connect|log\s*in|sign\s*in)\b/i.test(clean)) {
+  if (isExplicitChatAction(clean) && (WRITE.test(clean) || /^(?:from now on|always use)\b/i.test(clean)) && !/^(?:please\s+)?(?:connect|log\s*in|sign\s*in)\b/i.test(clean)) {
     return scope ? { kind: "confirm", pending: { scope, prompt: clean, createdAt: now } } : { kind: "unbound_confirmation" };
   }
   return { kind: "execute", prompt: clean, confirmed: false };
