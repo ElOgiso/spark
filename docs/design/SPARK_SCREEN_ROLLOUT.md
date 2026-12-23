@@ -51,3 +51,13 @@ Home tests cover receipt-backed counts, scheduled-job evidence, workspace isolat
 The full test suite exposed an existing retention-policy fixture at a floating-point rounding boundary as wall-clock milliseconds advanced. Its test clock is now deterministic; production retention behavior was not changed.
 
 Batch 1 verification: 1,486 tests passed, TypeScript passed and Vite production build passed. Authenticated rendered Home, gallery player interactions and live workspace-switch checks remain unverified. No provider generation or public publication was performed.
+
+## Owner-approved visual restoration — 23 December 2026
+
+The owner reviewed the archived August and 12 October pre-consolidation screens (Git `b449b46`) and explicitly requested that the original UI experience return without regressing today's work. This supersedes the earlier rule against distinct **visual** theme presentations. It does not authorize duplicate business workflows.
+
+- Restore the historic Spark Media dashboard, neon Super Spark entry, stage strip, decision cards, media shelf, and executive activity on desktop; preserve its original mobile layout. Restore Classic Obsidian/Violet, Slate, and Studio Light command briefing, priority items, status strip and evidence/asset sections on desktop and mobile.
+- All four presentations consume the same `SparkHome` controller and `projectSparkHome` projection. They do not own a chat session, provider, generation engine, currency, storage or publication path. The canonical chat/voice, media player, review links, protected data loading and no-credit defaults remain intact.
+- Do not reintroduce fabricated confidence, revenue, engagement, timestamps, synthetic trends, unverified publication or magic production IDs. Historical layout is a visual reference, not permission to restore inaccurate old data. Missing metrics are explicitly unavailable; current data remains workspace-scoped.
+- Preserve the original account entry, app navigation, MY SPARK, Review, Calendar, Analytics and settings layout; only attach new functional controls to existing surfaces. Preserve new durable production, GPU, Muse, scoped chat, YouTube and media integration behavior.
+- Before merge, compare the restored four themes and chat at phone and desktop widths to the original captured screens, run all tests and typecheck/build offline, and report any live provider/OAuth verification that is not performed.

@@ -512,8 +512,8 @@ export function FilterPill({ label, count, active, onClick, icon }: FilterPillPr
 
 // ─── Why Spark Recommends This ───────────────────────────────────────────────
 
-export type ConfidenceLevel = "Low" | "Medium" | "High" | "Very High";
-export type RiskLevel = "Low" | "Medium" | "High";
+export type ConfidenceLevel = "Low" | "Medium" | "High" | "Very High" | "Not assessed";
+export type RiskLevel = "Low" | "Medium" | "High" | "Not assessed";
 
 export interface RecommendationDetails {
   reason: string;
@@ -535,6 +535,7 @@ export function WhySparkRecommends({ details, defaultExpanded = false }: WhySpar
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const confidenceColors: Record<ConfidenceLevel, { text: string; bg: string; border: string }> = {
+    "Not assessed": { text: "text-muted-foreground", bg: "bg-muted/20", border: "border-border" },
     "Low": { text: "text-destructive", bg: "bg-destructive/10", border: "border-destructive/20" },
     "Medium": { text: "text-warning", bg: "bg-warning/10", border: "border-warning/20" },
     "High": { text: "text-success", bg: "bg-success/10", border: "border-success/20" },
@@ -542,6 +543,7 @@ export function WhySparkRecommends({ details, defaultExpanded = false }: WhySpar
   };
 
   const riskColors: Record<RiskLevel, { text: string; bg: string; border: string }> = {
+    "Not assessed": { text: "text-muted-foreground", bg: "bg-muted/20", border: "border-border" },
     "Low": { text: "text-success", bg: "bg-success/5", border: "border-success/15" },
     "Medium": { text: "text-warning", bg: "bg-warning/5", border: "border-warning/15" },
     "High": { text: "text-destructive", bg: "bg-destructive/5", border: "border-destructive/15" },
@@ -615,7 +617,7 @@ export function WhySparkRecommends({ details, defaultExpanded = false }: WhySpar
             <div>
               <p className="text-[10px] text-muted-foreground uppercase font-semibold">Risk Rating</p>
               <span className={`inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded border text-[11px] font-semibold ${riskStyle.text} ${riskStyle.bg} ${riskStyle.border}`}>
-                {details.risk} Risk
+                {details.risk === "Not assessed" ? "Not assessed" : `${details.risk} Risk`}
               </span>
             </div>
           </div>

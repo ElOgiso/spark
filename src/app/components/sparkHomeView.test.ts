@@ -27,12 +27,56 @@ test("Home renders actual work without invented performance or readiness", () =>
   assert.match(html,/Generating/);
   assert.doesNotMatch(html,/Monthly Views|Revenue|120 views|Ready for Review/);
 });
-test("mobile and desktop mount the same Home; discarded feature variants are removed", () => {
+test("mobile and desktop mount the same Home controller; theme presentations cannot duplicate feature state", () => {
   assert.match(readFileSync("src/app/components/mobile/MobileHome.tsx","utf8"),/<SparkHome compactChrome/);
   assert.equal(existsSync("src/app/components/DesktopSparkMediaHome.tsx"),false);
   assert.equal(existsSync("src/app/components/mobile/DonorSparkMediaHome.tsx"),false);
+  for(const f of ["OriginalSparkClassicDesktop.tsx","OriginalSparkMediaDesktop.tsx","mobile/OriginalSparkClassicMobile.tsx","mobile/OriginalSparkMediaMobile.tsx"]){const source=readFileSync("src/app/components/"+f,"utf8");assert.doesNotMatch(source,/useSpark\(|useAuth\(|<AIChatModal|<VideoFullscreenModal/);}
   const css=readFileSync("src/styles/spark-home.css","utf8");
   assert.match(css,/@media\(max-width:767px\)/);
   assert.match(css,/focus-visible/);
   assert.match(css,/prefers-reduced-motion/);
+});
+
+import { OriginalSparkMediaDesktop } from "./OriginalSparkMediaDesktop";
+import { OriginalSparkClassicDesktop } from "./OriginalSparkClassicDesktop";
+import { OriginalSparkMediaMobile } from "./mobile/OriginalSparkMediaMobile";
+import { OriginalSparkClassicMobile } from "./mobile/OriginalSparkClassicMobile";
+import { homeMediaCards, homeSignals, type OriginalHomeProps } from "./OriginalSparkHomeData";
+const originalProps:OriginalHomeProps={brandName:"Test Spark",userDisplayName:"Test Director",purpose:"Original cinema",useCase:"Films",brandId:"b",model:empty,status:"ready",onNavigate:()=>{},onChat:()=>{},onRefresh:()=>{},onPlay:()=>{},accounts:[],viralSparks:[],memoryItems:[],researchSourceCount:0,reviews:[]};
+test("original approved Spark Media and classic desktop/mobile visual shells remain available",()=>{
+  const desktopMedia=renderToStaticMarkup(createElement(OriginalSparkMediaDesktop,originalProps));
+  const desktopClassic=renderToStaticMarkup(createElement(OriginalSparkClassicDesktop,originalProps));
+  const mobileMedia=renderToStaticMarkup(createElement(OriginalSparkMediaMobile,originalProps));
+  const mobileClassic=renderToStaticMarkup(createElement(OriginalSparkClassicMobile,originalProps));
+  assert.match(desktopMedia,/Talk to Super Spark/);
+  assert.match(desktopMedia,/Live Pipeline Execution/);
+  assert.match(desktopMedia,/Production &amp; Media/);
+  assert.match(desktopClassic,/Executive Strategic Briefing/);
+  assert.match(desktopClassic,/Production Status/);
+  assert.match(mobileMedia,/Super Spark/);
+  assert.match(mobileMedia,/Needs you/);
+  assert.match(mobileClassic,/All caught up|No active tasks/);
+  assert.match(mobileClassic,/Unavailable/);
+  assert.doesNotMatch(mobileClassic,/120 views|\$0/);
+});
+test("original presentation uses one shared evidence projection and excludes synthetic and unverified states",()=>{
+  const productions=[{id:"p7",brandId:"b",title:"In progress",status:"generating",scenes:[],dateCreated:"2026-10-12"},{id:"published",brandId:"b",title:"Without receipt",status:"Published",scenes:[]},{id:"foreign",brandId:"other",title:"Foreign asset",status:"Generating",scenes:[]}] as any;
+  const model=projectSparkHome({brandId:"b",productions,reviews:[],jobs:[]});
+  const props={...originalProps,model,viralSparks:[{id:"vs-init-1",title:"Synthetic trend"}] as any};
+  const signals=homeSignals(props);const cards=homeMediaCards(props);
+  assert.equal(signals.inProd,1);assert.equal(signals.publishedCount,0);assert.equal(signals.scheduledCount,0);
+  assert.equal(signals.viralSparks.length,0);assert.equal(cards.length,2);
+  assert.equal(cards.find(c=>c.id==="published")?.sub,"Publication unverified");
+  assert.ok(cards.every(c=>c.title!=="Foreign asset"));
+  const html=renderToStaticMarkup(createElement(OriginalSparkMediaDesktop,props));
+  assert.match(html,/In progress/);assert.match(html,/Publication unverified/);assert.doesNotMatch(html,/Foreign asset|Synthetic trend/);
+});
+test("active render is never presented as ready merely because a pending review row exists",()=>{
+  const production={id:"active",brandId:"b",title:"Working",status:"Generating",isGeneratingAssets:true,scenes:[]} as any;
+  const model=projectSparkHome({brandId:"b",productions:[production],reviews:[{id:"r",productionId:"active",status:"Pending Review"}] as any,jobs:[]});
+  const props={...originalProps,model};
+  assert.equal(homeSignals(props).pendingReviews.length,0);
+  assert.equal(homeMediaCards(props)[0].sub,"In Production");
+  assert.equal(homeMediaCards(props)[0].isGenerating,true);
 });
