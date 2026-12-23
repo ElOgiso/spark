@@ -1,6 +1,7 @@
 export type ThemeMode = "violet" | "slate" | "light" | "spark_media" | "spark_chat";
 
 export const THEME_KEY = "spark_app_theme";
+export const THEME_RELEASE_KEY = "spark_approved_ui_default_v16";
 
 export const THEME_OPTIONS: { id: ThemeMode; name: string; desc: string; previewColor: string }[] = [
   {
@@ -39,6 +40,9 @@ export function getStoredTheme(): ThemeMode {
   if (typeof window === "undefined") return "spark_chat";
   try {
     const stored = localStorage.getItem(THEME_KEY);
+    // Existing browser preferences predate the approved design. Present it once
+    // by default; every deliberate choice after this release is respected.
+    if (localStorage.getItem(THEME_RELEASE_KEY) !== "1") return "spark_chat";
     if (stored === "system") {
       localStorage.setItem(THEME_KEY, "violet");
       return "violet";
@@ -71,6 +75,7 @@ export function applyTheme(theme: ThemeMode) {
 
   try {
     localStorage.setItem(THEME_KEY, effectiveTheme);
+    localStorage.setItem(THEME_RELEASE_KEY, "1");
     window.dispatchEvent(new Event("spark_theme_change"));
   } catch (e) {
     console.warn("Could not save theme preference:", e);

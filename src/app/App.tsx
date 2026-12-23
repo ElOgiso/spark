@@ -35,8 +35,6 @@ import { getBrandWorkspaceId } from "./services/socialIntegrationService";
 import { isUuid } from "./backend/mappers/workspaceMappers";
 
 import {getStoredTheme} from "./theme";
-import {SparkV16Navigation} from "./components/muse/SparkV16Navigation";
-import {SparkV16Studio} from "./components/muse/SparkV16Studio";
 import "./components/muse/spark-v16.css";
 
 const requireAuth = import.meta.env.VITE_REQUIRE_AUTH === "true";
@@ -531,28 +529,10 @@ function AppContent() {
 
       // New default presentation, same AuthGate, workspace, chat and production controllers.
       if(v16 && auth.brand?.owner_id===auth.currentUser?.id && !auth.error){
-        const navigateV16=(path:string)=>{if(path==="/chat"){setChatRoot(true);return;}setCurrentPage(path);setChatRoot(false);};
+        // The approved Muse experience is a separate shell. Keep the old app
+        // mounted only for users who explicitly choose a legacy appearance.
         if(showWelcome)return <ProtectedRoute><SparkChatWelcome onBegin={finishWelcome}/></ProtectedRoute>;
-        if(chatRoot||currentPage==="/chat"||v16NeedsConsent)return <ProtectedRoute><AIChatModal key={firstScope!} isOpen={true} onboardingEntry={eligibleFirstChat} v16Root onClose={()=>{setChatRoot(false);if(currentPage==="/chat")setCurrentPage("/");}} onNavigate={navigateV16}/></ProtectedRoute>;
-        const renderV16Page=()=>{
-          if(currentPage==="/studio"||currentPage==="/review")return <SparkV16Studio key={firstScope+currentPage} review={currentPage==="/review"} onNavigate={navigateV16}/>;
-          if(currentDevice==="mobile"||deviceType==="mobile"){
-            switch(currentPage.split("?")[0]){
-              case "/":return <MobileHome onNavigate={navigateV16}/>;
-              case "/my-spark":return <MobileMySpark onNavigate={navigateV16}/>;
-              case "/viral-sparks":return <MobileViralSparks onNavigate={navigateV16}/>;
-              case "/review/legacy":return <MobileReview onNavigate={navigateV16}/>;
-              case "/analytics":return <MobileAnalytics onNavigate={navigateV16}/>;
-              case "/more":return <MobileMore onNavigate={navigateV16}/>;
-            }
-          }
-          return renderDesktopPage();
-        };
-        return <ProtectedRoute><div className="spark-v16-workspace">
-          <main className="spark-v16-page">
-            {renderV16Page()}
-          </main><SparkV16Navigation path={currentPage} onNavigate={navigateV16}/>
-        </div></ProtectedRoute>;
+        return <ProtectedRoute><AIChatModal key={firstScope!} isOpen={true} onboardingEntry={eligibleFirstChat} v16Root onClose={()=>{}}/></ProtectedRoute>;
       }
 
       // E. Returning user whose onboarding is complete and active -> straight to dashboard

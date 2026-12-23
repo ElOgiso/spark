@@ -19,6 +19,9 @@ import {
 } from "../../services/runtime/providers/elevenLabsTTS";
 import { ResearchSourceService } from "../../services/research/researchSourceService";
 import { uploadCharacterSheetToStorage } from "../../backend/workspaceSync";
+import {ApprovedSparkStar} from "../muse/ApprovedSparkStar";
+import "../muse/approved-star.css";
+import "../muse/spark-v16.css";
 import { MainLogoAnimated } from "../ui/SparkAnimatedLogo";
 import { onboardDirectorVoiceService } from "../../services/onboarding/onboardDirectorVoiceService";
 import {
@@ -975,39 +978,26 @@ function FrameEntry({
 
 /** Original welcome presentation, without mounting the old setup flow or any paid voice path. */
 export function SparkChatWelcome({onBegin}:{onBegin:()=>void}) {
-  const [clip,setClip]=useState<string|null>(null);
-  const [speaking,setSpeaking]=useState(false);
+  // New theme only. The existing FrameEntry, login and launch animation remain untouched.
+  const lines=["Welcome. I'm Super Spark, your executive creative director.","Let's build the brand SPARK will run."];
+  const [line,setLine]=useState(0),[done,setDone]=useState(false),[clip,setClip]=useState<string|null>(null),[speaking,setSpeaking]=useState(false);
   const [muted,setMuted]=useState(()=>onboardDirectorVoiceService.isMuted());
-  const audioRef=useRef<HTMLAudioElement>(null);
-  const rootRef=useRef<HTMLDivElement>(null);
-  const transitionRef=useRef(false);
-  const begin=()=>{
-    if(transitionRef.current)return;
-    transitionRef.current=true;audioRef.current?.pause();
-    const mark=rootRef.current?.querySelector<HTMLElement>(".spark-mark-wrap");
-    if(!mark||window.matchMedia("(prefers-reduced-motion: reduce)").matches||!mark.animate){onBegin();return;}
-    const rect=mark.getBoundingClientRect(),narrow=window.innerWidth<=860;
-    const targetX=narrow?window.innerWidth/2:326,targetY=narrow?52:34;
-    const animation=mark.animate([{transform:"translate(0,0) scale(1)",opacity:1},{transform:`translate(${targetX-rect.x-rect.width/2}px,${targetY-rect.y-rect.height/2}px) scale(.65)`,opacity:.9}],{duration:420,easing:"cubic-bezier(.25,.7,.25,1)",fill:"forwards"});
-    void animation.finished.then(onBegin,onBegin);
-  };
-  useEffect(()=>{
-    let live=true;
-    void onboardDirectorVoiceService.getExistingWelcomeAudio().then(url=>{if(live)setClip(url);});
-    return()=>{live=false;};
-  },[]);
-  const toggle=()=>{
-    const audio=audioRef.current;
-    if(speaking){audio?.pause();setMuted(true);onboardDirectorVoiceService.setMuted(true);}
-    else {setMuted(false);onboardDirectorVoiceService.setMuted(false);if(audio)void audio.play().catch(()=>setSpeaking(false));}
-  };
-  return <div ref={rootRef} className="fixed inset-0 z-[101] flex flex-col items-center justify-center overflow-hidden" style={{background:"#0B0F17",paddingTop:"env(safe-area-inset-top,0px)",paddingBottom:"env(safe-area-inset-bottom,0px)"}}>
-    <style>{STYLES}</style><AmbientOrbs/>
-    <div className="relative z-10 w-full max-w-lg h-full">
-      <FrameEntry isMuted={muted||!speaking} isSpeaking={speaking} onToggleMute={toggle} onBegin={begin}/>
-      {clip&&<audio ref={audioRef} src={clip} preload="auto" onPlay={()=>setSpeaking(true)} onPause={()=>setSpeaking(false)} onEnded={()=>setSpeaking(false)} onError={()=>setSpeaking(false)}/>}
-      {!clip&&<span className="absolute top-20 right-8 text-[10px] text-white/40" role="status">Guide audio unavailable</span>}
+  const {displayed,done:typed}=useTypewriter(lines[line],28,220);
+  const audioRef=useRef<HTMLAudioElement>(null),mark=useRef<HTMLDivElement>(null),transitionRef=useRef(false);
+  useEffect(()=>{if(!typed)return;const t=setTimeout(()=>{if(line===0)setLine(1);else setDone(true);},650);return()=>clearTimeout(t);},[line,typed]);
+  useEffect(()=>{let live=true;void onboardDirectorVoiceService.getExistingWelcomeAudio().then(url=>{if(live)setClip(url);});return()=>{live=false;};},[]);
+  useEffect(()=>{if(clip&&!muted)void audioRef.current?.play().catch(()=>setSpeaking(false));},[clip]);
+  const toggle=()=>{const next=!muted;setMuted(next);onboardDirectorVoiceService.setMuted(next);if(next)audioRef.current?.pause();else void audioRef.current?.play().catch(()=>setSpeaking(false));};
+  const begin=()=>{if(transitionRef.current)return;transitionRef.current=true;audioRef.current?.pause();const node=mark.current;if(!node||!node.animate||window.matchMedia("(prefers-reduced-motion: reduce)").matches){onBegin();return;}
+    const r=node.getBoundingClientRect(),narrow=window.innerWidth<=860,x=narrow?window.innerWidth/2:340,y=narrow?52:30,scale=(narrow?72:34)/r.width;
+    const anim=node.animate([{transform:"translate(0,0) scale(1)"},{transform:`translate(${x-r.x-r.width/2}px,${y-r.y-r.height/2}px) scale(${scale})`}],{duration:650,easing:"cubic-bezier(.22,1,.36,1)",fill:"forwards"});void anim.finished.then(onBegin,onBegin);};
+  return <div className="spark-v16-welcome" data-approved-welcome>
+    <button type="button" className="v16-welcome-voice" onClick={toggle} aria-label={muted?"Unmute guide voice":"Mute guide voice"}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>
+    <div className="v16-welcome-inner"><div ref={mark} className="v16-welcome-star spark-muse-header"><div className="agent" data-state={speaking?"dancing":"idle"}><span className="spark-wrap"><ApprovedSparkStar/></span></div></div>
+      <p className="v16-welcome-line" aria-live="off">{displayed}</p><span className="sr-only">{lines[line]}</span>
+      <div className="v16-welcome-cta">{done&&<button type="button" onClick={begin}>Get started</button>}</div>
     </div>
+    {clip&&<audio ref={audioRef} src={clip} preload="auto" onPlay={()=>setSpeaking(true)} onPause={()=>setSpeaking(false)} onEnded={()=>setSpeaking(false)} onError={()=>setSpeaking(false)}/>}
   </div>;
 }
 
