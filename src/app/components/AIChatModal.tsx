@@ -85,7 +85,7 @@ import { SentenceExtractor, VoiceQueue, extractSentencesForVoice, flushSentences
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
 import { chatTurnFailure } from "../services/chat/chatTurnFailure";
-import { isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
+import { invalidateVoiceFallbackToken, isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -542,6 +542,11 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
     }
     if (!next) {
       voiceQueueRef.current?.cancel();
+      // Invalidate pending whole-reply fallback synthesis too: pausing
+      // only stopped audio that had already started, so muting then
+      // unmuting before synthesis landed replayed the silenced reply.
+      // Unmuting speaks the next reply only.
+      voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
       stopSpeaking();
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
@@ -742,14 +747,21 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
     }
   }, [voiceTranscript]);
 
-  // Cancel recording on close
+  // Cancel recording on close. Closing is a silence intent: pause
+  // fallback audio already playing and invalidate synthesis still in
+  // flight, so no reply starts speaking after the chat is gone.
   useEffect(() => {
     if (!isOpen) {
       if (isRecording) {
         disconnect();
       }
       voiceQueueRef.current?.cancel();
+      voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
       stopSpeaking();
+      if (activeAudioRef.current) {
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
+      }
     }
   }, [isOpen]);
 
@@ -769,6 +781,9 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
   const closeVoiceMode = () => {
     setIsVoiceModeOpen(false);
     disconnect();
+    // Stop means stop: pending fallback synthesis must not start
+    // speaking once the user is back in chat.
+    voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
     stopSpeaking();
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();
@@ -785,7 +800,12 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
   };
 
   const handleCloseModal = () => {
+    voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
     stopSpeaking();
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
     if (needsConsent) { setSetupVisible(true);return; }
     onClose();
   };
