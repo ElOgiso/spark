@@ -19,6 +19,9 @@ import {
   clearAllStoredAccountTokens,
   setUserKnownBrands,
 } from "../services/socialIntegrationService";
+import {hasStoredSupabaseSession,loadAuthSnapshot,saveAuthSnapshot,clearAuthSnapshot} from "./resumeState";
+type AuthSnapshot={user:User;profile:ProfileRow|null;brand:BrandRow|null;brands:BrandRow[];isOnboardingComplete:boolean};
+const cachedSnapshot=()=>hasStoredSupabaseSession()?loadAuthSnapshot<AuthSnapshot>():null;
 
 type AuthContextValue = {
   currentUser: User | null;
@@ -75,11 +78,12 @@ export function getStoredDemoUser(): User | null {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [profile, setProfile] = useState<ProfileRow | null>(null);
-  const [brand, setBrand] = useState<BrandRow | null>(null);
-  const [brands, setBrands] = useState<BrandRow[]>([]);
+  const [snapshot]=useState(cachedSnapshot);
+  const [profile, setProfile] = useState<ProfileRow | null>(snapshot?.profile??null);
+  const [brand, setBrand] = useState<BrandRow | null>(snapshot?.brand??null);
+  const [brands, setBrands] = useState<BrandRow[]>(snapshot?.brands??[]);
   const [createWorkspaceModalOpen, setCreateWorkspaceModalOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!snapshot);
   const [error, setError] = useState<string | null>(null);
   const [demoUser, setDemoUser] = useState<User | null>(() => getStoredDemoUser());
 
@@ -87,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isOnboardingComplete, setIsOnboardingComplete] = useState<boolean>(() => {
     try {
       if (typeof localStorage !== "undefined") {
-        return localStorage.getItem("spark_onboarding_complete") === "true";
+        return snapshot?.isOnboardingComplete ?? localStorage.getItem("spark_onboarding_complete") === "true";
       }
     } catch {}
     return false;
@@ -99,9 +103,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Synchronously evaluate active user from session, demoUser state, or localStorage
   const currentUser = useMemo(() => {
     if (session?.user) return session.user;
+    if (snapshot?.user && hasStoredSupabaseSession()) return snapshot.user;
     if (!isConfigured) return demoUser ?? getStoredDemoUser();
     return null;
-  }, [session, demoUser, isConfigured]);
+  }, [session, demoUser, isConfigured, snapshot]);
 
   const isAuthenticated = Boolean(currentUser);
 
@@ -114,9 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.log("[SPARK AUTH] bootstrap: no session user in cloud");
       // DO NOT wipe local onboarding state or brand cache on cold start / background session probe!
       // Only explicit signOut should clear stored onboarding state.
-      setSession(null);
-      setProfile(null);
-      setBrand(null);
+      clearAuthSnapshot();setSession(null);setProfile(null);setBrand(null);setBrands([]);
       setActiveSessionBrand(null, null);
       setLoading(false);
       return null;
@@ -127,7 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const task = (async () => {
-      setLoading(true);
+      if(!snapshot||snapshot.user.id!==nextSession.user.id)setLoading(true);
       console.log("[SPARK AUTH] session exists: true");
       console.log("[SPARK AUTH] user id:", nextSession.user.id);
 
@@ -156,6 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUserKnownBrands((result.brands || []).map((b) => b.id));
         setError(result.error);
         setIsOnboardingComplete(isComplete);
+        saveAuthSnapshot({user:nextSession.user,profile:result.profile,brand:result.brand,brands:result.brands||[],isOnboardingComplete:isComplete});
         try {
           if (typeof localStorage !== "undefined") {
             if (isComplete) {
@@ -181,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       inFlightBootstrapRef.current = null;
     }
-  }, []);
+  }, [snapshot]);
 
   const handleDemoSignIn = useCallback((email: string, fullName?: string, isNewUser: boolean = false) => {
     const name = fullName || email.split("@")[0] || "Creator";
@@ -209,7 +213,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    setLoading(true);
+    if(!snapshot)setLoading(true);
     try {
       console.log("[SPARK AUTH] refreshSession: restoring session from Supabase client storage");
       const result = await restoreSession();
@@ -272,7 +276,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setActiveSessionBrand(null, null);
         activeUserIdRef.current = null;
         setIsOnboardingComplete(false);
-        clearAllStoredAccountTokens();
+        clearAllStoredAccountTokens();clearAuthSnapshot();
         void import("./persistence").then(({ clearPersistedState }) => clearPersistedState());
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("spark-workspace-reset"));
@@ -286,8 +290,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Immediately set the session in state and ensure loading is true while bootstrap executes
-      setLoading(true);
+      if(!snapshot||snapshot.user.id!==nextSession.user.id)setLoading(true);
       setSession(nextSession);
 
       // Trigger cloud bootstrap asynchronously

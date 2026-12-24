@@ -1,3 +1,4 @@
+import {loadResume,saveResume} from "../state/resumeState";
 import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind} from "./muse/SparkV16InlineCards";
 import {SparkV16Studio} from "./muse/SparkV16Studio";
 import {SparkV16Navigation} from "./muse/SparkV16Navigation";
@@ -293,13 +294,15 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   } = sparkState;
 
   const messages: Message[] = chatMessages || [];
+  const resumeScope=`${auth.currentUser?.id||"local"}:${auth.brand?.id||brand?.id||"local"}`;
+  const [initialResume]=useState(()=>v16Root?loadResume(resumeScope):null);
   const [museCompact,setMuseCompact]=useState(()=>typeof matchMedia!=="undefined"&&matchMedia("(max-width:860px)").matches);
   useEffect(()=>{if(typeof matchMedia==="undefined")return;const q=matchMedia("(max-width:860px)");const change=()=>setMuseCompact(q.matches);q.addEventListener?.("change",change);return()=>q.removeEventListener?.("change",change);},[]);
   const museShellRef=useRef<HTMLDivElement>(null);
   useSparkMuseViewport(museShellRef,isOpen);
-  const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(null);
+  const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
   const [museActions,setMuseActions]=useState(false);
-  const [museGallery,setMuseGallery]=useState(false);
+  const [museGallery,setMuseGallery]=useState(initialResume?.surface==="studio");
   const [museAdvancedNotice,setMuseAdvancedNotice]=useState("");
   // Maps navigation to the approved chat/sheets and gallery; never mounts a
   // legacy dashboard just because a newer presentation is selected.
@@ -325,6 +328,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useEffect(()=>{attachmentAlive.current=true;return()=>{attachmentAlive.current=false;}},[]);
 
   const museTurnScope=useRef<string|null>(null);
+  useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,activeSessionId]);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
   const [legalOpen,setLegalOpen] = useState(false);
   const [legalAccepted,setLegalAccepted] = useState(false);
@@ -395,7 +399,8 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     addChatMessage({sender:"spark",text:request.kind==="name"?"Workspace name saved: "+request.name+". What would you like to make?":"Purpose saved: "+useCaseDefinition(request.useCase).label+". You can name this workspace, choose character or voice, or finish setup.",timestamp:new Date()});
     return true;
   };
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState(initialResume?.draft||"");
+useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,resumeScope,inputText]);
   useEffect(() => { if (isOpen && initialPrompt) setInputText(initialPrompt); }, [isOpen, initialPrompt]);
   const [loadingCardId, setLoadingCardId] = useState<string | null>(null);
   const pendingProductionActionRef = useRef(new Set<string>());
@@ -661,7 +666,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
       return;
     }
     const opening = historyRenderRef.current?.session !== chatHistoryKey;
-    if (opening) followLatestRef.current = true;
+    if (opening) {const saved=initialResume&&initialResume.sessionId===activeSessionId&&!initialResume.atBottom?initialResume:null;followLatestRef.current=!saved;if(saved)list.scrollTop=saved.scrollTop;}
     if (followLatestRef.current) list.scrollTop = list.scrollHeight;
     historyRenderRef.current = {session:chatHistoryKey,count:messages.length};
   }, [isOpen, chatHistoryKey, messages, sparkState.thinkingState]);
@@ -681,7 +686,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
 
   const trackReaderScroll = () => {
     const list = messagesContainerRef.current;
-    if (list) followLatestRef.current = list.scrollHeight - list.clientHeight - list.scrollTop <= 72;
+    if (list) {followLatestRef.current = list.scrollHeight - list.clientHeight - list.scrollTop <= 72;if(v16Root)saveResume(resumeScope,{scrollTop:list.scrollTop,atBottom:followLatestRef.current,sessionId:activeSessionId});}
   };
 
   // Sync realtime transcript to input text box as user speaks

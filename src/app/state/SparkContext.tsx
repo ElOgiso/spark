@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { NotificationService } from "../notifications/notificationService";
 import { reviewStatusAfterMaster, userModePresentation, userSafeGenerationMessage } from "../services/production/ui/userProductionExperience";
 import { loadPersistedState, savePersistedState } from "./persistence";
+import {loadResume} from "./resumeState";
 import { generateSuperSparkResponse, SPARK_EXECUTIVE_VOICE_PROFILE } from "../services/geminiService";
 import {
   Brand,
@@ -575,7 +576,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const resolved=owned.length?owned:[await conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"})];
       if(cancelled)return;
       setSessions(resolved);
-      openConversation({ownerId,brandId,sessionId:resolved[0].id},!isSupabaseConfigured());
+      const savedId=loadResume(`${ownerId}:${brandId}`)?.sessionId;openConversation({ownerId,brandId,sessionId:resolved.find(x=>x.id===savedId)?.id||resolved[0].id},!isSupabaseConfigured());
     }).catch(()=>{if(!cancelled)setConversationHistoryStatus("unavailable");});
     return ()=>{cancelled=true;conversationDesiredScope.current="";};
   },[currentUserId,activeBrandId]);
