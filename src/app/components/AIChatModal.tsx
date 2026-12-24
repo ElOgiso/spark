@@ -73,7 +73,8 @@ import { AIProviderOrchestrator } from "../services/runtime/AIProviderOrchestrat
 import { normalizeHandle, normalizePlatformKey } from "../domain/accountUtils";
 import { getOAuthAuthorizationUrl } from "../services/socialIntegrationService";
 import { getProviderLogo } from "./ui/AIProviderLogos";
-import { LegalFlow } from "./onboarding/BrandGenesisFlow";
+import { LegalFlow, BrandGenesisFlow } from "./onboarding/BrandGenesisFlow";
+import { shouldShowSetupReminder, SETUP_REMINDER_TEXT, SETUP_REMINDER_SPOKEN } from "../services/chat/setupReminder";
 import { CharacterStudioModal } from "./ui/CharacterStudioModal";
 import { VoiceStudioModal } from "./ui/VoiceStudioModal";
 import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
@@ -342,6 +343,8 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const museTurnScope=useRef<string|null>(null);
   useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,activeSessionId]);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
+  const [setupFlowOpen,setSetupFlowOpen] = useState(false);
+  const [setupDismissed,setSetupDismissed] = useState(false);
   const [legalOpen,setLegalOpen] = useState(false);
   const [legalAccepted,setLegalAccepted] = useState(false);
   const [setupStudio,setSetupStudio] = useState<"character"|"voice"|null>(null);
@@ -355,6 +358,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const setupBrandSettings=(auth.brand?.audience as any)?.settings;
   const acceptedExistingAgreement=setupBrandSettings?.chat_legal_agreement_version==="existing-genesis-v1" && Number.isFinite(Date.parse(setupBrandSettings?.chat_legal_accepted_at||""));
   const needsConsent=Boolean(auth.isAuthenticated && auth.brand?.owner_id===setupOwner && !auth.isOnboardingComplete && !legalAccepted && !acceptedExistingAgreement);
+  const showSetupReminder=shouldShowSetupReminder({isAuthenticated:auth.isAuthenticated,isOnboardingComplete:auth.isOnboardingComplete,ownsBrand:Boolean(setupOwner && auth.brand?.owner_id===setupOwner),flowOpen:setupFlowOpen,dismissedThisSession:setupDismissed});
   const setupConsent=async()=>{
     if (!setupReady || !setupBrandId || setupSaving) {setLegalOpen(false);setSetupError("Workspace not verified. Please retry.");return;}
     const scope=setupScopeRef.current;setSetupSaving(true);setSetupError("");
@@ -383,10 +387,10 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   };
   const handleSetupMessage=async(text:string)=>{
     const clean=text.trim();
-    if(needsConsent){addChatMessage({sender:"spark",text:"Before we use production tools, please review the agreements. Workspace, character and voice setup can wait.",timestamp:new Date()});return true;}
-    if(/^(?:help me )?(?:set up|setup|resume setup)(?: my (?:workspace|brand))?[.!]?$/i.test(clean)){
-      setSetupVisible(true);addChatMessage({sender:"spark",text:"Let's set up your workspace. Tell me its name, what you want to create, or choose the character or voice tools. You can skip anything optional.",timestamp:new Date()});return true;
+    if(/^(?:help me )?(?:set up|setup|start setup|resume setup)(?: my (?:workspace|brand|spark))?[.!]?$/i.test(clean)){
+      setSetupDismissed(false);setSetupFlowOpen(true);addChatMessage({sender:"spark",text:"Let's set up your Spark together, one step at a time. You can pause anytime and pick up where you left off.",timestamp:new Date()});return true;
     }
+    if(needsConsent){addChatMessage({sender:"spark",text:"Before we use production tools, please review the agreements. Workspace, character and voice setup can wait.",timestamp:new Date()});return true;}
     if(!setupVisible)return false;
     if(/^(?:skip|skip setup|skip for now|finish setup|done)[.!]?$/i.test(clean)){await finishOptionalSetup();return true;}
     if(/^(?:set up |choose |add )?(?:a |my )?(?:character|cast)[.!]?$/i.test(clean)){if(setupReady)setSetupStudio("character");else setSetupError("Workspace not verified. Please retry.");return true;}
@@ -2501,6 +2505,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                     <button type="button" onClick={()=>executeNaturalLanguageCommand("Finish setup")} disabled={setupSaving||!setupReady} className="px-3 py-2 rounded-lg bg-purple-600 text-white text-xs">Finish setup</button>
                   </div>
                 </> : null}
+              </section>}
+              {showSetupReminder && <section aria-label="Set up your Spark" className="rounded-3xl border border-purple-400/25 bg-purple-500/[0.07] p-4 space-y-3 text-sm">
+                <p className="font-semibold">Set up your Spark</p>
+                <p className="text-muted-foreground leading-relaxed">{SETUP_REMINDER_TEXT}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={setupSaving||isSending} onClick={()=>{setSetupFlowOpen(true);speakInstantReply(SETUP_REMINDER_SPOKEN);}} className="px-4 py-2.5 rounded-full bg-purple-600 text-white font-semibold disabled:opacity-50">Start setup</button>
+                  <button type="button" onClick={()=>setSetupDismissed(true)} className="px-4 py-2.5 rounded-full bg-secondary text-xs">Later</button>
+                </div>
+              </section>}
+              {setupFlowOpen && !auth.isOnboardingComplete && <section aria-label="Spark setup" className="w-full">
+                <BrandGenesisFlow inline mode="first_user"
+                  onCancel={()=>{setSetupFlowOpen(false);addChatMessage({sender:"spark",text:"Paused — your setup is saved where you left off. Tap Start setup whenever you're ready and we'll continue from there.",timestamp:new Date()});}}
+                  onComplete={async()=>{setSetupFlowOpen(false);setLegalAccepted(true);setSetupVisible(false);try{if(setupBrandId)await auth.markOnboardingComplete(setupBrandId,true);}catch{setSetupError("Setup saved, but completion could not be verified. Tap Start setup to resume and finish.");}await auth.refreshBrands();void sparkState.refreshWorkspace();const done="Your Spark is set up. Now tell me what we're making first, and I'll run it for you.";addChatMessage({sender:"spark",text:done,timestamp:new Date()});speakInstantReply(done);}} />
               </section>}
               <div ref={messagesEndRef} />
             </div>

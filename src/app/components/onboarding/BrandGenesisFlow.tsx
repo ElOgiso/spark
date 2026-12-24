@@ -119,6 +119,9 @@ export interface BrandGenesisFlowProps {
   onDraftChange?: (data: BrandGenesisData) => void;
   mode?: "first_user" | "additional_workspace";
   onCancel?: () => void;
+  /** Render inside the chat as one inline card, one step at a time,
+   * instead of taking over the whole screen. Same flow, voice and steps. */
+  inline?: boolean;
 }
 
 
@@ -2143,7 +2146,7 @@ const LEGAL_SCREENS = [
   },
 ];
 
-export function LegalFlow({ onComplete, onDecline }: { onComplete: () => void; onDecline?: () => void }) {
+export function LegalFlow({ onComplete, onDecline, inline = false }: { onComplete: () => void; onDecline?: () => void; inline?: boolean }) {
   const [step, setStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -2160,7 +2163,7 @@ export function LegalFlow({ onComplete, onDecline }: { onComplete: () => void; o
 
   if (isSubmitting) {
     return (
-      <div className="h-screen w-screen bg-[#0B0F17] flex items-center justify-center text-center p-6 select-none relative overflow-hidden z-50">
+      <div className={(inline ? "h-full w-full min-h-[420px] " : "h-screen w-screen ") + "bg-[#0B0F17] flex items-center justify-center text-center p-6 select-none relative overflow-hidden z-50"}>
         <div className="animate-in fade-in duration-300 flex flex-col items-center gap-4">
           <MainLogoAnimated size={96} />
           <p className="text-[11px] font-medium tracking-widest text-purple-300/60 uppercase pt-2 animate-pulse">
@@ -2173,11 +2176,11 @@ export function LegalFlow({ onComplete, onDecline }: { onComplete: () => void; o
 
   return (
     <div
-      className="fixed inset-0 flex flex-col overflow-hidden"
+      className={inline ? "relative flex h-full min-h-[520px] max-h-[72dvh] flex-col overflow-hidden rounded-3xl" : "fixed inset-0 flex flex-col overflow-hidden"}
       style={{
         background: "#0B0F17",
-        paddingTop: "env(safe-area-inset-top,0px)",
-        paddingBottom: "env(safe-area-inset-bottom,0px)",
+        paddingTop: inline ? undefined : "env(safe-area-inset-top,0px)",
+        paddingBottom: inline ? undefined : "env(safe-area-inset-bottom,0px)",
       }}
     >
       <AmbientOrbs />
@@ -2292,6 +2295,7 @@ export function BrandGenesisFlow({
   onDraftChange,
   mode = "first_user",
   onCancel,
+  inline = false,
 }: BrandGenesisFlowProps) {
   const auth = useAuth();
   const { initializeBrandGenesis, aiSettings } = useSpark();
@@ -3009,12 +3013,12 @@ export function BrandGenesisFlow({
   };
 
 
-  if (legalMode) return <LegalFlow onComplete={handleFinalCompletion} />;
+  if (legalMode) return <LegalFlow inline={inline} onComplete={handleFinalCompletion} />;
 
   return (
     <>
       <style>{STYLES}</style>
-      <div className="fixed inset-0 flex flex-col items-center justify-center overflow-hidden" style={{ background: "#0B0F17", paddingTop: "env(safe-area-inset-top,0px)", paddingBottom: "env(safe-area-inset-bottom,0px)" }}>
+      <div className={inline ? "relative flex h-[min(72dvh,760px)] min-h-[520px] w-full flex-col items-center justify-center overflow-hidden rounded-3xl border border-purple-400/20" : "fixed inset-0 flex flex-col items-center justify-center overflow-hidden"} style={{ background: "#0B0F17", paddingTop: inline ? undefined : "env(safe-area-inset-top,0px)", paddingBottom: inline ? undefined : "env(safe-area-inset-bottom,0px)" }}>
         <AmbientOrbs />
         {saveError && <p role="alert" className="relative z-20 text-sm text-amber-200 px-5 py-3">{saveError} Your conversation is still here.</p>}
         {frame === 0 ? <div className="relative z-10 w-full max-w-lg h-full"><FrameEntry onBegin={() => go(8)} isMuted={voiceMuted} onToggleMute={() => onboardDirectorVoiceService.toggleMute()} isSpeaking={voiceSpeaking} mode={mode} onCancel={onCancel} /></div> :
