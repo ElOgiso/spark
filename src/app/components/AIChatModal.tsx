@@ -86,6 +86,7 @@ import { recordChatTiming } from "../services/chat/chatTiming";
 import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
 import { chatTurnFailure } from "../services/chat/chatTurnFailure";
 import { invalidateVoiceFallbackToken, isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
+import { shouldSilenceVoiceOnSessionDelete, shouldSilenceVoiceOnSessionSwitch } from "../services/chat/sessionVoiceScope";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -783,6 +784,20 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
     disconnect();
     // Stop means stop: pending fallback synthesis must not start
     // speaking once the user is back in chat.
+    voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
+    stopSpeaking();
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
+  };
+
+  // Voice belongs to the conversation it was spoken in: leaving that
+  // conversation (switch, new chat, deleting it, switching workspace)
+  // silences queued sentences, pending fallback synthesis and playing
+  // audio, so a previous reply never speaks over the next conversation.
+  const silenceVoiceForScopeChange = () => {
+    voiceQueueRef.current?.cancel();
     voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
     stopSpeaking();
     if (activeAudioRef.current) {
@@ -1596,6 +1611,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       <div
         key={s.id}
         onClick={() => {
+          if (shouldSilenceVoiceOnSessionSwitch(activeSessionId, s.id)) silenceVoiceForScopeChange();
           switchSession(s.id);
           setIsMobileDrawerOpen(false);
         }}
@@ -1686,6 +1702,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => {
+                        if (shouldSilenceVoiceOnSessionDelete(activeSessionId, s.id)) silenceVoiceForScopeChange();
                         deleteSession(s.id);
                         setConfirmDeleteSessionId(null);
                         setActiveMenuSessionId(null);
@@ -1725,6 +1742,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       <button
         onClick={() => {
           if(v16Root&&(needsConsent||!setupReady))return;
+          silenceVoiceForScopeChange();
           startNewSession();
           setIsMobileDrawerOpen(false);
         }}
@@ -1823,11 +1841,11 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           groups={[{label:"Today",sessions:grouped.today},{label:"Yesterday",sessions:grouped.yesterday},{label:"This Week",sessions:grouped.thisWeek},{label:"Older",sessions:grouped.older}].map(g=>({...g,sessions:g.sessions.filter(s=>s.userId===setupOwner&&s.brandId===setupBrandId)}))}
           activeSessionId={activeSessionId} query={searchQuery} onQuery={setSearchQuery} onClose={()=>setIsMobileDrawerOpen(false)}
           blocked={needsConsent||!setupReady} historyUnavailable={sparkState.conversationHistoryStatus==="unavailable"}
-          onNewSession={()=>{if(!needsConsent&&setupReady){startNewSession();setIsMobileDrawerOpen(false);}}}
-          onSwitchSession={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner)){switchSession(id);setIsMobileDrawerOpen(false);}}}
+          onNewSession={()=>{if(!needsConsent&&setupReady){silenceVoiceForScopeChange();startNewSession();setIsMobileDrawerOpen(false);}}}
+          onSwitchSession={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner)){if(shouldSilenceVoiceOnSessionSwitch(activeSessionId,id))silenceVoiceForScopeChange();switchSession(id);setIsMobileDrawerOpen(false);}}}
           onRename={(id,title)=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner))renameSession(id,title);}}
-          onDelete={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner))deleteSession(id);}}
-          onSwitchProject={id=>{if(!needsConsent&&setupReady&&museOwnedProjects.some(b=>b.id===id)&&id!==setupBrandId){setIsMobileDrawerOpen(false);void auth.switchBrand(id);}}}
+          onDelete={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner)){if(shouldSilenceVoiceOnSessionDelete(activeSessionId,id))silenceVoiceForScopeChange();deleteSession(id);}}}
+          onSwitchProject={id=>{if(!needsConsent&&setupReady&&museOwnedProjects.some(b=>b.id===id)&&id!==setupBrandId){silenceVoiceForScopeChange();setIsMobileDrawerOpen(false);void auth.switchBrand(id);}}}
           onNewProject={()=>{if(!needsConsent&&setupReady){handleCloseModal();auth.openCreateWorkspaceModal();}}}
           onOpenSettings={()=>openMuseSettings("home")} onOpenLibrary={()=>v16Root?navV16("/studio"):openMuseSettings("library")} onOpenMemory={()=>openMuseSettings("library")}
           onOpenAccount={()=>openMuseSettings("account")} creditBalance={auth.profile?.id===setupOwner?auth.profile?.credit_balance:null} onOpenCredits={()=>{setIsMobileDrawerOpen(false);void executeNaturalLanguageCommand("Show my credits");}} profileName={auth.profile?.display_name||auth.currentUser?.email?.split("@")[0]||"Creator"}/>
