@@ -78,7 +78,11 @@ export function saveSourceMemory(
   }
 }
 
-const URL_RE = /https?:\/\/[^\s<>"')\]]+/i;
+// Full URLs, plus the scheme-less forms people actually paste:
+// www.youtube.com/watch?v=…, youtube.com/@channel, youtu.be/…,
+// tiktok.com/…, instagram.com/… (normalised to https before saving).
+const URL_RE =
+  /(?:https?:\/\/[^\s<>"')\]]+|(?:www\.|(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com)\/)[^\s<>"')\]]+)/i;
 const REMEMBER_RE =
   /\b(remember|learn from|study|save|add|keep)\b[^.?!]*\b(this|it|source|link|video|channel|page)?\b/i;
 const ANALYSE_RE = /\b(analyse|analyze|watch|break down|review)\b/i;
@@ -264,14 +268,28 @@ export function handleSourceChatMessage(
   // Every link in the message is saved, not just the first; duplicates
   // (already saved, or repeated in this message) collapse to one item.
   const urlMatches = [...text.matchAll(new RegExp(URL_RE.source, "gi"))].map((m) =>
-    m[0].replace(/[.,;]+$/, ""),
+    m[0]
+      .replace(/[.,;!?]+$/, "")
+      .replace(/^www\./i, "https://www.")
+      .replace(/^(youtube\.com|youtu\.be|tiktok\.com|instagram\.com)\//i, "https://$1/"),
   );
   if (urlMatches.length) {
-    const rest = text
-      .replace(new RegExp(URL_RE.source, "gi"), "")
-      .replace(/[\s,;•·\-–—]+/g, "")
-      .trim();
-    const explicit = REMEMBER_RE.test(text) || ANALYSE_RE.test(text);
+    // What is left once the links and list/wrapper punctuation are gone:
+    // a numbered or bulleted list of links, <url>, (url) and a message
+    // that is one Markdown link are all bare pastes, not instructions.
+    const singleMarkdownLink = /^\[[^\]]*\]\(\s*\S+\s*\)$/.test(text);
+    const rest = singleMarkdownLink
+      ? ""
+      : text
+          .replace(new RegExp(URL_RE.source, "gi"), "")
+          .replace(/(^|\s)\d{1,3}[.)](?=\s|$)/g, "$1")
+          .replace(/[\s,;•·\-–—<>()[\]]+/g, "")
+          .trim();
+    // Intent words count only outside the links themselves: the "watch"
+    // in youtube.com/watch?v=… must not turn "make one like this" into
+    // an analyse-and-save ask.
+    const wordsOnly = text.replace(new RegExp(URL_RE.source, "gi"), " ");
+    const explicit = REMEMBER_RE.test(wordsOnly) || ANALYSE_RE.test(wordsOnly);
     if (rest && !explicit) return null; // production request with a link: normal flow
     const MAX_LINKS_PER_MESSAGE = 10;
     const considered = urlMatches.slice(0, MAX_LINKS_PER_MESSAGE);

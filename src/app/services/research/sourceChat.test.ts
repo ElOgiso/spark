@@ -69,6 +69,26 @@ describe("sourceChat", () => {
     assert.equal(loadSourceMemory(storage).length, 10);
   });
 
+  it("saves bare links pasted without a scheme, in a list, or wrapped", () => {
+    const storage = fakeStorage();
+    const schemeLess = handleSourceChatMessage("www.youtube.com/watch?v=dQw4w9WgXcQ", "proj1", storage);
+    assert.match(schemeLess?.text ?? "", /Saved that YouTube video/);
+    // Same video with a scheme dedupes against the scheme-less save.
+    const again = handleSourceChatMessage("https://youtu.be/dQw4w9WgXcQ", "proj1", storage);
+    assert.match(again?.text ?? "", /already saved/);
+    const list = handleSourceChatMessage(
+      "1. https://example.com/hook-guide\n2) <https://example.com/pacing>",
+      "proj1",
+      storage,
+    );
+    assert.match(list?.text ?? "", /Saved 2 sources/);
+    const markdown = handleSourceChatMessage("[Hook guide](https://example.com/hooks)", "proj1", storage);
+    assert.match(markdown?.text ?? "", /Saved that web link/);
+    const items = loadSourceMemory(storage);
+    assert.equal(items.length, 4);
+    assert.ok(items.every((i) => i.status === "pending" && /^https:\/\//.test(i.url ?? "")));
+  });
+
   it("never hijacks a production request that contains a link", () => {
     const storage = fakeStorage();
     const reply = handleSourceChatMessage(
@@ -77,6 +97,10 @@ describe("sourceChat", () => {
       storage,
     );
     assert.equal(reply, null);
+    assert.equal(
+      handleSourceChatMessage("Make a short like www.youtube.com/watch?v=dQw4w9WgXcQ", "proj1", storage),
+      null,
+    );
     assert.equal(loadSourceMemory(storage).length, 0);
   });
 
