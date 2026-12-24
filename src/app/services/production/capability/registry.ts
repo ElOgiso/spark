@@ -120,6 +120,8 @@ export function listProviderModelCandidates(options?: {
   for (const profile of listCapabilityProfiles()) {
     if (profile.providerId === "spark_gpu" && !gpuExplicit) continue;
     if (profile.providerId === "muse" && !museExplicit) continue;
+    // Muse image opt-in enables only the image model, never other Muse models.
+    if (profile.providerId === "muse" && profile.modelId !== "muse-image-2.0") continue;
     if (options?.providerIds?.length && !options.providerIds.includes(profile.providerId)) {
       continue;
     }

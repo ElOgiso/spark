@@ -13,6 +13,14 @@ export interface AIExecutionOptions {
   maxTokens?: number;
   onThinking?: (thinking: ThinkingState) => void;
   onChunk?: (chunkText: string) => void;
+  /** Caller-owned abort (chat timeouts). Honoured by chat-path fetches. */
+  signal?: AbortSignal;
+  /**
+   * Interactive Super Spark chat only: lean failover, low reasoning effort
+   * and a bounded reply length. Never set for production/executive text,
+   * which shares the Chat capability and must keep full budgets.
+   */
+  chatFastPath?: boolean;
   customApiKeys?: Record<string, string>;
   frames?: string[];
   referenceImageUrl?: string;
@@ -68,6 +76,55 @@ async function urlToDataUri(url: string): Promise<string> {
   } catch {
     return url;
   }
+}
+
+/**
+ * Read an OpenAI-compatible chat completion, streaming when the provider
+ * returns SSE. onChunk receives the accumulated text so far (the chat UI
+ * replaces the bubble text per chunk). Non-SSE JSON replies keep working.
+ */
+export async function readChatCompletion(
+  res: Response,
+  onChunk?: (chunkText: string) => void,
+): Promise<string> {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("text/event-stream") || !res.body) {
+    const data = await res.json();
+    const text = data.choices?.[0]?.message?.content || "";
+    if (text) onChunk?.(text);
+    return text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let accumulated = "";
+  const handleLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    try {
+      const parsed = JSON.parse(data);
+      const delta = parsed.choices?.[0]?.delta?.content;
+      if (typeof delta === "string" && delta) {
+        accumulated += delta;
+        onChunk?.(accumulated);
+      }
+    } catch {
+      // Ignore keep-alive / partial frames; final text is what accumulated.
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    lines.forEach(handleLine);
+  }
+  buffer += decoder.decode();
+  if (buffer) handleLine(buffer);
+  return accumulated;
 }
 
 /**
@@ -986,6 +1043,29 @@ export class AIProviderOrchestrator {
         }
         messages.push({ role: "user", content: userContent });
 
+        // Interactive chat: low reasoning effort + bounded reply so the
+        // first token and first spoken sentence arrive quickly. Reasoning
+        // effort is only sent to models that accept it (gpt-5 / o-series);
+        // the user-selected model itself is never overridden.
+        const chatPayload = (model: string) => ({
+          model,
+          messages,
+          temperature: 0.7,
+          stream: Boolean(options.onChunk),
+          ...(options.chatFastPath
+            ? {
+                max_completion_tokens: options.maxTokens ?? 800,
+                ...(/^(gpt-5|o[134])/.test(model) ? { reasoning_effort: "low" } : {}),
+              }
+            : {}),
+        });
+        // Once partial text has been shown/spoken, never restart the reply
+        // on another route: fail instead of duplicating or replacing it.
+        let sawChunk = false;
+        const onChunk = options.onChunk
+          ? (chunk: string) => { if (chunk) sawChunk = true; options.onChunk!(chunk); }
+          : undefined;
+
         if (apiKey) {
           try {
             const res = await runtimeFetch("https://api.openai.com/v1/chat/completions", {
@@ -994,19 +1074,13 @@ export class AIProviderOrchestrator {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
               },
-              body: JSON.stringify({
-                model: chatModel,
-                messages,
-                temperature: 0.7,
-              }),
+              body: JSON.stringify(chatPayload(chatModel)),
+              signal: options.signal,
             });
 
             if (res.ok) {
-              const data = await res.json();
-              const text = data.choices?.[0]?.message?.content || "";
-              if (options.onChunk) options.onChunk(text);
-              return text;
-            } else if (chatModel !== "gpt-4o") {
+              return await readChatCompletion(res, onChunk);
+            } else if (chatModel !== "gpt-4o" && !sawChunk) {
               // Failover to gpt-4o if newly aliased model returns 404 on legacy key
               const failoverRes = await runtimeFetch("https://api.openai.com/v1/chat/completions", {
                 method: "POST",
@@ -1014,35 +1088,30 @@ export class AIProviderOrchestrator {
                   "Content-Type": "application/json",
                   Authorization: `Bearer ${apiKey}`,
                 },
-                body: JSON.stringify({
-                  model: "gpt-4o",
-                  messages,
-                  temperature: 0.7,
-                }),
+                body: JSON.stringify(chatPayload("gpt-4o")),
+                signal: options.signal,
               }).catch(() => null);
 
               if (failoverRes && failoverRes.ok) {
-                const fData = await failoverRes.json();
-                const text = fData.choices?.[0]?.message?.content || "";
-                if (options.onChunk) options.onChunk(text);
-                return text;
+                return await readChatCompletion(failoverRes, onChunk);
               }
             }
           } catch (err) {
+            if (sawChunk || options.signal?.aborted) throw err;
             console.warn("[OpenAI Provider] Direct client execution notice, falling back to server proxy:", err);
           }
         }
 
-        // Server Proxy Fallback via /api/runtime/execute
-
+        // Server Proxy Fallback via /api/runtime/execute (SSE passes through)
         const proxyRes = await runtimeFetch("/api/runtime/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             provider: "openai",
             endpoint: "https://api.openai.com/v1/chat/completions",
-            payload: { model: chatModel, messages, temperature: 0.7 },
+            payload: chatPayload(chatModel),
           }),
+          signal: options.signal,
         });
 
         if (!proxyRes.ok) {
@@ -1050,10 +1119,7 @@ export class AIProviderOrchestrator {
           throw new Error(errData.error || `OpenAI proxy failed (${proxyRes.status})`);
         }
 
-        const data = await proxyRes.json();
-        const text = data.choices?.[0]?.message?.content || "";
-        if (options.onChunk) options.onChunk(text);
-        return text;
+        return await readChatCompletion(proxyRes, onChunk);
       },
     });
 
@@ -1713,10 +1779,22 @@ export class AIProviderOrchestrator {
       });
     }
 
-    // Execute with automatic retry & seamless failover across candidate providers
+    // Execute with automatic retry & seamless failover across candidate providers.
+    // Interactive chat (chatFastPath) tries at most 2 providers once each so a
+    // slow/dead provider cannot multiply latency; every other capability —
+    // including production text on the Chat capability — keeps full budgets.
     let lastError: Error | null = null;
-    const maxCandidates = capability === "Image Generation" ? 3 : Math.min(candidates.length, 4);
+    const leanChat = options.chatFastPath === true && capability === "Chat";
+    const maxCandidates = leanChat
+      ? Math.min(candidates.length, 2)
+      : capability === "Image Generation" ? 3 : Math.min(candidates.length, 4);
     const candidatesToTry = candidates.slice(0, maxCandidates);
+    const maxAttempts = leanChat ? 1 : 2;
+    // Partial streamed text must never be restarted on another provider.
+    let sawChunk = false;
+    const executeOptions: AIExecutionOptions = options.onChunk
+      ? { ...options, onChunk: (chunk) => { if (chunk) sawChunk = true; options.onChunk!(chunk); } }
+      : options;
 
     if (options.referenceImageUrl || options.referenceImageUrls?.length) {
       const refCount = options.referenceImageUrls?.length || (options.referenceImageUrl ? 1 : 0);
@@ -1735,8 +1813,9 @@ export class AIProviderOrchestrator {
         });
       }
 
-      // Try execution with 1 retry on transient error
-      for (let attempt = 1; attempt <= 2; attempt++) {
+      // Try execution with 1 retry on transient error (chat fast path: none)
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (options.signal?.aborted) throw lastError || new Error("Chat request timed out.");
         try {
           if (options.onThinking && attempt === 1) {
             options.onThinking({
@@ -1746,7 +1825,7 @@ export class AIProviderOrchestrator {
             });
           }
 
-          const result = await provider.execute(options);
+          const result = await provider.execute(executeOptions);
           const latencyMs = Date.now() - startTime;
 
           // Record healthy stats and last used provider for provider-native TTS
@@ -1765,8 +1844,11 @@ export class AIProviderOrchestrator {
         } catch (err: any) {
           lastError = err;
           console.warn(`[AIProviderOrchestrator] Attempt ${attempt} failed on ${provider.name}:`, err.message);
+          // Aborted (chat timeout) or partial text already shown: stop here
+          // rather than restarting the reply on a retry/next provider.
+          if (options.signal?.aborted || sawChunk) throw err;
 
-          if (attempt === 1) {
+          if (attempt < maxAttempts) {
             // Wait 200ms before single retry
             await new Promise((r) => setTimeout(r, 200));
           }

@@ -19,7 +19,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!(await requireRuntimeUser(req, res))) return;
 
   try {
-    const { provider, endpoint, payload, method = 'POST' } = req.body;
+    const { provider, endpoint, method = 'POST' } = req.body;
+    // streamAudio is a Spark proxy flag, never a provider field: strip it
+    // from the forwarded payload so providers never see an unknown key.
+    const streamAudio = req.body.streamAudio === true || req.body.payload?.streamAudio === true;
+    const payload = req.body.payload && typeof req.body.payload === 'object'
+      ? { ...req.body.payload }
+      : req.body.payload;
+    if (payload && typeof payload === 'object') delete payload.streamAudio;
 
     const keys = {
       openai: process.env.OPENAI_API_KEY || process.env.OPEN_AI_KEY || process.env.VITE_OPENAI_API_KEY,
@@ -163,6 +170,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const contentType = response.headers.get('content-type') || '';
+    // Chat streaming: pass provider SSE through untouched so the first token
+    // reaches the browser immediately instead of after the full reply.
+    // Sentence TTS (streamAudio) likewise streams chunked audio instead of
+    // buffering the whole file into base64 JSON (+33% bytes). Non-stream
+    // callers keep the JSON/base64 paths below byte-for-byte.
+    const streamThrough =
+      (payload?.stream === true && contentType.includes('text/event-stream')) ||
+      (streamAudio && contentType.includes('audio/'));
+    if (streamThrough && response.body) {
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) res.write(Buffer.from(value));
+        }
+      } finally {
+        reader.releaseLock();
+        res.end();
+      }
+      return;
+    }
     if (contentType.includes('audio/') || contentType.includes('application/octet-stream') || targetUrl.includes('/audio/speech')) {
       const buffer = await response.arrayBuffer();
       const base64 = Buffer.from(buffer).toString('base64');

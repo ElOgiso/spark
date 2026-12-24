@@ -78,6 +78,8 @@ import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
 import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
 import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
+import { SentenceExtractor, VoiceQueue, splitSentences } from "../services/chat/voiceQueue";
+import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
 const V16_SETUP_OPTIONS = [
@@ -412,31 +414,76 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     }
   });
   const isMuted = !readRepliesAloud;
+  // Mute is read at play time through this ref, never captured at send time,
+  // so muting during synthesis/playback always wins.
+  const mutedRef = useRef(isMuted);
+  mutedRef.current = isMuted;
+  const voiceQueueRef = useRef<VoiceQueue | null>(null);
+  const chatTimingRef = useRef<{ send: number; firstChunk?: number; firstSentence?: number; ttsRequest?: number; firstAudio?: number } | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+
+  const getVoiceQueue = () => {
+    if (!voiceQueueRef.current) {
+      voiceQueueRef.current = new VoiceQueue({
+        isMuted: () => mutedRef.current,
+        synthesize: async (sentence, signal) => {
+          const { generateSuperSparkVoice } = await import("../services/geminiService");
+          return generateSuperSparkVoice(sentence, undefined, { superSparkChat: true, signal });
+        },
+        onFirstAudio: () => {
+          const timing = chatTimingRef.current;
+          if (timing && timing.firstAudio === undefined) {
+            timing.firstAudio = performance.now();
+            console.debug("[SparkTiming]", {
+              ttftMs: timing.firstChunk !== undefined ? Math.round(timing.firstChunk - timing.send) : undefined,
+              firstAudioMs: Math.round(timing.firstAudio - timing.send),
+              textVoiceGapMs: timing.firstChunk !== undefined ? Math.round(timing.firstAudio - timing.firstChunk) : undefined,
+            });
+          }
+        },
+      });
+    }
+    return voiceQueueRef.current;
+  };
+
+  // Warm on the send gesture: unlock audio and wake the runtime function
+  // while the model thinks. Nothing paid is prefetched.
+  const warmChatTurn = () => {
+    try {
+      const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+      if (Ctx) {
+        audioContextRef.current = audioContextRef.current || new Ctx();
+        void audioContextRef.current.resume().catch(() => {});
+      }
+    } catch {}
+    void runtimeFetch("/api/runtime/chat").catch(() => {});
+  };
 
   const [isVoiceModeOpen, setIsVoiceModeOpen] = useState(false);
 
-  const handleToggleReadRepliesAloud = () => {
-    const next = !readRepliesAloud;
+  // Single mute path for header, voice footer and settings overlay.
+  // Unmuting speaks the next reply only — no re-synthesis of the last one.
+  const setReadAloud = (next: boolean) => {
     setReadRepliesAloud(next);
+    mutedRef.current = !next;
     if (typeof localStorage !== "undefined") {
       try {
         localStorage.setItem("spark_read_replies_aloud", String(next));
       } catch {}
     }
     if (!next) {
+      voiceQueueRef.current?.cancel();
       stopSpeaking();
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
         activeAudioRef.current = null;
       }
     } else {
-      // User gesture unlocks iOS audio: immediately speak latest Super Spark message
-      const lastSparkMessage = [...messages].reverse().find((m) => m.sender === "spark");
-      if (lastSparkMessage && lastSparkMessage.text) {
-        void speakText(lastSparkMessage.text, false);
-      }
+      warmChatTurn();
     }
   };
+
+  const handleToggleReadRepliesAloud = () => setReadAloud(!readRepliesAloud);
 
   // Phase 19C: Session History UI States (Default Closed)
   const [isSidebarOpen, setIsSidebarOpen] = useState(v16Root);
@@ -631,6 +678,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
       if (isRecording) {
         disconnect();
       }
+      voiceQueueRef.current?.cancel();
       stopSpeaking();
     }
   }, [isOpen]);
@@ -781,6 +829,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if (sendingRef.current || !commandText.trim() || sparkState.conversationHistoryStatus === "loading" || (!activeSessionId && sparkState.conversationHistoryStatus==="unavailable")) return;
     sendingRef.current = true;
     setIsSending(true);
+    voiceQueueRef.current?.cancel();
+    chatTimingRef.current = { send: performance.now() };
+    warmChatTurn();
     followLatestRef.current = true;
     setReplyAnnouncement("");
     const requestScope = chatHistoryKey;
@@ -834,9 +885,27 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // or stages: status comes from real typed action results/live checkpoints.
     addChatMessage({id:sparkMessageId,sender:"spark",text:"Thinking…",timestamp:new Date(),isStreaming:true});
 
+    // Sentence voice: complete sentences are synthesised and played while
+    // the rest of the reply is still streaming, instead of waiting for the
+    // full text + full-reply TTS. Mute is checked live via mutedRef.
+    const sentenceExtractor = new SentenceExtractor();
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
-      if (turnScopeRef.current === requestScope) updateChatMessage(sparkMessageId, chunk, true);
+      if (turnScopeRef.current !== requestScope) return;
+      updateChatMessage(sparkMessageId, chunk, true);
+      const timing = chatTimingRef.current;
+      if (timing && timing.firstChunk === undefined && chunk && chunk !== "Thinking…") {
+        timing.firstChunk = performance.now();
+      }
+      if (!mutedRef.current && chunk) {
+        for (const sentence of sentenceExtractor.push(chunk)) {
+          if (timing && timing.firstSentence === undefined) {
+            timing.firstSentence = performance.now();
+            timing.ttsRequest = timing.firstSentence;
+          }
+          getVoiceQueue().enqueue(sentence);
+        }
+      }
     }).then(async (res: any) => {
       if (turnScopeRef.current !== requestScope) return;
       const finalText = (typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.";
@@ -847,7 +916,29 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       // Final text is complete; optional voice must not delay the visible reply.
       updateChatMessage(sparkMessageId, finalText, false, media || undefined);
       setReplyAnnouncement(finalText);
-      if (!audioUrl && finalText && !isMuted) {
+      const timing = chatTimingRef.current;
+      if (timing) {
+        console.debug("[SparkTiming]", {
+          ttftMs: timing.firstChunk !== undefined ? Math.round(timing.firstChunk - timing.send) : undefined,
+          firstSentenceMs: timing.firstSentence !== undefined ? Math.round(timing.firstSentence - timing.send) : undefined,
+          firstAudioMs: timing.firstAudio !== undefined ? Math.round(timing.firstAudio - timing.send) : undefined,
+          totalMs: Math.round(performance.now() - timing.send),
+          provider: providerId || undefined,
+        });
+      }
+      // Reconcile streamed sentence voice with the checked final text. If
+      // the final text replaced what was already spoken, stop the queue and
+      // do not speak the replacement over it.
+      let voiceHandled = sentenceExtractor.emitted.length > 0;
+      if (voiceHandled && !sentenceExtractor.matchesFinal(finalText)) {
+        voiceQueueRef.current?.cancel();
+      } else if (!mutedRef.current && finalText && sentenceExtractor.matchesFinal(finalText)) {
+        for (const sentence of sentenceExtractor.flush(finalText).flatMap((tail) => splitSentences(tail))) {
+          voiceHandled = true;
+          getVoiceQueue().enqueue(sentence);
+        }
+      }
+      if (!voiceHandled && !audioUrl && finalText && !mutedRef.current) {
         try {
           const { generateSuperSparkVoice } = await import("../services/geminiService");
           audioUrl = await generateSuperSparkVoice(finalText, providerId, { superSparkChat: true });
@@ -873,7 +964,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       }));
 
       // Play provider-native female executive voice audio immediately
-      if (audioUrl && !isMuted && typeof window !== "undefined") {
+      if (!voiceHandled && audioUrl && !mutedRef.current && typeof window !== "undefined") {
         try {
           stopSpeaking();
           if (activeAudioRef.current) {
@@ -884,7 +975,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           activeAudioRef.current = audio;
           await audio.play().catch(async (playErr) => {
             console.log("[AIChatModal] Primary audio playback notice:", playErr?.message || playErr);
-            if (!v16Root && !isMuted && providerId === "gemini") {
+            if (!v16Root && !mutedRef.current && providerId === "gemini") {
               try {
                 const { generateSuperSparkVoice } = await import("../services/geminiService");
                 const fallbackUrl = await generateSuperSparkVoice(finalText, "openai", { superSparkChat: true });
@@ -899,8 +990,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         } catch (audioErr) {
           console.warn("[AIChatModal] Audio playback notice:", audioErr);
         }
-      } else if (!isMuted) {
-        void speakText(finalText, isMuted, providerId);
+      } else if (!voiceHandled && !mutedRef.current) {
+        void speakText(finalText, mutedRef.current, providerId);
       }
     }).catch((err:any)=>{
       if (turnScopeRef.current === requestScope) {
@@ -2178,7 +2269,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             onDraftPrompt={prompt=>{setMuseSettings(null);setInputText(prompt);}} onExitChat={handleCloseModal}
             consentBlocked={needsConsent} brandApproval={auth.brand?.publish_requires_approval}
             historyVerified={sparkState.conversationHistoryStatus==="ready"} readRepliesAloud={readRepliesAloud}
-            onReadRepliesAloudChange={enabled=>{if(needsConsent)return;setReadRepliesAloud(enabled);try{localStorage.setItem("spark_read_replies_aloud",String(enabled));}catch{}if(!enabled)stopSpeaking();}}/>}
+            onReadRepliesAloudChange={enabled=>{if(needsConsent)return;setReadAloud(enabled);}}/>}
         </div>
         {legalOpen && <div className="fixed inset-0 z-[120]"><LegalFlow onComplete={()=>void setupConsent()} onDecline={()=>void auth.signOut()}/></div>}
         {setupStudio==="character" && !needsConsent && <CharacterStudioModal isOpen onClose={()=>setSetupStudio(null)}/>}

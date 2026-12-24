@@ -1,0 +1,143 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SentenceExtractor, VoiceQueue, splitSentences, type VoiceAudioLike } from "./voiceQueue";
+
+test("splitSentences keeps abbreviations and decimals together", () => {
+  assert.deepEqual(
+    splitSentences("Dr. Smith paid 3.5 credits for it. That worked well! Ready?"),
+    ["Dr. Smith paid 3.5 credits for it.", "That worked well!", "Ready?"],
+  );
+  assert.deepEqual(splitSentences("One short reply"), ["One short reply"]);
+  assert.deepEqual(splitSentences(""), []);
+});
+
+test("incremental extraction equals whole-text split", () => {
+  const full = "First sentence is here now. Second one follows after it! And a trailing fragment";
+  const extractor = new SentenceExtractor();
+  const emitted: string[] = [];
+  for (let i = 4; i <= full.length; i += 4) emitted.push(...extractor.push(full.slice(0, i)));
+  emitted.push(...extractor.flush(full));
+  assert.deepEqual(emitted, splitSentences(full));
+});
+
+test("extractor stops emitting when the reply is replaced", () => {
+  const extractor = new SentenceExtractor();
+  assert.deepEqual(extractor.push("Original first sentence here. More"), ["Original first sentence here."]);
+  assert.deepEqual(extractor.push("Completely different replacement text. More"), []);
+  assert.equal(extractor.matchesFinal("Completely different replacement text."), false);
+  assert.equal(extractor.matchesFinal("Original first sentence here. More text"), true);
+});
+
+function fakeAudioFactory(played: string[]) {
+  const audios: VoiceAudioLike[] = [];
+  return {
+    audios,
+    createAudio: (url: string): VoiceAudioLike => {
+      const audio: VoiceAudioLike = {
+        onended: null,
+        onplaying: null,
+        play: async () => { played.push(url); audio.onplaying?.(); },
+        pause: () => {},
+      };
+      audios.push(audio);
+      return audio;
+    },
+  };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("voice queue plays in order despite out-of-order synthesis", async () => {
+  const played: string[] = [];
+  const { audios, createAudio } = fakeAudioFactory(played);
+  const resolvers = new Map<string, (url: string) => void>();
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    synthesize: (sentence) => new Promise<string>((resolve) => resolvers.set(sentence, resolve)),
+  });
+  queue.enqueue("Sentence one is here.");
+  queue.enqueue("Sentence two is here.");
+  await tick();
+  resolvers.get("Sentence two is here.")!("url-two");
+  await tick();
+  assert.deepEqual(played, []);
+  resolvers.get("Sentence one is here.")!("url-one");
+  await tick();
+  assert.deepEqual(played, ["url-one"]);
+  audios[0].onended?.();
+  await tick();
+  assert.deepEqual(played, ["url-one", "url-two"]);
+});
+
+test("cancel aborts in-flight synthesis and stops playback", async () => {
+  const played: string[] = [];
+  const { createAudio } = fakeAudioFactory(played);
+  let aborted = false;
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    synthesize: (_sentence, signal) => new Promise<string | null>((resolve) => {
+      signal.addEventListener("abort", () => { aborted = true; resolve(null); });
+    }),
+  });
+  queue.enqueue("A sentence that will be cancelled.");
+  await tick();
+  queue.cancel();
+  await tick();
+  assert.equal(aborted, true);
+  assert.deepEqual(played, []);
+  assert.equal(queue.active, false);
+});
+
+test("mute at play time produces no playback", async () => {
+  const played: string[] = [];
+  const { createAudio } = fakeAudioFactory(played);
+  let muted = false;
+  let resolveSynth: (url: string) => void = () => {};
+  const queue = new VoiceQueue({
+    isMuted: () => muted,
+    createAudio,
+    synthesize: () => new Promise<string>((resolve) => { resolveSynth = resolve; }),
+  });
+  queue.enqueue("Generated while unmuted, muted before play.");
+  await tick();
+  muted = true;
+  resolveSynth("url");
+  await tick();
+  assert.deepEqual(played, []);
+});
+
+test("cache hit skips synthesis on repeat", async () => {
+  const played: string[] = [];
+  const { audios, createAudio } = fakeAudioFactory(played);
+  let syntheses = 0;
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    synthesize: async () => { syntheses++; return "url"; },
+  });
+  queue.enqueue("Same greeting every time.");
+  await tick();
+  audios[0].onended?.();
+  await tick();
+  queue.enqueue("Same greeting every time.");
+  await tick();
+  assert.equal(syntheses, 1);
+  assert.deepEqual(played, ["url", "url"]);
+});
+
+test("failed synthesis is skipped, never blocks the queue", async () => {
+  const played: string[] = [];
+  const { createAudio } = fakeAudioFactory(played);
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    synthesize: async (sentence) => (sentence.startsWith("Bad") ? null : "url-good"),
+  });
+  queue.enqueue("Bad sentence fails synthesis.");
+  queue.enqueue("Good sentence still plays.");
+  await tick();
+  await tick();
+  assert.deepEqual(played, ["url-good"]);
+});

@@ -62,10 +62,10 @@ test('read response bypasses live model, gives one coherent chunk',async t=>{
   const reply=await generateSuperSparkResponse('What are you doing now?',[],context(),chunk=>chunks.push(chunk));
   assert.match(reply,/The Choice/);assert.equal(m.mock.calls.length,0);assert.deepEqual(chunks,[reply]);
 });
-test('follow-up and creative proposal go to existing model with sanitized context, no forced confirmation or raw streaming',async t=>{
+test('follow-up and creative proposal go to existing model with sanitized context, no forced confirmation, provisional streaming only',async t=>{
   const m=t.mock.method(ModelRouter,'executeCategoryRequest',async(_category:string,opts:any)=>{
     assert.match(opts.prompt,/The Choice/);assert.match(opts.prompt,/What about that one/);
-    assert.equal(opts.context,undefined);assert.equal(opts.history,undefined);assert.equal(opts.onChunk,undefined);
+    assert.equal(opts.context,undefined);assert.equal(opts.history,undefined);assert.equal(typeof opts.onChunk,'function');
     assert.match(opts.systemInstruction,/Harmless creative discussion may proceed/);
     return 'I would hold on the doorway until the decision reads. Then cut on her first step.';
   });

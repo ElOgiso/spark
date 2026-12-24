@@ -1,0 +1,278 @@
+/**
+ * Sentence-level voice queue for Super Spark chat replies.
+ *
+ * Text streams in as accumulated chunks; complete sentences are synthesised
+ * (max 2 in flight) and played strictly in order, so first audio starts
+ * after the first sentence instead of after the whole reply + whole TTS.
+ * Playback checks mute at play time, and cancel() aborts in-flight
+ * synthesis and stops playback immediately.
+ */
+
+const ABBREVIATIONS = new Set([
+  "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+  "e.g", "i.e", "a.m", "p.m", "u.s", "u.k",
+]);
+
+const MIN_SENTENCE_CHARS = 12;
+
+/**
+ * Find the end index (exclusive) of the first complete sentence in `text`,
+ * or -1 if none is complete yet. A sentence ends at [.!?…] (plus closing
+ * quotes/brackets) followed by whitespace or end-of-text, is at least
+ * MIN_SENTENCE_CHARS long, and is not an abbreviation or decimal point.
+ * When `flush` is true the whole remaining text counts as one sentence.
+ */
+export function firstSentenceEnd(text: string, flush = false): number {
+  if (flush) return text.trim() ? text.length : -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== "." && ch !== "!" && ch !== "?" && ch !== "…") continue;
+    // Decimal point between digits, e.g. 3.5
+    if (ch === "." && /\d/.test(text[i - 1] || "") && /\d/.test(text[i + 1] || "")) continue;
+    // Ellipsis written as "..." — only the last dot can end a sentence.
+    if (ch === "." && text[i + 1] === ".") continue;
+    let end = i + 1;
+    while (end < text.length && "\"'”’)\\]]".includes(text[end])) end++;
+    const next = text[end];
+    if (next !== undefined && !/\s/.test(next)) continue;
+    const candidate = text.slice(0, end).trim();
+    if (candidate.length < MIN_SENTENCE_CHARS) continue;
+    if (ch === ".") {
+      const word = (candidate.match(/([A-Za-z](?:\.[A-Za-z])?|[A-Za-z]+)\.$/)?.[1] || "").toLowerCase();
+      if (ABBREVIATIONS.has(word)) continue;
+      // Single initial, e.g. "J. Smith said …"
+      if (/^[A-Z]$/.test(word)) continue;
+    }
+    return end;
+  }
+  return -1;
+}
+
+/** Split a complete text into sentences (remainder flushed as last item). */
+export function splitSentences(text: string): string[] {
+  const sentences: string[] = [];
+  let rest = text;
+  for (;;) {
+    const end = firstSentenceEnd(rest);
+    if (end === -1) break;
+    const sentence = rest.slice(0, end).trim();
+    if (sentence) sentences.push(sentence);
+    rest = rest.slice(end).replace(/^\s+/, "");
+    if (!rest) return sentences;
+  }
+  const tail = rest.trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
+/**
+ * Incremental extractor fed with accumulated streamed text. Emits each
+ * sentence once, as soon as it completes. If the accumulated text stops
+ * extending what was seen before (a replaced reply), it stops emitting —
+ * the caller decides what to do with the replacement.
+ */
+export class SentenceExtractor {
+  private consumed = 0;
+  private seen = "";
+  readonly emitted: string[] = [];
+
+  push(accumulated: string): string[] {
+    if (!accumulated.startsWith(this.seen.slice(0, this.consumed))) return [];
+    if (accumulated.length > this.seen.length) this.seen = accumulated;
+    const fresh: string[] = [];
+    for (;;) {
+      const rest = this.seen.slice(this.consumed);
+      const end = firstSentenceEnd(rest);
+      if (end === -1) break;
+      const sentence = rest.slice(0, end).trim();
+      this.consumed += end;
+      while (this.consumed < this.seen.length && /\s/.test(this.seen[this.consumed])) this.consumed++;
+      if (sentence) {
+        fresh.push(sentence);
+        this.emitted.push(sentence);
+      }
+    }
+    return fresh;
+  }
+
+  /** Emit whatever remains of the final text as one last sentence. */
+  flush(finalText: string): string[] {
+    if (!finalText.startsWith(this.seen.slice(0, this.consumed))) return [];
+    const tail = finalText.slice(this.consumed).trim();
+    this.consumed = finalText.length;
+    this.seen = finalText;
+    if (!tail) return [];
+    this.emitted.push(tail);
+    return [tail];
+  }
+
+  /** True when `finalText` still contains everything already emitted. */
+  matchesFinal(finalText: string): boolean {
+    return finalText.startsWith(this.seen.slice(0, this.consumed));
+  }
+}
+
+export interface VoiceAudioLike {
+  play(): Promise<void>;
+  pause(): void;
+  onended: (() => void) | null;
+  onplaying?: (() => void) | null;
+}
+
+export interface VoiceQueueOptions {
+  synthesize: (sentence: string, signal: AbortSignal) => Promise<string | null>;
+  /** Read at play time, not enqueue time. */
+  isMuted: () => boolean;
+  createAudio?: (url: string) => VoiceAudioLike;
+  onFirstAudio?: () => void;
+  onSentenceStart?: (sentence: string) => void;
+  maxInFlight?: number;
+  cacheLimit?: number;
+}
+
+interface QueueItem {
+  sentence: string;
+  status: "pending" | "synthesizing" | "ready" | "playing" | "done" | "failed";
+  url: string | null;
+  controller: AbortController | null;
+}
+
+export class VoiceQueue {
+  private items: QueueItem[] = [];
+  private generation = 0;
+  private playing = false;
+  private currentAudio: VoiceAudioLike | null = null;
+  private firstAudioFired = false;
+  private readonly cache = new Map<string, string>();
+  private readonly options: VoiceQueueOptions;
+
+  constructor(options: VoiceQueueOptions) {
+    this.options = options;
+  }
+
+  get active(): boolean {
+    return this.items.some((item) => item.status !== "done" && item.status !== "failed");
+  }
+
+  enqueue(sentence: string): void {
+    const trimmed = sentence.trim();
+    if (!trimmed) return;
+    if (!this.active) this.firstAudioFired = false;
+    this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null });
+    this.pump();
+  }
+
+  /** Stop playback, abort in-flight synthesis, drop everything queued. */
+  cancel(): void {
+    this.generation++;
+    for (const item of this.items) item.controller?.abort();
+    this.items = [];
+    this.playing = false;
+    if (this.currentAudio) {
+      try { this.currentAudio.pause(); } catch { /* already stopped */ }
+      this.currentAudio.onended = null;
+      this.currentAudio = null;
+    }
+  }
+
+  private pump(): void {
+    const maxInFlight = this.options.maxInFlight ?? 2;
+    let inFlight = this.items.filter((item) => item.status === "synthesizing").length;
+    for (const item of this.items) {
+      if (inFlight >= maxInFlight) break;
+      if (item.status !== "pending") continue;
+      const cached = this.cache.get(item.sentence);
+      if (cached) {
+        item.url = cached;
+        item.status = "ready";
+        continue;
+      }
+      item.status = "synthesizing";
+      inFlight++;
+      const generation = this.generation;
+      const controller = new AbortController();
+      item.controller = controller;
+      this.options
+        .synthesize(item.sentence, controller.signal)
+        .then((url) => {
+          if (generation !== this.generation) return;
+          item.controller = null;
+          if (url) {
+            item.url = url;
+            item.status = "ready";
+            this.remember(item.sentence, url);
+          } else {
+            item.status = "failed";
+          }
+        })
+        .catch(() => {
+          if (generation !== this.generation) return;
+          item.controller = null;
+          item.status = "failed";
+        })
+        .finally(() => {
+          if (generation !== this.generation) return;
+          this.pump();
+          this.playNext();
+        });
+    }
+    this.playNext();
+  }
+
+  private remember(sentence: string, url: string): void {
+    const limit = this.options.cacheLimit ?? 50;
+    this.cache.delete(sentence);
+    this.cache.set(sentence, url);
+    while (this.cache.size > limit) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+  }
+
+  private playNext(): void {
+    if (this.playing) return;
+    const head = this.items.find((item) => item.status !== "done" && item.status !== "failed");
+    if (!head || head.status !== "ready" || !head.url) return;
+    if (this.options.isMuted()) {
+      // Muted at play time: drop queued speech, keep text untouched.
+      this.cancel();
+      return;
+    }
+    const generation = this.generation;
+    head.status = "playing";
+    this.playing = true;
+    const createAudio = this.options.createAudio ?? ((url: string) => new Audio(url) as VoiceAudioLike);
+    const audio = createAudio(head.url);
+    this.currentAudio = audio;
+    const advance = () => {
+      if (generation !== this.generation) return;
+      head.status = "done";
+      this.playing = false;
+      if (this.currentAudio === audio) this.currentAudio = null;
+      this.pump();
+    };
+    audio.onended = advance;
+    if ("onplaying" in audio) {
+      audio.onplaying = () => {
+        if (generation !== this.generation) return;
+        this.options.onSentenceStart?.(head.sentence);
+        if (!this.firstAudioFired) {
+          this.firstAudioFired = true;
+          this.options.onFirstAudio?.();
+        }
+      };
+    }
+    audio.play().then(
+      () => {
+        // Some players never fire onplaying; count a resolved play() too.
+        if (generation !== this.generation) return;
+        if (!this.firstAudioFired) {
+          this.firstAudioFired = true;
+          this.options.onFirstAudio?.();
+        }
+      },
+      () => advance(),
+    );
+  }
+}

@@ -83,6 +83,20 @@ export const MUSE_IMAGE_EXPERIMENTAL_PROFILE:MediaCapabilityProfile={
  metadata:{status:"disabled",tags:["experimental","owner-only"]},
 };
 
+export const MUSE_VIDEO_PROFILE:MediaCapabilityProfile={
+ providerId:"muse",modelId:"muse-video-2.0",displayName:"Muse Video 2.0",modalities:["video"],generationModes:["text_to_video","image_to_video"],adapterSupported:false,
+ references:{supportedTypes:["image"],maxReferences:1,supportsMultipleReferences:false,supportsTypedReferences:false,provenance:ADAPTER("Spark video adapter sends one optional image_url")},
+ temporal:{supportsStartFrame:true,supportsEndFrame:false,supportsStartAndEndFrame:false,supportsTailFrame:false,supportsPreviousShotFrame:false,supportsVideoContinuation:false,supportsVideoExtension:false,supportsPreviousVideoAsInput:false,supportsLastFrameContinuation:false,provenance:ADAPTER("Single optional start image only in Spark adapter")},
+ camera:promptCamera(),motion:promptMotion(),
+ output:{duration:{minSeconds:5,maxSeconds:15,supportedValues:[...PROVIDER_VIDEO_CAPABILITIES.muse.allowedDurationsSec]},aspectRatios:["16:9","9:16","1:1"],supportsNativeAudio:true,provenance:DOC(PROVIDER_VIDEO_CAPABILITIES.muse.notes)},
+ audio:{nativeAudioGeneration:true,provenance:DOC("Recorded in Spark provider capabilities; verify on first live generation")},
+ execution:{...baseVideoExecution(false),provenance:ADAPTER("Spark adapter code exists but is not yet verified live; keep out of ordinary candidate set until proven")},
+ controls:{seed:false,negativePrompt:false,provenance:ADAPTER("Prompt, aspect ratio, duration and optional image only")},
+ limits:{maxPromptLength:8000,maxDurationSec:15,maxReferenceCount:1,supportedInputFormats:["image/png","image/jpeg","image/webp"],supportedOutputFormats:["video/mp4"]},
+ economics:{known:false,notes:"Cost estimated by Spark video cost table; confirm against Meta Model API pricing before scaling."},
+ metadata:{status:"disabled",tags:["meta-model-api","unverified"]},
+};
+
 export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
   // Kling AI
   {
@@ -1201,6 +1215,7 @@ export const MEDIA_CAPABILITY_PROFILES: MediaCapabilityProfile[] = [
   },
   SPARK_GPU_EXPERIMENTAL_PROFILE,
   MUSE_IMAGE_EXPERIMENTAL_PROFILE,
+  MUSE_VIDEO_PROFILE,
 ];
 
 export function findProfiles(providerId?: string, modelId?: string): MediaCapabilityProfile[] {
