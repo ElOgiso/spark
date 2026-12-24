@@ -1,5 +1,5 @@
 /** Presentation only: callers project existing workspace/turn evidence, never schedule tasks here. */
-export type SparkAgentPack = "idle"|"talking"|"dancing"|"production"|"generating"|"singing"|"magic"|"posting"|"done"|"blocked"|"warning";
+export type SparkAgentPack = "idle"|"listening"|"bored-eating"|"bored-playing"|"bored-dancing"|"bored-movie"|"talking"|"dancing"|"production"|"generating"|"singing"|"magic"|"posting"|"done"|"blocked"|"warning";
 export type SparkAgentActivity = { pack:SparkAgentPack; label:string };
 export type ChatActivityEvidence = {
   /** True only for the active owner/workspace/session or verified current production. */

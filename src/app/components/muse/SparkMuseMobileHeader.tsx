@@ -15,8 +15,10 @@ export interface SparkMuseMobileHeaderProps {
   onToggleReadAloud?:()=>void;
   /** Optional existing, real current-task detail action. Not a preview-pack cycler. */
   onOpenActivity?:()=>void;
+  userTyping?:boolean;
 }
-const working=new Set(["talking","dancing","production","generating","singing","magic","posting","warning"]);
+const working=new Set(["talking","dancing","production","generating","singing","magic","posting","warning","listening","bored-eating","bored-playing","bored-dancing","bored-movie"]);
+const BORED=[{pack:"bored-eating",label:"Snack break…"},{pack:"bored-playing",label:"Playing while we wait…"},{pack:"bored-dancing",label:"Dancing a little…"},{pack:"bored-movie",label:"Watching a movie…"}] as const;
 function useTypedActivity(activity:SparkAgentActivity) {
   const [text,setText]=useState(activity.label);
   const [reduce,setReduce]=useState(()=>typeof matchMedia!=="undefined"&&matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -37,7 +39,14 @@ function useTypedActivity(activity:SparkAgentActivity) {
   return {text,caret:!reduce&&working.has(activity.pack)};
 }
 export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
- const {activity}=props;
+ const [boredIdx,setBoredIdx]=useState(-1);
+ const isIdle=props.activity.pack==="idle";
+ useEffect(()=>{ if(!isIdle||props.userTyping){setBoredIdx(-1);return;}
+   let cycle:ReturnType<typeof setInterval>|undefined;
+   const start=setTimeout(()=>{setBoredIdx(0);cycle=setInterval(()=>setBoredIdx(i=>(i+1)%BORED.length),9000);},45000);
+   return()=>{clearTimeout(start);if(cycle)clearInterval(cycle);};
+ },[isIdle,props.userTyping]);
+ const activity:SparkAgentActivity=!isIdle?props.activity:props.userTyping?{pack:"listening",label:"Listening…"}:boredIdx>=0?{pack:BORED[boredIdx].pack,label:BORED[boredIdx].label}:props.activity;
  // Approved tap/hold separation: tap mutes/unmutes, 550ms hold (ring
  // fills, pointer or keyboard) opens voice; release click is swallowed.
  const press=useRef<ReturnType<typeof setTimeout>|null>(null), raf=useRef(0), holdStart=useRef(0), holdFrom=useRef<{x:number;y:number}|null>(null), fired=useRef(false), suppress=useRef(false), keyHolding=useRef(false);

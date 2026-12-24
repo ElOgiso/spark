@@ -1634,7 +1634,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </motion.div>
             )}
           </AnimatePresence>
-          <SparkMuseMobileHeader activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
+          <SparkMuseMobileHeader userTyping={inputText.trim().length>0} activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
             onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
           {/* Existing desktop header remains unchanged. */}
           <header

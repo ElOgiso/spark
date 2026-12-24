@@ -371,3 +371,44 @@
     .spark-muse-header .agent[data-state="done"] .celebrate{opacity:.95}
   }
 
+
+/* Listening (user typing) + long-idle bored cycle. Approved character unchanged. */
+.spark-muse-header .agent{transition:transform .35s ease}
+.spark-muse-header .agent .prop-snack,.spark-muse-header .agent .prop-ball,.spark-muse-header .agent .prop-movie{opacity:0;transform:scale(.5);transform-box:fill-box;transform-origin:center;transition:opacity .4s ease,transform .5s cubic-bezier(.34,1.56,.64,1)}
+.spark-muse-header .agent[data-state="listening"] .body-group{animation:spark-muse-ss-listen 1.6s ease-in-out infinite}
+.spark-muse-header .agent[data-state="listening"] .pupils{transform:translate(0,2.4px)}
+.spark-muse-header .agent[data-state="listening"] .brows{transform:translateY(-1.8px)}
+.spark-muse-header .agent[data-state="listening"] .eyes{animation:spark-muse-ss-blink 3.8s infinite}
+.spark-muse-header .agent[data-state="listening"] .arm-l{animation:spark-muse-ss-steady 1.6s ease-in-out infinite}
+.spark-muse-header .agent[data-state="listening"] .arm-r{animation:spark-muse-ss-steady 1.6s ease-in-out infinite reverse}
+@keyframes spark-muse-ss-listen{0%,100%{transform:translateY(0) rotate(-2.4deg)}50%{transform:translateY(-2.5px) rotate(2.4deg)}}
+.spark-muse-header .agent[data-state="bored-eating"] .prop-snack{opacity:1;transform:scale(1);animation:spark-muse-ss-snack 1.2s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-eating"] .body-group{animation:spark-muse-ss-breathe 2.6s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-eating"] .mouth-smile{opacity:0}
+.spark-muse-header .agent[data-state="bored-eating"] .mouth-open{opacity:1;transform-origin:60px 68px;animation:spark-muse-ss-chew .55s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-eating"] .arm-r{animation:spark-muse-ss-eat-arm 1.2s ease-in-out infinite}
+@keyframes spark-muse-ss-chew{0%,100%{transform:scale(1,.5)}50%{transform:scale(.9,1.1)}}
+@keyframes spark-muse-ss-snack{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-4px) rotate(3deg)}}
+@keyframes spark-muse-ss-eat-arm{0%,100%{transform:rotate(0)}50%{transform:rotate(-38deg)}}
+.spark-muse-header .agent[data-state="bored-playing"] .prop-ball{opacity:1;transform:scale(1);animation:spark-muse-ss-ball .8s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-playing"] .body-group{animation:spark-muse-ss-hop 1.1s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-playing"] .eyes{opacity:0}
+.spark-muse-header .agent[data-state="bored-playing"] .eyes-happy{opacity:1}
+.spark-muse-header .agent[data-state="bored-playing"] .arm-r{animation:spark-muse-ss-toss-arm 1.1s ease-in-out infinite}
+@keyframes spark-muse-ss-ball{0%,100%{transform:translateY(6px) scale(1.05,.92)}50%{transform:translateY(-14px) rotate(40deg) scale(.96,1.04)}}
+.spark-muse-header .agent[data-state="bored-dancing"] .body-group{animation:spark-muse-ss-dance 2.8s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-dancing"] .eyes{opacity:0}
+.spark-muse-header .agent[data-state="bored-dancing"] .eyes-happy{opacity:1}
+.spark-muse-header .agent[data-state="bored-dancing"] .mouth-smile{opacity:0}
+.spark-muse-header .agent[data-state="bored-dancing"] .mouth-open{opacity:1}
+.spark-muse-header .agent[data-state="bored-dancing"] .arm-l{animation:spark-muse-ss-conduct-l .46s ease-in-out infinite alternate}
+.spark-muse-header .agent[data-state="bored-dancing"] .arm-r{animation:spark-muse-ss-conduct-r .46s ease-in-out infinite alternate}
+.spark-muse-header .agent[data-state="bored-dancing"] .note{animation:spark-muse-ss-note-float 2.3s ease-out infinite}
+.spark-muse-header .agent[data-state="bored-movie"] .prop-movie{opacity:1;transform:scale(1);animation:spark-muse-ss-movie-glow 2s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-movie"] .body-group{animation:spark-muse-ss-breathe 3.2s ease-in-out infinite}
+.spark-muse-header .agent[data-state="bored-movie"] .pupils{transform:translate(2.8px,.8px)}
+.spark-muse-header .agent[data-state="bored-movie"] .eyes{animation:spark-muse-ss-blink 5s infinite}
+@keyframes spark-muse-ss-movie-glow{0%,100%{transform:translateY(0);filter:drop-shadow(0 0 2px rgba(249,168,232,.4))}50%{transform:translateY(-3px);filter:drop-shadow(0 0 9px rgba(249,168,232,.85))}}
+@media (prefers-reduced-motion:reduce){
+ .spark-muse-header .agent[data-state="bored-eating"] .prop-snack,.spark-muse-header .agent[data-state="bored-playing"] .prop-ball,.spark-muse-header .agent[data-state="bored-movie"] .prop-movie{opacity:1;transform:none}
+}

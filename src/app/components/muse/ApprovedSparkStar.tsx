@@ -166,7 +166,12 @@ export function ApprovedSparkStar(){
                     <text x="101" y="35.5" textAnchor="middle" fontSize="17" fontWeight="900" fill="#451a03" fontFamily="inherit">!</text>
                   </g>
                 </g>
-                <g className="badge-check">
+                <g className="bored-props" aria-hidden="true">
+<g className="prop-snack"><path d="M88 78 h26 l-4 18 h-18 Z" fill="#f472b6"/><path d="M92 78 l3 18 M101 78 v18 M110 78 l-3 18" stroke="#fff" strokeWidth="2.4"/><circle cx="93" cy="74" r="6" fill="#fef3c7"/><circle cx="102" cy="70" r="7" fill="#fff7ed"/><circle cx="111" cy="74" r="6" fill="#fef3c7"/></g>
+<g className="prop-ball"><circle cx="102" cy="84" r="13" fill="#38bdf8"/><path d="M89 84 h26 M102 71 v26 M93 74 q9 10 18 0 M93 94 q9-10 18 0" fill="none" stroke="#fff" strokeWidth="2.2"/></g>
+<g className="prop-movie"><rect x="82" y="58" width="36" height="25" rx="5" fill="#1e0f3d" stroke="#f9a8e8" strokeWidth="2"/><path d="M96 64 L108 70.5 L96 77 Z" fill="#fcd34d"/><path d="M92 88 h16" stroke="#c4b5fd" strokeWidth="3" strokeLinecap="round"/></g>
+</g>
+<g className="badge-check">
                   <circle cx="97" cy="30" r="10" fill="#059669"/>
                   <path d="M92.5 30.5 l3.2 3.2 5.8-6.4" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
                 </g>
