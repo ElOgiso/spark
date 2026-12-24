@@ -11,6 +11,48 @@ test("splitSentences keeps abbreviations and decimals together", () => {
   assert.deepEqual(splitSentences(""), []);
 });
 
+test("short opening sentence emits at once instead of waiting for the next", () => {
+  const extractor = new SentenceExtractor();
+  // Mid-stream: the next sentence has barely started, but "Done." is
+  // already complete and visible, so its synthesis starts now.
+  assert.deepEqual(extractor.push("Done. Your cut is"), ["Done."]);
+  assert.deepEqual(extractor.push("Done. Your cut is ready to review."), [
+    "Your cut is ready to review.",
+  ]);
+  assert.deepEqual(splitSentences("Got it. Rendering the opening scene now."), [
+    "Got it.",
+    "Rendering the opening scene now.",
+  ]);
+  assert.deepEqual(instantSpeechChunks("Ready? Your cut is ready to review. Third stays text."), [
+    "Ready?",
+    "Your cut is ready to review.",
+  ]);
+});
+
+test("short-sentence rule never splits initials, list markers or enumerations", () => {
+  assert.deepEqual(
+    splitSentences("He finally met J. Smith at the studio today. Then they left together."),
+    ["He finally met J. Smith at the studio today.", "Then they left together."],
+  );
+  assert.deepEqual(
+    splitSentences("1. Open the studio door now. Then press record."),
+    ["1. Open the studio door now.", "Then press record."],
+  );
+  assert.deepEqual(
+    splitSentences("See fig. 3 for the layout details today. It helps a lot."),
+    ["See fig. 3 for the layout details today.", "It helps a lot."],
+  );
+  assert.deepEqual(
+    splitSentences("No. 5 is the ready cut for review. Ship it today please."),
+    ["No. 5 is the ready cut for review.", "Ship it today please."],
+  );
+  // A standalone short answer still emits immediately.
+  assert.deepEqual(splitSentences("No. That version will not work well."), [
+    "No.",
+    "That version will not work well.",
+  ]);
+});
+
 test("incremental extraction equals whole-text split", () => {
   const full = "First sentence is here now. Second one follows after it! And a trailing fragment";
   const extractor = new SentenceExtractor();

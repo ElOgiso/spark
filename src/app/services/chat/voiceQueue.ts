@@ -16,6 +16,19 @@ const ABBREVIATIONS = new Set([
 const MIN_SENTENCE_CHARS = 12;
 
 /**
+ * A short complete sentence ("Done.", "Got it.", "Ready?") still counts:
+ * holding it until the next sentence finishes delays first audio behind
+ * text the user can already see, and merges it into a longer synthesis.
+ * It must carry at least two letters, so list markers ("1.") and version
+ * fragments ("v2.") never emit alone; abbreviations, single initials and
+ * enumerations ("fig. 3") are guarded in firstSentenceEnd below.
+ */
+const MIN_SHORT_SENTENCE_LETTERS = 2;
+const ENUMERATION_WORDS = new Set([
+  "no", "fig", "vol", "ch", "p", "pp", "art", "sec", "approx", "est",
+]);
+
+/**
  * First-utterance clause split: when a reply opens with one long sentence,
  * waiting for its full stop delays first audio behind the whole sentence.
  * Once a clause boundary (comma/semicolon/colon/dash) sits at least this
@@ -44,7 +57,8 @@ export function firstClauseEnd(text: string): number {
  * Find the end index (exclusive) of the first complete sentence in `text`,
  * or -1 if none is complete yet. A sentence ends at [.!?…] (plus closing
  * quotes/brackets) followed by whitespace or end-of-text, is at least
- * MIN_SENTENCE_CHARS long, and is not an abbreviation or decimal point.
+ * MIN_SENTENCE_CHARS long (or a short sentence with enough letters, see
+ * MIN_SHORT_SENTENCE_LETTERS), and is not an abbreviation or decimal point.
  * When `flush` is true the whole remaining text counts as one sentence.
  */
 export function firstSentenceEnd(text: string, flush = false): number {
@@ -61,12 +75,19 @@ export function firstSentenceEnd(text: string, flush = false): number {
     const next = text[end];
     if (next !== undefined && !/\s/.test(next)) continue;
     const candidate = text.slice(0, end).trim();
-    if (candidate.length < MIN_SENTENCE_CHARS) continue;
+    if (candidate.length < MIN_SENTENCE_CHARS) {
+      const letters = candidate.match(/[A-Za-z]/g)?.length ?? 0;
+      if (letters < MIN_SHORT_SENTENCE_LETTERS) continue;
+    }
     if (ch === ".") {
       const word = (candidate.match(/([A-Za-z](?:\.[A-Za-z])?|[A-Za-z]+)\.$/)?.[1] || "").toLowerCase();
       if (ABBREVIATIONS.has(word)) continue;
-      // Single initial, e.g. "J. Smith said …"
-      if (/^[A-Z]$/.test(word)) continue;
+      // Single initial, e.g. "J. Smith said …" (word is lowercased above,
+      // so this must test lowercase or the guard never fires).
+      if (/^[a-z]$/.test(word)) continue;
+      // Enumeration, e.g. "fig. 3" or "No. 5" — not a sentence end. A
+      // standalone "No." with no digit after it still emits at once.
+      if (ENUMERATION_WORDS.has(word) && /^\s*\d/.test(text.slice(end))) continue;
     }
     return end;
   }
