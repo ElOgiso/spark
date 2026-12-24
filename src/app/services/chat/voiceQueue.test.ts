@@ -341,3 +341,61 @@ test("next sentence audio is preloaded while current plays, same element then pl
   assert.deepEqual(played, ["url-one", "url-two"]);
   assert.equal(audios.length, 2, "preloaded element is reused, not recreated");
 });
+
+test("muted sentences are never synthesised, later unmuted ones speak", async () => {
+  const played: string[] = [];
+  const { createAudio } = fakeAudioFactory(played);
+  let muted = true;
+  let syntheses = 0;
+  const queue = new VoiceQueue({
+    isMuted: () => muted,
+    createAudio,
+    synthesize: async () => { syntheses++; return "url"; },
+  });
+  // A whole muted reply: no provider call per sentence, nothing queued.
+  queue.enqueue("First muted sentence here.");
+  queue.enqueue("Second muted sentence here.");
+  await tick();
+  assert.equal(syntheses, 0);
+  assert.equal(queue.active, false);
+  assert.deepEqual(played, []);
+  // Unmute mid-reply: the next sentence to arrive synthesises and plays.
+  muted = false;
+  queue.enqueue("Sentence after the unmute.");
+  await tick();
+  assert.equal(syntheses, 1);
+  assert.deepEqual(played, ["url"]);
+});
+
+test("sentence muted while waiting for a synthesis slot is skipped, not synthesised", async () => {
+  let muted = false;
+  let syntheses = 0;
+  const resolvers: Array<(url: string) => void> = [];
+  const queue = new VoiceQueue({
+    isMuted: () => muted,
+    createAudio: (): VoiceAudioLike => ({
+      onended: null,
+      onplaying: null,
+      play: async () => {},
+      pause: () => {},
+    }),
+    synthesize: () => {
+      syntheses++;
+      return new Promise<string>((resolve) => resolvers.push(resolve));
+    },
+  });
+  queue.enqueue("Sentence number one here.");
+  queue.enqueue("Sentence number two here.");
+  queue.enqueue("Sentence number three here.");
+  queue.enqueue("Sentence number four here.");
+  await tick();
+  assert.equal(syntheses, 3);
+  // Mute before a slot frees: the queued fourth sentence must not start
+  // a provider call when the first synthesis lands.
+  muted = true;
+  resolvers[0]("url-one");
+  await tick();
+  await tick();
+  assert.equal(syntheses, 3);
+  queue.cancel();
+});

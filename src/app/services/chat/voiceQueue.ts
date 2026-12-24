@@ -247,6 +247,13 @@ export class VoiceQueue {
   enqueue(sentence: string): void {
     const trimmed = sentence.trim();
     if (!trimmed) return;
+    // Muted when the sentence arrives: never synthesise it. Synthesis is
+    // a provider call (and up to 3 run in parallel against the same
+    // connection the text stream needs), so a muted reply was paying
+    // full TTS for every sentence only to drop the audio at play time.
+    // Sentences arriving after an unmute enqueue and speak as before;
+    // text and animation are untouched either way.
+    if (this.options.isMuted()) return;
     if (!this.active) this.firstAudioFired = false;
     this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null, shared: false, audio: null });
     this.pump();
@@ -286,6 +293,14 @@ export class VoiceQueue {
       }
       const shared = this.inFlightSynth.get(item.sentence);
       if (!shared && inFlight >= maxInFlight) break;
+      // Muted while this sentence waited for a synthesis slot: skip it
+      // instead of starting a provider call whose audio playNext would
+      // only drop. Already in-flight synthesis is left to the play-time
+      // mute check, which cancels the queue when its audio lands.
+      if (!shared && this.options.isMuted()) {
+        item.status = "failed";
+        continue;
+      }
       item.status = "synthesizing";
       item.shared = Boolean(shared);
       const generation = this.generation;
