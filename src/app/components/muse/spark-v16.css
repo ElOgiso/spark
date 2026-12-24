@@ -254,3 +254,11 @@ body{overscroll-behavior:none}
  .spark-v16-chat .spark-muse-shell[data-keyboard-open=true] .spark-muse-composer{padding-bottom:8px!important}
 }
 @media(min-width:861px){.spark-v16-chat .spark-muse-shell{height:100%}}
+
+/* Inline setting tab (chat control): same approved card language, additive. */
+.spark-v16-chat .spark-settings-sections,.spark-v16-chat .spark-settings-options{display:flex;flex-wrap:wrap;gap:6px}
+.spark-v16-chat .spark-settings-sections button,.spark-v16-chat .spark-settings-options button{border:1px solid rgba(167,139,250,.3);border-radius:999px;background:rgba(139,92,246,.08);color:#ded8ee;font-size:12px;padding:6px 11px;min-height:32px;cursor:pointer}
+.spark-v16-chat .spark-settings-sections button.is-active,.spark-v16-chat .spark-settings-options button.is-active{background:linear-gradient(135deg,#b832e4,#7c36d8);color:#fff;border-color:transparent;font-weight:650}
+.spark-v16-chat .spark-settings-rowhead{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;background:none;border:0;color:inherit;text-align:left;padding:2px 0;cursor:pointer;font-size:13px}
+.spark-v16-chat .spark-settings-rowhead span{color:#c4b5fd;font-weight:600;text-align:right}
+.spark-v16-chat .spark-settings-confirm{border:1px solid #fbbf2444;background:#322633;border-radius:13px;padding:10px;display:grid;gap:8px}

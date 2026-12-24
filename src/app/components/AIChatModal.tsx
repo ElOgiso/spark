@@ -66,7 +66,7 @@ import { SparkLogo } from "./SparkLogo";
 import { SPARK_EXECUTIVE_VOICE_PROFILE } from "../services/geminiService";
 import { ProductionGenerationGuard } from "../services/production/ProductionGenerationGuard";
 import { DepartmentActivity, DepartmentStep } from "./DepartmentActivity";
-import { getStoredTheme } from "../theme";
+import { getStoredTheme, applyTheme } from "../theme";
 import { ConversationSession, GenerationCreditSettings, DEFAULT_CREDIT_SETTINGS } from "../domain/types";
 import { generateExecutiveReturnBriefing } from "../services/executiveBriefingService";
 import { AIProviderOrchestrator } from "../services/runtime/AIProviderOrchestrator";
@@ -85,6 +85,8 @@ import { recordChatTiming } from "../services/chat/chatTiming";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, type SettingsAction } from "../services/chat/settingsChat";
+import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
@@ -873,6 +875,160 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 }
 
   // Deep Live AI Department Swarm Pipeline Execution Streamer
+
+  // Inline settings control: Super Spark sets/edits every app setting from
+  // chat through the same context actions the settings screens use. The
+  // setting tab shows inline; once done it collapses to a one-line receipt.
+  const settingsSnapshotValues = (): Record<string,string> => {
+    const fmt:any = formatSettings || {}; const cred:any = creditSettings || DEFAULT_CREDIT_SETTINGS;
+    const routing:any = sparkState.aiSettings?.routing || {};
+    const label=(key:string,value:any)=>settingDef(key)?.options?.find(o=>o.value===String(value))?.label || (value==null||value===""?"Not set":String(value));
+    const values:Record<string,string> = {
+      "brand.name": brand?.name||"Not set", "brand.niche": brand?.niche||"Not set",
+      "brand.archetype": brand?.archetype||"Not set", "brand.purpose": brand?.purpose||"Not set",
+      "brand.audience": brand?.audience?.primary||"Not set",
+      "character.name": character?.name||"Not set", "character.role": character?.role||"Not set",
+      "character.style": character?.style||"Not set", "character.voiceName": character?.voice?.name||"Not set",
+      "character.voiceLanguage": character?.voice?.language||"Not set", "character.voiceTone": character?.voice?.tone||"Not set",
+      "automationMode": label("automationMode", sparkState.automationMode||"manual"),
+      "productionMode": label("productionMode", sparkState.productionMode||"Hybrid"),
+      "productionGeneration": sparkState.productionGenerationEnabled?"On":"Off",
+      "format.contentFormat": label("format.contentFormat", fmt.contentFormat||"host"),
+      "format.visualGenre": label("format.visualGenre", fmt.visualGenre||"auto"),
+      "format.aspectMode": label("format.aspectMode", fmt.aspectMode||"portrait"),
+      "format.targetDurationSec": label("format.targetDurationSec", fmt.targetDurationSec||60),
+      "format.cinematicCraft": fmt.cinematicCraft===false?"Off":"On",
+      "format.singleLocation": fmt.singleLocation?"On":"Off",
+      "format.preferredVideoProvider": label("format.preferredVideoProvider", fmt.preferredVideoProvider||"auto"),
+      "credit.thumbnailCount": String(cred.thumbnailCount??3), "credit.keyframeCount": String(cred.keyframeCount??3),
+      "credit.maxVideoClips": String(cred.maxVideoClips??cred.keyframeCount??3),
+      "credit.shortsDurationSec": label("credit.shortsDurationSec", cred.shortsDurationSec??8),
+      "credit.cinematicDurationSec": label("credit.cinematicDurationSec", cred.cinematicDurationSec??12),
+      "theme": label("theme", getStoredTheme()),
+    };
+    for (const cat of Object.keys(routing)) values["ai.routing."+cat]=label("ai.routing."+cat, routing[cat]);
+    return values;
+  };
+  const collapseSettingsCard = (receipt:string): boolean => {
+    const card=[...messages].reverse().find(m=>m.sender==="spark"&&decodeSettingsCard(m.text));
+    if (card?.id) { updateChatMessage(card.id, receipt, false); return true; }
+    return false;
+  };
+  const settingsReply = (text:string, spoken?:string) => {
+    if (!collapseSettingsCard(text)) addChatMessage({sender:"spark",text,timestamp:new Date()});
+    setReplyAnnouncement(text); speakInstantReply(spoken||text);
+  };
+  const showSettingsCard = (section?:string, focusKey?:string, pendingLabel?:string) => {
+    const text=encodeSettingsCard({section,focusKey,pendingLabel,values:settingsSnapshotValues(),
+      accounts:(accounts||[]).map((a:any)=>({platform:String(a.platform||""),username:a.username,connected:!!a.connected})),
+      creditBalance: auth.profile?.credit_balance ?? null});
+    const existing=[...messages].reverse().find(m=>m.sender==="spark"&&decodeSettingsCard(m.text));
+    if (existing?.id) updateChatMessage(existing.id, text, false);
+    else addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
+    setReplyAnnouncement(pendingLabel||"Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
+  };
+  const applySettingsSet = async (action:Extract<SettingsAction,{type:"set"}>): Promise<boolean> => {
+    const {key,value}=action;
+    if (key.startsWith("brand.")) {
+      const field=key.slice(6);
+      updateBrand(field==="audience" ? {audience:{...(brand?.audience||{}),primary:value}} : {[field]:value});
+      return true;
+    }
+    if (key.startsWith("character.")) {
+      const field=key.slice(10);
+      if (field==="voiceName") updateCharacter({voice:{...(character?.voice||{}),name:value}});
+      else if (field==="voiceLanguage") updateCharacter({voice:{...(character?.voice||{}),language:value}});
+      else if (field==="voiceTone") updateCharacter({voice:{...(character?.voice||{}),tone:value}});
+      else updateCharacter({[field]:value});
+      return true;
+    }
+    if (key==="automationMode") { updateAutomationMode(value as any); return true; }
+    if (key==="productionMode") { sparkState.updateProductionMode?.(value); return true; }
+    if (key==="productionGeneration") { sparkState.toggleProductionGeneration?.(value==="on"); return true; }
+    if (key.startsWith("format.")) {
+      const field=key.slice(7);
+      const coerced = field==="targetDurationSec" ? Number(value)
+        : field==="cinematicCraft"||field==="singleLocation" ? value==="on" : value;
+      return (await updateFormatSettings({[field]:coerced})) === true;
+    }
+    if (key.startsWith("credit.")) {
+      return (await updateCreditSettings({[key.slice(7)]:Number(value)})) === true;
+    }
+    if (key.startsWith("ai.routing.")) {
+      const cat=key.slice(11); const current=sparkState.aiSettings||{routing:{}};
+      sparkState.updateAISettings?.({...current,routing:{...current.routing,[cat]:value}});
+      return true;
+    }
+    if (key==="theme") { applyTheme(value as any); return true; }
+    return false;
+  };
+  const handleSettingsCommand = async (commandText:string, scope:string): Promise<boolean> => {
+    const action=parseSettingsCommand(commandText);
+    if (!action) return false;
+    if (action.type==="confirm"||action.type==="cancel") {
+      const pending=readPendingSettingsAction(scope);
+      if (!pending) return false; // ordinary yes/no falls through to chat
+      clearPendingSettingsAction(scope);
+      if (action.type==="cancel") { settingsReply("Cancelled — nothing was changed."); return true; }
+      if (pending.type==="destructive") {
+        const ok=await sparkState.wipeWorkspaceLearning?.().catch(()=>false);
+        settingsReply(ok?"Workspace learning wiped. Your brand, productions and credits are untouched.":"Learning could not be wiped. Nothing was changed — please retry.");
+        return true;
+      }
+      if (pending.type==="set") {
+        const ok=await applySettingsSet(pending).catch(()=>false);
+        settingsReply(ok?`Done — ${pending.label} is now ${pending.display}.`:`${pending.label} could not be saved. Nothing was changed — please retry.`);
+        return true;
+      }
+      return true;
+    }
+    if (action.type==="show") { showSettingsCard(action.section, action.focusKey); return true; }
+    if (action.type==="set") {
+      if (action.needsConfirm) {
+        savePendingSettingsAction(scope, action);
+        showSettingsCard(settingDef(action.key)?.section, action.key,
+          `Set ${action.label} to ${action.display}? ${action.reason||""} Confirm and I will apply it.`);
+        return true;
+      }
+      const ok=await applySettingsSet(action).catch(()=>false);
+      settingsReply(ok?`Done — ${action.label} is now ${action.display}.`:`${action.label} could not be saved. Nothing was changed — please retry.`);
+      return true;
+    }
+    if (action.type==="destructive") {
+      savePendingSettingsAction(scope, action);
+      showSettingsCard("Brand", undefined, "Wipe workspace learning? This erases what Spark has learned for this brand. Confirm to proceed.");
+      return true;
+    }
+    if (action.type==="remember") {
+      const saved=await addMemoryItem?.(action.text,"learned").catch(()=>null);
+      settingsReply(saved?`Remembered: ${action.text}`:"That could not be saved to memory. Please retry.");
+      return true;
+    }
+    if (action.type==="open") {
+      openMuseSettings(action.page as any);
+      settingsReply(action.note);
+      return true;
+    }
+    if (action.type==="research") {
+      try {
+        const res=await runtimeFetch("/api/runtime/web-research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:action.query})});
+        const data=await res.json().catch(()=>null);
+        if (!res.ok||!data?.answer) throw new Error(data?.error||"Research is unavailable right now.");
+        const sources=(data.sources||[]).map((s:any,i:number)=>`${i+1}. ${s.title} — ${s.url}`).join("\n");
+        const text=`Research: ${action.query}\n${data.answer}${sources?`\n\nSources:\n${sources}`:"\n\nNo citable sources were returned, so treat this as unverified."}`;
+        addChatMessage({sender:"spark",text,timestamp:new Date()});
+        setReplyAnnouncement(text);
+        speakInstantReply(String(data.answer).split(/(?<=[.!?])\s/)[0]||"Research complete.");
+      } catch (err:any) {
+        const text=err?.message||"Internet research failed. Nothing was invented — please retry.";
+        addChatMessage({sender:"spark",text,timestamp:new Date()});
+        setReplyAnnouncement(text); speakInstantReply(text);
+      }
+      return true;
+    }
+    return false;
+  };
+
   const executeNaturalLanguageCommand = async (commandText: string) => {
     if (sendingRef.current || !commandText.trim() || sparkState.conversationHistoryStatus === "loading" || (!activeSessionId && sparkState.conversationHistoryStatus==="unavailable")) return;
     sendingRef.current = true;
@@ -931,6 +1087,14 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       addChatMessage({sender:"spark",text:planReply.text,timestamp:new Date()});
       setReplyAnnouncement(planReply.text);
       speakInstantReply(planReply.spoken);
+      finishTurn();
+      return;
+    }
+
+    // Inline settings control + internet research: explicit commands only.
+    // Settings apply through the real context actions; gated changes ask
+    // first; the inline card collapses to a receipt when done.
+    if (await handleSettingsCommand(commandText, requestScope.split(":").slice(0,2).join(":")).catch(()=>false)) {
       finishTurn();
       return;
     }
@@ -1746,7 +1910,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
                       {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">

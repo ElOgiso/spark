@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS,
+} from "./settingsChat";
+
+test("explicit set auto-applies for ordinary settings", () => {
+  assert.deepEqual(parseSettingsCommand("Set automation to balanced"),
+    { type: "set", key: "automationMode", value: "balanced", label: "Automation mode", display: "Balanced", needsConfirm: false, reason: undefined });
+  const genre = parseSettingsCommand("change visual genre to cyberpunk") as any;
+  assert.equal(genre.key, "format.visualGenre"); assert.equal(genre.value, "cyberpunk");
+  const aspect = parseSettingsCommand("Switch aspect ratio to 9:16") as any;
+  assert.equal(aspect.value, "portrait");
+  const model = parseSettingsCommand("set video generation model to Muse") as any;
+  assert.equal(model.key, "ai.routing.videoGeneration"); assert.equal(model.value, "muse");
+  const brand = parseSettingsCommand("set brand name to Discover Africa") as any;
+  assert.equal(brand.value, "Discover Africa");
+});
+
+test("publish/spend gates need confirmation", () => {
+  const auto = parseSettingsCommand("set automation to autonomous") as any;
+  assert.equal(auto.needsConfirm, true);
+  const gen = parseSettingsCommand("turn production generation on") as any;
+  assert.equal(gen.needsConfirm, true);
+  assert.equal((parseSettingsCommand("turn production generation off") as any).needsConfirm, false);
+});
+
+test("show / change-without-value opens the inline tab", () => {
+  assert.deepEqual(parseSettingsCommand("show settings"), { type: "show", section: undefined });
+  assert.deepEqual(parseSettingsCommand("show settings for models"), { type: "show", section: "AI models" });
+  const change = parseSettingsCommand("change automation") as any;
+  assert.equal(change.type, "show"); assert.equal(change.focusKey, "automationMode");
+  const bad = parseSettingsCommand("set automation to turbo") as any;
+  assert.equal(bad.type, "show"); assert.equal(bad.focusKey, "automationMode");
+});
+
+test("research, connect, secrets, destructive, remember", () => {
+  assert.deepEqual(parseSettingsCommand("research trending Nigerian comedy formats"),
+    { type: "research", query: "trending Nigerian comedy formats" });
+  assert.deepEqual(parseSettingsCommand("search the internet for Veo pricing"),
+    { type: "research", query: "Veo pricing" });
+  assert.equal((parseSettingsCommand("connect my YouTube") as any).page, "channels");
+  assert.equal((parseSettingsCommand("set my api key to abc") as any).type, "open");
+  assert.equal((parseSettingsCommand("wipe learning") as any).type, "destructive");
+  assert.deepEqual(parseSettingsCommand("remember that shorts post at 7pm"),
+    { type: "remember", text: "shorts post at 7pm" });
+});
+
+test("ordinary chat and production requests fall through", () => {
+  assert.equal(parseSettingsCommand("make a film about a village chief"), null);
+  assert.equal(parseSettingsCommand("what is trending?"), null);
+  assert.equal(parseSettingsCommand("hello"), null);
+});
+
+test("card payload round-trips and registry covers every section", () => {
+  const text = encodeSettingsCard({ section: "Format", values: { "format.aspectMode": "Portrait 9:16" } });
+  assert.equal(decodeSettingsCard(text)?.values["format.aspectMode"], "Portrait 9:16");
+  assert.equal(decodeSettingsCard("ordinary reply"), null);
+  const sections = new Set(SETTING_DEFS.map((d) => d.section));
+  for (const s of ["Brand", "Character & voice", "Automation", "Format", "Credit controls", "AI models", "Appearance"]) {
+    assert.ok(sections.has(s), s);
+  }
+  assert.ok(SETTING_DEFS.length >= 35);
+});
