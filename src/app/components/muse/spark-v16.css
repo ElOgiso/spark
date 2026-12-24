@@ -233,3 +233,24 @@ body{overscroll-behavior:none}
 .vision-empty{color:#a99fc4;background:#1a142966;border:1px dashed #ffffff1f;border-radius:18px;padding:18px}
 
 @media(max-width:860px){.spark-v16-chat .spark-muse-shell[data-keyboard-open=true] .spark-muse-composer{padding-bottom:8px!important}.vision-disc{cursor:pointer;font:inherit}.vision-disc:active{transform:scale(.93)}}
+
+/* Device-aware placement (Dot reference proportions, approved v16 unchanged):
+   discs 44pt at 18pt sides just under safe-area, character centred,
+   composer 52pt at 18pt sides, nav 52pt flush with safe-area. Shell
+   height follows measured viewport so no blank strip under nav. */
+@media(max-width:860px){
+ .spark-v16-chat .spark-muse-shell{height:var(--spark-vh,100dvh);max-height:var(--spark-vh,100dvh)}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true]{height:var(--spark-app-h,var(--spark-vh,100dvh));max-height:var(--spark-app-h,var(--spark-vh,100dvh))}
+ .spark-v16-chat .spark-muse-header{padding:calc(6px + var(--sat)) max(18px,var(--sar)) 0 max(18px,var(--sal))}
+ .spark-v16-chat .spark-muse-header .m-head .m-round{margin-top:2px;width:44px;height:44px}
+ .spark-v16-chat .spark-muse-thread{padding-top:calc(98px + var(--sat))}
+ .spark-v16-chat .spark-muse-composer{padding:6px max(18px,var(--sar)) 6px max(18px,var(--sal))!important}
+ .spark-v16-chat .spark-muse-composer .spark-muse-compose-pill{min-height:52px}
+ .spark-v16-chat .spark-muse-nav{padding:2px max(18px,var(--sar)) max(8px,calc(var(--sab) - 14px)) max(18px,var(--sal))!important}
+ .spark-v16-chat .spark-muse-nav .spark-v16-nav button,.spark-v16-chat .spark-muse-approved-nav button{min-height:48px;padding:4px 0}
+ .spark-v16-chat .spark-muse-shell[data-device-os=android] .spark-muse-header{padding-top:calc(10px + var(--sat))}
+ .spark-v16-chat .spark-muse-shell[data-device-os=android] .spark-muse-nav{padding-bottom:max(10px,var(--sab))!important}
+ .spark-v16-chat .spark-muse-shell[data-notch=false] .spark-muse-header{padding-top:calc(12px + var(--sat))}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true] .spark-muse-composer{padding-bottom:8px!important}
+}
+@media(min-width:861px){.spark-v16-chat .spark-muse-shell{height:100%}}

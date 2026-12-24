@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,type ReactNode} from "react";
 import "./spark-muse-shell.css";
+import {classifySparkDevice,readSafeAreaTop} from "./sparkDevice";
 export type SparkMuseMobileShellProps = {header:ReactNode; thread:ReactNode; composer:ReactNode; navigation:ReactNode};
 /** Optional mobile wrapper. Keep desktop existing host and caller's real navigation/actions. */
 export function useSparkMuseViewport(root:React.RefObject<HTMLDivElement|null>, enabled=true){
@@ -12,6 +13,9 @@ export function useSparkMuseViewport(root:React.RefObject<HTMLDivElement|null>, 
   const update=()=>{
    cancelAnimationFrame(frame);
    frame=requestAnimationFrame(()=>{
+    const dev=classifySparkDevice(navigator.userAgent,navigator.maxTouchPoints||0,window.innerWidth,window.innerHeight,readSafeAreaTop(document),window.matchMedia("(display-mode: standalone)").matches||!!(navigator as any).standalone);
+    el.dataset.deviceOs=dev.os;el.dataset.deviceForm=dev.form;el.dataset.notch=dev.notch?"true":"false";el.dataset.standalone=dev.standalone?"true":"false";
+    el.style.setProperty("--spark-vw",`${window.innerWidth}px`);el.style.setProperty("--spark-vh",`${window.innerHeight}px`);
     if(!media.matches){el.removeAttribute("data-keyboard-open");el.style.removeProperty("--spark-app-h");return;}
     const active=document.activeElement;
     const editing=active instanceof HTMLElement&&!!active.closest(".spark-muse-composer")&&(active.matches("textarea,input,[contenteditable=true]"));
