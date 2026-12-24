@@ -84,6 +84,7 @@ import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCa
 import { SentenceExtractor, VoiceQueue, extractSentencesForVoice, flushSentencesForVoice, instantSpeechChunks, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
+import { chatTurnFailure } from "../services/chat/chatTurnFailure";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -1236,9 +1237,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         if (turnScopeRef.current === requestScope) updateChatMessage(sparkMessageId, text, true);
       },
     });
+    // Last accumulated chunk, so a stream that dies mid-reply can keep
+    // the partial text already shown instead of erasing it.
+    let lastStreamedText = "";
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
       if (turnScopeRef.current !== requestScope) return;
+      if (chunk && chunk !== "Thinking…") lastStreamedText = chunk;
       renderCoalescer.push(chunk);
       const timing = chatTimingRef.current;
       if (timing && timing.firstChunk === undefined && chunk && chunk !== "Thinking…") {
@@ -1354,10 +1359,15 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       }
     }).catch((err:any)=>{
       renderCoalescer.cancel();
+      // Sentences from the failed reply may already be queued or playing;
+      // stop them so voice never speaks over the failure notice. No new
+      // turn can have started yet (sendingRef clears in finishTurn), so
+      // this cannot silence a later reply.
+      voiceQueueRef.current?.cancel();
       if (turnScopeRef.current === requestScope) {
-        const notice = err?.message ? "Request could not be completed: "+err.message : "Request could not be completed.";
-        updateChatMessage(sparkMessageId,notice,false);
-        setReplyAnnouncement(notice);
+        const failure = chatTurnFailure(lastStreamedText, err?.message);
+        updateChatMessage(sparkMessageId,failure.text,false);
+        setReplyAnnouncement(failure.announcement);
       }
     }).finally(finishTurn);
   };
