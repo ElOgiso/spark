@@ -399,3 +399,80 @@ test("sentence muted while waiting for a synthesis slot is skipped, not synthesi
   assert.equal(syntheses, 3);
   queue.cancel();
 });
+
+test("finished items are pruned and evicted blob audio is released", async () => {
+  const played: string[] = [];
+  const revoked: string[] = [];
+  const { audios, createAudio } = fakeAudioFactory(played);
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    cacheLimit: 2,
+    revokeObjectUrl: (url) => revoked.push(url),
+    synthesize: async (sentence) => `blob:${sentence.split(" ")[0].toLowerCase()}`,
+  });
+  queue.enqueue("Alpha sentence spoken first.");
+  await tick();
+  audios[0].onended?.();
+  queue.enqueue("Bravo sentence spoken second.");
+  await tick();
+  audios[1].onended?.();
+  await tick();
+  // Nothing finished is retained for later scans to walk again.
+  assert.equal((queue as unknown as { items: unknown[] }).items.length, 0);
+  assert.equal(queue.active, false);
+  assert.deepEqual(revoked, []);
+  // Third distinct sentence evicts Alpha from the 2-entry cache; its
+  // blob can never play again, so it is released instead of pinned.
+  queue.enqueue("Charlie sentence spoken third.");
+  await tick();
+  assert.deepEqual(revoked, ["blob:alpha"]);
+  audios[2].onended?.();
+});
+
+test("blob audio still playing is not released on cache eviction, only after it ends", async () => {
+  const played: string[] = [];
+  const revoked: string[] = [];
+  const { audios, createAudio } = fakeAudioFactory(played);
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    cacheLimit: 1,
+    revokeObjectUrl: (url) => revoked.push(url),
+    synthesize: async (sentence) => `blob:${sentence.split(" ")[0].toLowerCase()}`,
+  });
+  queue.enqueue("Alpha sentence spoken first.");
+  await tick();
+  audios[0].onended?.();
+  // Repeat plays from cache; while it is playing, Bravo's synthesis
+  // evicts Alpha from the 1-entry cache.
+  queue.enqueue("Alpha sentence spoken first.");
+  await tick();
+  queue.enqueue("Bravo sentence spoken second.");
+  await tick();
+  await tick();
+  assert.deepEqual(played, ["blob:alpha", "blob:alpha"]);
+  assert.deepEqual(revoked, [], "playing audio must not be revoked under the player");
+  audios[1].onended?.();
+  await tick();
+  assert.deepEqual(revoked, ["blob:alpha"]);
+  assert.deepEqual(played, ["blob:alpha", "blob:alpha", "blob:bravo"]);
+});
+
+test("audio synthesised for a cancelled queue is released, not leaked", async () => {
+  const revoked: string[] = [];
+  let resolveSynth: (url: string) => void = () => {};
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio: fakeAudioFactory([]).createAudio,
+    revokeObjectUrl: (url) => revoked.push(url),
+    synthesize: () => new Promise<string>((resolve) => { resolveSynth = resolve; }),
+  });
+  queue.enqueue("Sentence cancelled while synthesising.");
+  await tick();
+  queue.cancel();
+  resolveSynth("blob:cancelled");
+  await tick();
+  await tick();
+  assert.deepEqual(revoked, ["blob:cancelled"]);
+});

@@ -213,6 +213,8 @@ export interface VoiceQueueOptions {
   onSentenceStart?: (sentence: string) => void;
   maxInFlight?: number;
   cacheLimit?: number;
+  /** Release a blob: object URL once nothing can play it again. */
+  revokeObjectUrl?: (url: string) => void;
 }
 
 interface QueueItem {
@@ -254,6 +256,7 @@ export class VoiceQueue {
     // Sentences arriving after an unmute enqueue and speak as before;
     // text and animation are untouched either way.
     if (this.options.isMuted()) return;
+    this.pruneFinished();
     if (!this.active) this.firstAudioFired = false;
     this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null, shared: false, audio: null });
     this.pump();
@@ -261,6 +264,7 @@ export class VoiceQueue {
 
   /** Stop playback, abort in-flight synthesis, drop everything queued. */
   cancel(): void {
+    const droppedUrls = this.items.map((item) => item.url).filter((url): url is string => Boolean(url));
     this.generation++;
     this.inFlightSynth.clear();
     for (const item of this.items) {
@@ -278,9 +282,41 @@ export class VoiceQueue {
       this.currentAudio.onended = null;
       this.currentAudio = null;
     }
+    // Cached audio stays for reuse; anything dropped that the cache no
+    // longer holds can never play again, so release its blob now.
+    for (const url of droppedUrls) this.maybeRelease(url);
+  }
+
+  /**
+   * Drop the finished prefix. Items were never removed, so a long chat
+   * session retained every sentence and audio URL it had ever spoken
+   * and every pump/play scan walked all of them again.
+   */
+  private pruneFinished(): void {
+    while (this.items.length && (this.items[0].status === "done" || this.items[0].status === "failed")) {
+      this.items.shift();
+    }
+  }
+
+  /**
+   * Revoke a blob: URL once it is neither cached for reuse nor still
+   * queued/playing. Chat synthesis returns object URLs; evicting one
+   * from the cache without revoking pinned its audio blob for the
+   * whole session. Data URLs and remote URLs need no release.
+   */
+  private maybeRelease(url: string | null): void {
+    if (!url || !url.startsWith("blob:")) return;
+    for (const cached of this.cache.values()) if (cached === url) return;
+    if (this.items.some((item) => item.url === url && item.status !== "done" && item.status !== "failed")) return;
+    const revoke = this.options.revokeObjectUrl
+      ?? (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function"
+        ? (u: string) => URL.revokeObjectURL(u)
+        : undefined);
+    try { revoke?.(url); } catch { /* already released */ }
   }
 
   private pump(): void {
+    this.pruneFinished();
     const maxInFlight = this.options.maxInFlight ?? 3;
     let inFlight = this.items.filter((item) => item.status === "synthesizing" && !item.shared).length;
     for (const item of this.items) {
@@ -320,7 +356,13 @@ export class VoiceQueue {
       }
       synthesis
         .then((url) => {
-          if (generation !== this.generation) return;
+          if (generation !== this.generation) {
+            // Cancelled while synthesising: this audio will never be
+            // cached or played. The non-shared item owns the release;
+            // shared waiters resolve with the same URL.
+            if (!item.shared) this.maybeRelease(url);
+            return;
+          }
           item.controller = null;
           if (url) {
             item.url = url;
@@ -341,6 +383,7 @@ export class VoiceQueue {
           this.playNext();
         });
     }
+    this.pruneFinished();
     this.prepareNext();
     this.playNext();
   }
@@ -374,7 +417,11 @@ export class VoiceQueue {
     while (this.cache.size > limit) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
+      const evictedUrl = this.cache.get(oldest) ?? null;
       this.cache.delete(oldest);
+      // If a queued/playing repeat still needs this audio, release is
+      // deferred until that item finishes or is cancelled.
+      this.maybeRelease(evictedUrl);
     }
   }
 
@@ -397,6 +444,7 @@ export class VoiceQueue {
     const advance = () => {
       if (generation !== this.generation) return;
       head.status = "done";
+      this.maybeRelease(head.url);
       this.playing = false;
       if (this.currentAudio === audio) this.currentAudio = null;
       this.pump();
