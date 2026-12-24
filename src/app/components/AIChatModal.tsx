@@ -82,6 +82,7 @@ import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSy
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
 import { SentenceExtractor, VoiceQueue, instantSpeechChunks, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
+import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -1142,10 +1143,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // the rest of the reply is still streaming, instead of waiting for the
     // full text + full-reply TTS. Mute is checked live via mutedRef.
     const sentenceExtractor = new SentenceExtractor();
+    // Coalesce streaming renders only: first chunk paints at once, token
+    // bursts collapse to one trailing render per 50ms so re-rendering the
+    // conversation cannot starve audio decode/playback. Timing capture and
+    // sentence extraction below stay immediate on the raw chunk.
+    const renderCoalescer = createStreamRenderCoalescer({
+      render: (text) => {
+        if (turnScopeRef.current === requestScope) updateChatMessage(sparkMessageId, text, true);
+      },
+    });
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
       if (turnScopeRef.current !== requestScope) return;
-      updateChatMessage(sparkMessageId, chunk, true);
+      renderCoalescer.push(chunk);
       const timing = chatTimingRef.current;
       if (timing && timing.firstChunk === undefined && chunk && chunk !== "Thinking…") {
         timing.firstChunk = performance.now();
@@ -1160,6 +1170,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         }
       }
     }).then(async (res: any) => {
+      renderCoalescer.cancel();
       if (turnScopeRef.current !== requestScope) return;
       const harvested = harvestResultPreviews(res).filter(p=>!(typeof res?.text==="string"&&res.text.includes(p.url)));
       const finalText = ((typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.")
@@ -1252,6 +1263,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         void speakText(finalText, mutedRef.current, providerId);
       }
     }).catch((err:any)=>{
+      renderCoalescer.cancel();
       if (turnScopeRef.current === requestScope) {
         const notice = err?.message ? "Request could not be completed: "+err.message : "Request could not be completed.";
         updateChatMessage(sparkMessageId,notice,false);
