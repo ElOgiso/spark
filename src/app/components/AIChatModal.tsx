@@ -81,7 +81,7 @@ import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
 import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
 import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
-import { SentenceExtractor, VoiceQueue, instantSpeechChunks, splitSentences } from "../services/chat/voiceQueue";
+import { SentenceExtractor, VoiceQueue, extractSentencesForVoice, flushSentencesForVoice, instantSpeechChunks, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
@@ -1244,8 +1244,12 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       if (timing && timing.firstChunk === undefined && chunk && chunk !== "Thinking…") {
         timing.firstChunk = performance.now();
       }
-      if (!mutedRef.current && chunk) {
-        for (const sentence of sentenceExtractor.push(chunk)) {
+      if (chunk) {
+        // Extraction advances even while muted (muted sentences are
+        // dropped inside), so unmuting mid-reply speaks only what
+        // completes next instead of restarting voice from sentence one,
+        // far behind the text already shown.
+        for (const sentence of extractSentencesForVoice(sentenceExtractor, chunk, mutedRef.current)) {
           if (timing && timing.firstSentence === undefined) {
             timing.firstSentence = performance.now();
             timing.ttsRequest = timing.firstSentence;
@@ -1285,8 +1289,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       let voiceHandled = sentenceExtractor.emitted.length > 0;
       if (voiceHandled && !sentenceExtractor.matchesFinal(finalText)) {
         voiceQueueRef.current?.cancel();
-      } else if (!mutedRef.current && finalText && sentenceExtractor.matchesFinal(finalText)) {
-        for (const sentence of sentenceExtractor.flush(finalText).flatMap((tail) => splitSentences(tail))) {
+      } else if (finalText && sentenceExtractor.matchesFinal(finalText)) {
+        // A muted flush still consumes the tail: unmuting after the
+        // reply lands must not replay it behind its own text.
+        for (const sentence of flushSentencesForVoice(sentenceExtractor, finalText, mutedRef.current).flatMap((tail) => splitSentences(tail))) {
           voiceHandled = true;
           getVoiceQueue().enqueue(sentence);
         }

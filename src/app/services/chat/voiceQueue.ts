@@ -180,6 +180,40 @@ export class SentenceExtractor {
 }
 
 /**
+ * Sentences to enqueue from a streamed chunk, honouring live mute.
+ * Extraction must advance even while muted: the caller used to skip
+ * push() entirely when muted, so unmuting mid-reply emitted every
+ * sentence from the start at once and voice restarted far behind the
+ * text already on screen (plus a burst of parallel synthesis). Muted
+ * sentences are consumed and dropped; only sentences completing after
+ * an unmute are returned. The "Thinking…" placeholder is never
+ * consumed or spoken.
+ */
+export function extractSentencesForVoice(
+  extractor: SentenceExtractor,
+  accumulated: string,
+  muted: boolean,
+): string[] {
+  if (!accumulated || accumulated === "Thinking…") return [];
+  const sentences = extractor.push(accumulated);
+  return muted ? [] : sentences;
+}
+
+/**
+ * Final-text tail to enqueue, honouring live mute the same way: a
+ * muted flush still consumes the tail, so unmuting afterwards cannot
+ * replay the whole reply behind its text.
+ */
+export function flushSentencesForVoice(
+  extractor: SentenceExtractor,
+  finalText: string,
+  muted: boolean,
+): string[] {
+  const tail = extractor.flush(finalText);
+  return muted ? [] : tail;
+}
+
+/**
  * Utterances for an instant (already-complete) reply: the first two
  * sentences, with a long opening sentence clause-split so first audio
  * starts after the opening clause instead of the whole sentence's

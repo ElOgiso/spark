@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SentenceExtractor, VoiceQueue, instantSpeechChunks, splitSentences, type VoiceAudioLike } from "./voiceQueue";
+import { SentenceExtractor, VoiceQueue, extractSentencesForVoice, flushSentencesForVoice, instantSpeechChunks, splitSentences, type VoiceAudioLike } from "./voiceQueue";
 
 test("splitSentences keeps abbreviations and decimals together", () => {
   assert.deepEqual(
@@ -475,4 +475,46 @@ test("audio synthesised for a cancelled queue is released, not leaked", async ()
   await tick();
   await tick();
   assert.deepEqual(revoked, ["blob:cancelled"]);
+});
+
+test("unmuting mid-reply speaks only new sentences, never restarts from sentence one", () => {
+  const extractor = new SentenceExtractor();
+  // Muted while the first two sentences stream in: consumed, not spoken.
+  assert.deepEqual(
+    extractSentencesForVoice(extractor, "Your opening scene is ready. The colour pass finished cleanly. ", true),
+    [],
+  );
+  // Unmute: only the sentence completing now is spoken, so voice stays
+  // with the text instead of replaying the reply from the start.
+  assert.deepEqual(
+    extractSentencesForVoice(
+      extractor,
+      "Your opening scene is ready. The colour pass finished cleanly. Next we check the sound mix together.",
+      false,
+    ),
+    ["Next we check the sound mix together."],
+  );
+});
+
+test("muted final flush consumes the tail and the Thinking placeholder is never spoken", () => {
+  const extractor = new SentenceExtractor();
+  assert.deepEqual(extractSentencesForVoice(extractor, "Thinking…", false), []);
+  assert.deepEqual(
+    extractSentencesForVoice(extractor, "Your cut is ready to review", true),
+    [],
+  );
+  assert.deepEqual(
+    flushSentencesForVoice(extractor, "Your cut is ready to review", true),
+    [],
+  );
+  // Nothing left to replay after a later unmute.
+  assert.deepEqual(
+    flushSentencesForVoice(extractor, "Your cut is ready to review", false),
+    [],
+  );
+  const unmuted = new SentenceExtractor();
+  assert.deepEqual(
+    flushSentencesForVoice(unmuted, "Your cut is ready to review", false),
+    ["Your cut is ready to review"],
+  );
 });
