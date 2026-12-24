@@ -141,3 +141,27 @@ test("failed synthesis is skipped, never blocks the queue", async () => {
   await tick();
   assert.deepEqual(played, ["url-good"]);
 });
+
+test("long opening sentence speaks its first clause before the full stop", () => {
+  const extractor = new SentenceExtractor();
+  const opening = "Your new cut is ready to review in the studio, and the opening hook lands much harder than the last version did.";
+  // Streamed up to just past the comma: clause is emitted, no waiting.
+  assert.deepEqual(
+    extractor.push("Your new cut is ready to review in the studio, and the opening"),
+    ["Your new cut is ready to review in the studio,"],
+  );
+  assert.deepEqual(extractor.push(opening), ["and the opening hook lands much harder than the last version did."]);
+  assert.equal(extractor.matchesFinal(opening), true);
+});
+
+test("clause split never fires for short openings, later sentences, or times", () => {
+  const short = new SentenceExtractor();
+  assert.deepEqual(short.push("Ready, when you are. Next sentence follows here now."), ["Ready, when you are.", "Next sentence follows here now."]);
+  const later = new SentenceExtractor();
+  assert.deepEqual(
+    later.push("First sentence done. Then a much longer second sentence arrives, with a clause that keeps going and going."),
+    ["First sentence done.", "Then a much longer second sentence arrives, with a clause that keeps going and going."],
+  );
+  const time = new SentenceExtractor();
+  assert.deepEqual(time.push("We publish at 12:30 today for the lunch audience in Lagos"), []);
+});

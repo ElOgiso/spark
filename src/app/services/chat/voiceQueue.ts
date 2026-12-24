@@ -16,6 +16,31 @@ const ABBREVIATIONS = new Set([
 const MIN_SENTENCE_CHARS = 12;
 
 /**
+ * First-utterance clause split: when a reply opens with one long sentence,
+ * waiting for its full stop delays first audio behind the whole sentence.
+ * Once a clause boundary (comma/semicolon/colon/dash) sits at least this
+ * far in and more text has arrived after it, the clause is spoken first
+ * and the rest of the sentence follows as the next utterance. Only the
+ * first emission of a reply may split this way; later sentences keep
+ * natural sentence boundaries.
+ */
+const MIN_FIRST_CLAUSE_CHARS = 36;
+const MIN_AFTER_CLAUSE_CHARS = 10;
+
+export function firstClauseEnd(text: string): number {
+  for (let i = MIN_FIRST_CLAUSE_CHARS; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== "," && ch !== ";" && ch !== ":" && ch !== "—") continue;
+    // A colon inside a time or ratio (12:30, 16:9) is not a clause break.
+    if (ch === ":" && /\d/.test(text[i - 1] || "") && /\d/.test(text[i + 1] || "")) continue;
+    if (text.length - (i + 1) < MIN_AFTER_CLAUSE_CHARS) return -1;
+    if (!/\s/.test(text[i + 1] || "")) continue;
+    return i + 1;
+  }
+  return -1;
+}
+
+/**
  * Find the end index (exclusive) of the first complete sentence in `text`,
  * or -1 if none is complete yet. A sentence ends at [.!?…] (plus closing
  * quotes/brackets) followed by whitespace or end-of-text, is at least
@@ -82,7 +107,8 @@ export class SentenceExtractor {
     const fresh: string[] = [];
     for (;;) {
       const rest = this.seen.slice(this.consumed);
-      const end = firstSentenceEnd(rest);
+      let end = firstSentenceEnd(rest);
+      if (end === -1 && this.emitted.length === 0) end = firstClauseEnd(rest);
       if (end === -1) break;
       const sentence = rest.slice(0, end).trim();
       this.consumed += end;

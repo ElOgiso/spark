@@ -79,6 +79,7 @@ import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
 import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
 import { SentenceExtractor, VoiceQueue, splitSentences } from "../services/chat/voiceQueue";
+import { recordChatTiming } from "../services/chat/chatTiming";
 import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
@@ -419,7 +420,8 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const mutedRef = useRef(isMuted);
   mutedRef.current = isMuted;
   const voiceQueueRef = useRef<VoiceQueue | null>(null);
-  const chatTimingRef = useRef<{ send: number; firstChunk?: number; firstSentence?: number; ttsRequest?: number; firstAudio?: number } | null>(null);
+  const chatTimingRef = useRef<{ id: string; send: number; firstChunk?: number; firstSentence?: number; ttsRequest?: number; firstAudio?: number } | null>(null);
+  const lastWarmRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
 
   const getVoiceQueue = () => {
@@ -434,11 +436,13 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
           const timing = chatTimingRef.current;
           if (timing && timing.firstAudio === undefined) {
             timing.firstAudio = performance.now();
-            console.debug("[SparkTiming]", {
+            const firstAudio = {
               ttftMs: timing.firstChunk !== undefined ? Math.round(timing.firstChunk - timing.send) : undefined,
               firstAudioMs: Math.round(timing.firstAudio - timing.send),
               textVoiceGapMs: timing.firstChunk !== undefined ? Math.round(timing.firstAudio - timing.firstChunk) : undefined,
-            });
+            };
+            console.debug("[SparkTiming]", firstAudio);
+            recordChatTiming({ id: timing.id, at: Date.now(), ...firstAudio });
           }
         },
       });
@@ -456,7 +460,34 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
         void audioContextRef.current.resume().catch(() => {});
       }
     } catch {}
-    void runtimeFetch("/api/runtime/chat").catch(() => {});
+    // Connection warm-up only, throttled: a fetch on every send competed
+    // with the real model request it was meant to speed up.
+    const now = Date.now();
+    if (now - lastWarmRef.current > 60_000) {
+      lastWarmRef.current = now;
+      void runtimeFetch("/api/runtime/chat").catch(() => {});
+    }
+  };
+
+  // Instant local replies (inline cards, saved settings) used to be
+  // text-only even when unmuted, so voice silently dropped out of sync
+  // with the conversation. Speak the opening sentences through the same
+  // queue; mute still stops voice only, text is untouched.
+  const speakInstantReply = (text: string) => {
+    const timing = chatTimingRef.current;
+    if (timing && timing.firstChunk === undefined) {
+      timing.firstChunk = performance.now();
+      timing.firstSentence = timing.firstChunk;
+      recordChatTiming({
+        id: timing.id, at: Date.now(), route: "instant",
+        ttftMs: Math.round(timing.firstChunk - timing.send),
+        totalMs: Math.round(timing.firstChunk - timing.send),
+      });
+    }
+    if (mutedRef.current) return;
+    for (const sentence of splitSentences(text.replace(/\s*\n\s*/g, " ")).slice(0, 2)) {
+      getVoiceQueue().enqueue(sentence);
+    }
   };
 
   const [isVoiceModeOpen, setIsVoiceModeOpen] = useState(false);
@@ -830,7 +861,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     sendingRef.current = true;
     setIsSending(true);
     voiceQueueRef.current?.cancel();
-    chatTimingRef.current = { send: performance.now() };
+    chatTimingRef.current = { id: globalThis.crypto.randomUUID(), send: performance.now() };
     warmChatTurn();
     followLatestRef.current = true;
     setReplyAnnouncement("");
@@ -855,7 +886,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       const ready=setupReady&&sparkState.brand?.id===setupBrandId;
       const firstClip=ready?productions.map((p:any)=>resolveCard({type:"production_status",id:p.id,productionId:p.id,title:p.title,status:p.status})).find((v:any)=>v?.videoUrl)?.production?.title:undefined;
       const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip});
-      addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);finishTurn();return;
+      addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(text);finishTurn();return;
     }
     const sparkMessageId = globalThis.crypto.randomUUID();
     activeSparkMsgIdRef.current = sparkMessageId;
@@ -872,6 +903,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         if (turnScopeRef.current === requestScope) {
           addChatMessage({sender:"spark",text:notice,timestamp:new Date()});
           setReplyAnnouncement(notice);
+          speakInstantReply(notice);
         }
       } catch {
         if (turnScopeRef.current === requestScope) {
@@ -918,13 +950,16 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       setReplyAnnouncement(finalText);
       const timing = chatTimingRef.current;
       if (timing) {
-        console.debug("[SparkTiming]", {
+        const measured = {
           ttftMs: timing.firstChunk !== undefined ? Math.round(timing.firstChunk - timing.send) : undefined,
           firstSentenceMs: timing.firstSentence !== undefined ? Math.round(timing.firstSentence - timing.send) : undefined,
           firstAudioMs: timing.firstAudio !== undefined ? Math.round(timing.firstAudio - timing.send) : undefined,
+          textVoiceGapMs: timing.firstAudio !== undefined && timing.firstChunk !== undefined ? Math.round(timing.firstAudio - timing.firstChunk) : undefined,
           totalMs: Math.round(performance.now() - timing.send),
           provider: providerId || undefined,
-        });
+        };
+        console.debug("[SparkTiming]", measured);
+        recordChatTiming({ id: timing.id, at: Date.now(), route: "stream", ...measured });
       }
       // Reconcile streamed sentence voice with the checked final text. If
       // the final text replaced what was already spoken, stop the queue and
