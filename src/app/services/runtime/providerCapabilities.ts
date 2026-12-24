@@ -43,6 +43,7 @@ export const DEFAULT_MAX_MULTIMODAL_REFERENCES = 4;
  * Single source of truth for scene planning, video generation duration parameters, and UI settings.
  */
 export const PROVIDER_VIDEO_CAPABILITIES: Record<ConcreteAIProviderId, ProviderVideoCapability> = {
+  muse: { providerId: "muse", displayName: "Muse", logoName: "muse", allowedDurationsSec: [5, 10, 15], maxNativeSec: 15, supportsImageRefs: true, supportsNativeAudio: true, maxMultimodalReferences: 10, notes: "Muse Video 2.0 via Meta Model API" },
   gemini: {
     providerId: "gemini",
     displayName: "Google Gemini / Veo",
@@ -171,6 +172,7 @@ export const PROVIDER_VIDEO_CAPABILITIES: Record<ConcreteAIProviderId, ProviderV
  * Scene planners, media compilers, and router engines read real max durations and modalities from here.
  */
 export const PROVIDER_CAPABILITY_MAP: Record<ConcreteAIProviderId, ProviderCapabilityProfile> = {
+  muse: { providerId: "muse", displayName: "Muse", capabilities: ["Chat", "Reasoning", "Vision", "Image Generation", "Video Generation"], maxVideoDurationSec: 15, allowedDurationsSec: [5, 10, 15], supportsImageRefs: true, supportsNativeAudio: true, maxMultimodalReferences: 10, notes: "Muse Spark 1.3 chat, Muse Image 2.0, Muse Video 2.0 via Meta Model API" },
   gemini: {
     providerId: "gemini",
     displayName: "Google Gemini / Veo",

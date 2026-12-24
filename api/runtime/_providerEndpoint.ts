@@ -4,7 +4,7 @@ export function providerEndpoint(provider: string, endpoint: unknown): string {
     openai: 'api.openai.com', anthropic: 'api.anthropic.com',
     google: 'generativelanguage.googleapis.com', gemini: 'generativelanguage.googleapis.com',
     xai: 'api.x.ai', grok: 'api.x.ai', elevenlabs: 'api.elevenlabs.io',
-    higgsfield: 'api.higgsfield.ai',
+    higgsfield: 'api.higgsfield.ai', muse: 'api.meta.ai',
   };
   const host = hosts[provider];
   if (!host || typeof endpoint !== 'string' || !endpoint.trim()) throw new Error('Unsupported provider endpoint');

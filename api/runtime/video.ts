@@ -1023,6 +1023,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       wan: process.env.WAN_API_KEY,
       veo: process.env.VEO_API_KEY || process.env.GOOGLE_AI_API_KEY,
       grok: process.env.XAI_API_KEY || process.env.GROK_API_KEY,
+      muse: process.env.SPARK_MUSE_MODEL_API_KEY || process.env.MODEL_API_KEY,
     };
 
     if (provider === "veo" || provider === "gemini") {
@@ -1054,6 +1055,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!keys.luma) {
         return res.status(422).json({
           error: 'No API key configured for provider "luma". Add the required key in Vercel environment variables.',
+          videoUrl: null,
+        });
+      }
+    } else if (provider === "muse") {
+      if (!keys.muse) {
+        return res.status(422).json({
+          error: 'No API key configured for provider "muse". Add MODEL_API_KEY in Vercel environment variables.',
           videoUrl: null,
         });
       }
@@ -1203,6 +1211,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           Authorization: `Bearer ${keys.luma}`,
         });
         actualCostUsd = 0.22;
+      } else if (provider === "muse") {
+        const response = await fetch("https://api.meta.ai/v1/videos/generations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${keys.muse}` },
+          body: JSON.stringify({ model: "muse-video-2.0", prompt, aspect_ratio: aspectRatio || "9:16", image_url: imageUrl || undefined, duration: body.durationSec || body.duration || undefined }),
+        });
+        if (!response.ok) throw new Error(`Muse video error: ${await response.text()}`);
+        const data = await response.json();
+        providerRequestId = data.id || data.request_id;
+        providerVideoUrl = data.video_url || data.url || data.data?.[0]?.url || "";
+        if (!providerVideoUrl && providerRequestId) {
+          providerVideoUrl = await pollGenericUrl(`https://api.meta.ai/v1/videos/generations/${providerRequestId}`, { Authorization: `Bearer ${keys.muse}` });
+        }
+        actualCostUsd = estimateVideoCostUsd("muse");
       } else if (provider === "wan") {
         const response = await fetch("https://queue.fal.run/fal-ai/wan/vid", {
           method: "POST",

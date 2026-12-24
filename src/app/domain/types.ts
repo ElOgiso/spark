@@ -879,7 +879,8 @@ export type AIProviderId =
   | "seedance"
   | "luma"
   | "runway"
-  | "spark_gpu";
+  | "spark_gpu"
+  | "muse";
 
 export type AIRoutingCategory =
   | "superSpark"

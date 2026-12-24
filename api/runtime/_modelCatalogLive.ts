@@ -39,6 +39,8 @@ function getProviderKey(provider: string): string | undefined {
     case 'claude':
     case 'anthropic':
       return p.ANTHROPIC_API_KEY || p.CLAUDE_API_KEY || p.VITE_ANTHROPIC_API_KEY;
+    case 'muse':
+      return p.SPARK_MUSE_MODEL_API_KEY || p.MODEL_API_KEY;
     case 'elevenlabs':
       return p.elevenlabs_API_Key || p.ELEVENLABS_API_KEY || p.ELEVEN_LABS_API_KEY || p.VITE_ELEVENLABS_API_KEY;
     default:

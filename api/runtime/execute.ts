@@ -26,6 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       anthropic: process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || process.env.VITE_ANTHROPIC_API_KEY,
       google: process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.VITE_GOOGLE_AI_API_KEY,
       xai: process.env.XAI_API_KEY || process.env.GROK_API_KEY || process.env.VITE_XAI_API_KEY,
+      muse: process.env.SPARK_MUSE_MODEL_API_KEY || process.env.MODEL_API_KEY,
       elevenlabs: process.env.elevenlabs_API_Key || process.env.ELEVENLABS_API_KEY || process.env.ELEVEN_LABS_API_KEY || process.env.VITE_ELEVENLABS_API_KEY,
     };
 
@@ -40,7 +41,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(400).json({ error: 'Unsupported provider method' });
     }
 
-    if (provider === 'openai') {
+    if (provider === 'muse') {
+      if (!keys.muse) return res.status(400).json({ error: 'Muse API Key not configured in Vercel environment variables (MODEL_API_KEY).' });
+      headers['Authorization'] = `Bearer ${keys.muse}`;
+    } else if (provider === 'openai') {
       if (!keys.openai) return res.status(400).json({ error: 'OpenAI API Key not configured in Vercel environment variables (OPENAI_API_KEY).' });
       headers['Authorization'] = `Bearer ${keys.openai}`;
     } else if (provider === 'xai' || provider === 'grok') {

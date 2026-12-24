@@ -32,6 +32,15 @@ export const CATALOG_VERSION = "2026.08.1";
  */
 export const MODEL_CATALOG: ProviderCatalog[] = [
   {
+    provider: "muse",
+    displayName: "Muse",
+    models: [
+      { id: "muse-spark-1.3", label: "Muse Spark 1.3 (Chat)", capabilities: ["Chat", "Reasoning", "Vision"], recommended: true, status: "stable" },
+      { id: "muse-image-2.0", label: "Muse Image 2.0", capabilities: ["Image Generation"], status: "stable" },
+      { id: "muse-video-2.0", label: "Muse Video 2.0", capabilities: ["Video Generation"], status: "stable" },
+    ],
+  },
+  {
     provider: "openai",
     displayName: "OpenAI",
     models: [
