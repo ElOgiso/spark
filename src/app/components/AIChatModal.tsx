@@ -1,6 +1,7 @@
 import {loadResume,saveResume} from "../state/resumeState";
 import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind} from "./muse/SparkV16InlineCards";
 import {SparkV16Studio} from "./muse/SparkV16Studio";
+import {SparkVisionScreens,type VisionSurface} from "./muse/SparkVisionScreens";
 import {SparkV16Navigation} from "./muse/SparkV16Navigation";
 import "./muse/spark-v16.css";
 import {SparkMuseMobileHeader} from "./muse/SparkMuseMobileHeader";
@@ -303,6 +304,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
   const [museActions,setMuseActions]=useState(false);
   const [museGallery,setMuseGallery]=useState(initialResume?.surface==="studio");
+  const [vision,setVision]=useState<VisionSurface|null>(null);
   const [museAdvancedNotice,setMuseAdvancedNotice]=useState("");
   // Maps navigation to the approved chat/sheets and gallery; never mounts a
   // legacy dashboard just because a newer presentation is selected.
@@ -310,11 +312,12 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     if(!v16Root){externalNavigate?.(path);return;}
     setMuseGallery(false);setMuseAdvancedNotice("");
     const base=path.split("?")[0];
-    if(base==="/chat"){setMuseSettings(null);return;}
-    if(base==="/studio"){setMuseSettings(null);setMuseGallery(true);return;}
-    if(base==="/"||base.startsWith("/review")){setMuseSettings("production");return;}
-    if(base==="/my-spark"){setMuseSettings("workspace");return;}
-    if(base==="/analytics"||base==="/viral-sparks"){setMuseSettings(null);setInputText(base==="/analytics"?"Show my actual analytics":"What is trending for my project?");return;}
+    if(base==="/chat"){setMuseSettings(null);setVision(null);return;}
+    if(base==="/"){setMuseSettings(null);setVision("home");return;}
+    if(base==="/my-spark"){setMuseSettings(null);setVision("studio");return;}
+    if(base==="/needs-you"||base.startsWith("/review")){setMuseSettings(null);setVision("needs");return;}
+    if(base==="/studio"){setMuseSettings(null);setVision("library");return;}
+        if(base==="/analytics"||base==="/viral-sparks"){setMuseSettings(null);setInputText(base==="/analytics"?"Show my actual analytics":"What is trending for my project?");return;}
     if(base==="/more/accounts"||base==="/calendar"){setMuseSettings("channels");return;}
     if(base==="/more/assets"||base==="/more/memory"){setMuseSettings("library");return;}
     if(base==="/more"||base==="/more/theme"){setMuseSettings("home");return;}
@@ -1333,7 +1336,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     );
   };
 
-  const navV16=(path:string)=>{if(path==="/chat"){setMuseSettings(null);setMuseGallery(false);return;}if(!needsConsent&&setupReady){setIsMobileDrawerOpen(false);onNavigate(path);}};
+  const navV16=(path:string)=>{if(path==="/chat"){setMuseSettings(null);setMuseGallery(false);setVision(null);return;}if(!needsConsent&&setupReady){setIsMobileDrawerOpen(false);onNavigate(path);}};
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full space-y-4 p-4">
       {v16Root&&<div className="flex gap-3 items-center"><span className="v16-desktop-brand">✦</span><div><b>Spark</b><p className="text-xs text-muted-foreground">Media OS</p></div></div>}
@@ -1350,7 +1353,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         New Chat
       </button>
 
-      {v16Root&&<SparkV16Navigation path="/chat" onNavigate={navV16} blocked={needsConsent||!setupReady}/>}
+      {v16Root&&<SparkV16Navigation path={vision==="home"?"/":vision==="studio"||vision==="needs"?"/my-spark":vision==="library"?"/studio":"/chat"} onNavigate={navV16} blocked={needsConsent||!setupReady}/>}
       {/* Search Input */}
       <div className="relative flex items-center bg-input-background/60 border border-border/60 rounded-xl overflow-hidden shrink-0">
         <Search className="w-3.5 h-3.5 text-muted-foreground ml-3 shrink-0" />
@@ -2301,7 +2304,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
             </div>
           </footer>
-          <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path="/chat" onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
+          <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path={vision==="home"?"/":vision==="studio"||vision==="needs"?"/my-spark":vision==="library"?"/studio":"/chat"} onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
+          {v16Root&&vision&&!museGallery&&<div className="vision-overlay" role="dialog" aria-modal="true" aria-label={vision}><SparkVisionScreens surface={vision} onSurface={setVision} onClose={()=>setVision(null)} onOpenStudio={()=>setMuseGallery(true)} onDiscuss={title=>{setVision(null);setInputText(`Let’s revise ${title}: `);}} onReview={()=>{setVision(null);setMuseSettings("production");}} onLibrary={()=>{setVision(null);setMuseSettings("library");}}/></div>}
           {v16Root&&museGallery&&<div className="v16-gallery-overlay" role="dialog" aria-modal="true" aria-label="Gallery"><SparkV16Studio onNavigate={onNavigate} onClose={()=>setMuseGallery(false)} onDiscuss={(_id,title)=>{setMuseGallery(false);setInputText(`Let’s continue production ${title}.`);}}/></div>}
           {museSettings&&<ApprovedChatSettingsOverlay notice={museAdvancedNotice} page={museSettings} onClose={()=>setMuseSettings(null)} onOpenPage={setMuseSettings} onNavigate={navigateExisting}
             onResumeSetup={()=>{setMuseSettings(null);setSetupVisible(true);if(v16Root&&!needsConsent)setInputText("Help me set up my workspace");}}
