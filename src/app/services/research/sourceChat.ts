@@ -144,10 +144,12 @@ export function handleSourceChatMessage(
         ? parsed.segments.map((s) => ({
             text: `${s.speaker ? `${s.speaker}: ` : ""}${s.text}`,
             startSec: s.startSec,
+            endSec: s.endSec,
           }))
         : chunkSegmentsForAnalysis(parsed.segments, 1200).map((c) => ({
             text: c.text,
             startSec: c.startSec,
+            endSec: c.endSec,
           }));
     const base = createSourceMemory({
       id: newId(),

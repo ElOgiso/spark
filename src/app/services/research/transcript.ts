@@ -102,12 +102,9 @@ function parsePlain(input: string): TranscriptSegment[] {
     if (!cleaned) continue;
     segments.push({ startSec, endSec: null, speaker, text: cleaned });
   }
-  for (let i = 0; i < segments.length; i += 1) {
-    if (segments[i].startSec != null && segments[i].endSec == null) {
-      const next = segments.slice(i + 1).find((s) => s.startSec != null);
-      if (next) segments[i].endSec = next.startSec;
-    }
-  }
+  // No end inference: a plain timestamped line's end is unknown, so pause
+  // and speaking-rate measurement stay honest. Only SRT/WebVTT cues carry
+  // a real end time.
   return segments;
 }
 

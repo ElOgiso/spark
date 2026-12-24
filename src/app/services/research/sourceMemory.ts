@@ -24,6 +24,12 @@ export interface SourceChunk {
   text: string;
   /** Seconds into the source, when known. Never invented. */
   startSec: number | null;
+  /**
+   * End of this section in seconds, only when the source supplied one
+   * (SRT/WebVTT cues). Absent/null for older stored chunks and for plain
+   * timestamped lines, whose end is unknown — never inferred.
+   */
+  endSec?: number | null;
 }
 
 export interface SourceMemoryItem {

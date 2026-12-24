@@ -83,6 +83,21 @@ describe("sourceChat", () => {
     assert.match(reply?.spoken ?? "", /hooks immediately/);
   });
 
+  it("stores SRT cue ends so the breakdown can measure real pauses", () => {
+    const storage = fakeStorage();
+    const srt = [
+      "1\n00:00:00,000 --> 00:00:04,000\nThe hook decides everything here today.",
+      "2\n00:00:09,000 --> 00:00:15,000\nMost creators bury the payoff far too late.",
+      "3\n00:00:16,000 --> 00:00:20,000\nPut the promise up front first.",
+    ].join("\n\n");
+    handleSourceChatMessage(srt, "proj1", storage);
+    const items = loadSourceMemory(storage);
+    assert.equal(items[0].chunks[0].endSec, 4);
+    assert.equal(items[0].chunks[2].endSec, 20);
+    const reply = handleSourceChatMessage("break down this transcript", "proj1", storage);
+    assert.match(reply?.text ?? "", /Longest pause · 5s of silence from 0:04/);
+  });
+
   it("breakdown with only a queued link stays honest, production falls through", () => {
     const storage = fakeStorage();
     handleSourceChatMessage("https://youtu.be/dQw4w9WgXcQ", "proj1", storage);

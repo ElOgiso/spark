@@ -35,6 +35,15 @@ describe("transcript", () => {
     assert.equal(parsed.segments[0].text, "Welcome back.");
   });
 
+  it("plain timestamped lines keep an unknown end, cue ends are real", () => {
+    const plain = parseTranscript("[0:00] Hook line here\n[0:08] Second point lands");
+    assert.equal(plain.segments[0].startSec, 0);
+    assert.equal(plain.segments[0].endSec, null);
+    const srt = parseTranscript(SRT);
+    assert.equal(srt.segments[0].endSec, 3.5);
+    assert.equal(srt.segments[1].endSec, 7);
+  });
+
   it("keeps untimed plain lines untimed", () => {
     const parsed = parseTranscript("Hello there.\nGeneral Kenobi.");
     assert.equal(parsed.timed, false);

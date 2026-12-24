@@ -2,10 +2,13 @@
  * Inline transcript/video breakdown for Super Spark chat.
  *
  * Analyses only evidence actually stored for a remembered source: indexed
- * transcript chunks with their start times. Chunks carry no end time, so
- * this never claims a pause length, a cut pace, captions, retention, audio
- * or visual style. Those stay named as not measured until real shot,
- * caption or analytics evidence is supplied. No provider call, no credits.
+ * transcript chunks with their start times, plus real end times when the
+ * source supplied them (SRT/WebVTT cues). Pauses and speaking rate are
+ * measured only from those real ends; chunks without ends (older stored
+ * sources, plain timestamped lines) fall back to line-start gaps and never
+ * claim a pause. Cut pace, captions, retention, audio and visual style
+ * stay named as not measured until real shot, caption or analytics
+ * evidence is supplied. No provider call, no credits.
  */
 
 import { formatTimestamp, type SourceChunk } from "./sourceMemory";
@@ -16,6 +19,8 @@ export interface TranscriptBreakdown {
   timed: boolean;
   firstSpeechAtSec: number | null;
   lastLineAtSec: number | null;
+  /** End of the last timed line, only when a real end time is stored. */
+  lastLineEndSec: number | null;
   silentOpen: boolean;
   hookFirst3s: string;
   hookFirst5s: string;
@@ -24,6 +29,21 @@ export interface TranscriptBreakdown {
   /** Median start-to-start interval between lines, seconds. */
   medianLineIntervalSec: number | null;
   longestLineGap: { atSec: number; gapSec: number } | null;
+  /**
+   * Longest true pause between lines (next start minus previous real end),
+   * only when end times are stored and the pause is >= 2s. atSec is when
+   * the pause begins (the previous line's end).
+   */
+  longestPause: { atSec: number; pauseSec: number } | null;
+  /** Consecutive line pairs whose pause could be measured from real ends. */
+  measurablePauses: number;
+  /** Total speaking time (union of real line spans), seconds; null if no ends. */
+  speechSec: number | null;
+  /**
+   * Words in lines with real ends, per minute of speaking time; only when
+   * speaking time is >= 10s. Excludes pauses, unlike the span rate below.
+   */
+  speakingWordsPerMinute: number | null;
   /** Words over the first-to-last line span; only for spans >= 10s. */
   approxWordsPerMinute: number | null;
   notMeasured: string[];
@@ -69,6 +89,7 @@ export function analyseTranscriptChunks(chunks: SourceChunk[]): TranscriptBreakd
       timed: false,
       firstSpeechAtSec: null,
       lastLineAtSec: null,
+      lastLineEndSec: null,
       silentOpen: false,
       hookFirst3s: "",
       hookFirst5s: "",
@@ -76,6 +97,10 @@ export function analyseTranscriptChunks(chunks: SourceChunk[]): TranscriptBreakd
       speakers: speakersOf(usable),
       medianLineIntervalSec: null,
       longestLineGap: null,
+      longestPause: null,
+      measurablePauses: 0,
+      speechSec: null,
+      speakingWordsPerMinute: null,
       approxWordsPerMinute: null,
       notMeasured: ["hook timing", "speech pacing", ...NOT_MEASURED],
     };
@@ -98,6 +123,74 @@ export function analyseTranscriptChunks(chunks: SourceChunk[]): TranscriptBreakd
       longest = { atSec: timed[i - 1].startSec as number, gapSec: Math.round(gap * 10) / 10 };
     }
   }
+  // Real ends only: a valid end is finite and after its start. Overlapping
+  // cues are unioned so speaking time is never double-counted, and a pause
+  // is next start minus the latest end before it, never an invented end.
+  const withEnds = timed.filter(
+    (c) =>
+      c.endSec !== null &&
+      c.endSec !== undefined &&
+      Number.isFinite(c.endSec) &&
+      (c.endSec as number) > (c.startSec as number),
+  );
+  let speechSec: number | null = null;
+  let speakingWordsPerMinute: number | null = null;
+  if (withEnds.length) {
+    let union = 0;
+    let curStart = withEnds[0].startSec as number;
+    let curEnd = withEnds[0].endSec as number;
+    for (const c of withEnds.slice(1)) {
+      const s = c.startSec as number;
+      const e = c.endSec as number;
+      if (s > curEnd) {
+        union += curEnd - curStart;
+        curStart = s;
+        curEnd = e;
+      } else if (e > curEnd) {
+        curEnd = e;
+      }
+    }
+    union += curEnd - curStart;
+    speechSec = Math.round(union * 10) / 10;
+    if (union >= 10) {
+      const spokenWords = withEnds.reduce((n, c) => n + wordCount(c.text), 0);
+      speakingWordsPerMinute = Math.round(spokenWords / (union / 60));
+    }
+  }
+  let measurablePauses = 0;
+  let longestPause: { atSec: number; pauseSec: number } | null = null;
+  let latestEnd: number | null = null;
+  // A pause is measurable only when every earlier line has a real end;
+  // one end-less line could be filling the gap, so stay silent then.
+  let allEarlierHaveEnds = true;
+  for (const c of timed) {
+    const start = c.startSec as number;
+    if (allEarlierHaveEnds && latestEnd !== null && start >= latestEnd) {
+      measurablePauses += 1;
+      const pause = start - latestEnd;
+      if (!longestPause || pause > longestPause.pauseSec) {
+        longestPause = { atSec: latestEnd, pauseSec: Math.round(pause * 10) / 10 };
+      }
+    }
+    if (
+      c.endSec !== null &&
+      c.endSec !== undefined &&
+      Number.isFinite(c.endSec) &&
+      (c.endSec as number) > start
+    ) {
+      latestEnd = latestEnd === null ? (c.endSec as number) : Math.max(latestEnd, c.endSec as number);
+    } else {
+      allEarlierHaveEnds = false;
+    }
+  }
+  const lastChunk = timed[timed.length - 1];
+  const lastLineEndSec =
+    lastChunk.endSec !== null &&
+    lastChunk.endSec !== undefined &&
+    Number.isFinite(lastChunk.endSec) &&
+    (lastChunk.endSec as number) > last
+      ? (lastChunk.endSec as number)
+      : null;
   const span = last - first;
   return {
     lines: usable.length,
@@ -105,6 +198,7 @@ export function analyseTranscriptChunks(chunks: SourceChunk[]): TranscriptBreakd
     timed: true,
     firstSpeechAtSec: first,
     lastLineAtSec: last,
+    lastLineEndSec,
     silentOpen: first >= 2,
     hookFirst3s: hookText(3),
     hookFirst5s: hookText(5),
@@ -112,6 +206,10 @@ export function analyseTranscriptChunks(chunks: SourceChunk[]): TranscriptBreakd
     speakers: speakersOf(usable),
     medianLineIntervalSec: median(intervals),
     longestLineGap: longest && longest.gapSec >= 5 ? longest : null,
+    longestPause: longestPause && longestPause.pauseSec >= 2 ? longestPause : null,
+    measurablePauses,
+    speechSec,
+    speakingWordsPerMinute,
     approxWordsPerMinute: span >= 10 ? Math.round(words / (span / 60)) : null,
     notMeasured: NOT_MEASURED,
   };
@@ -127,13 +225,24 @@ export function formatTranscriptBreakdown(b: TranscriptBreakdown, title: string)
     );
     lines.push(
       `Speech · ${b.lines} lines · ${b.words} words · last line at ${formatTimestamp(b.lastLineAtSec)}` +
-        (b.approxWordsPerMinute ? ` · about ${b.approxWordsPerMinute} words per minute across the span` : "") +
+        (b.lastLineEndSec !== null ? `, ending ${formatTimestamp(b.lastLineEndSec)}` : "") +
+        (b.speakingWordsPerMinute
+          ? ` · about ${b.speakingWordsPerMinute} words per minute while speaking`
+          : b.approxWordsPerMinute
+            ? ` · about ${b.approxWordsPerMinute} words per minute across the span`
+            : "") +
         (b.speakers.length ? ` · speakers: ${b.speakers.join(", ")}` : ""),
     );
     if (b.medianLineIntervalSec !== null) {
       lines.push(`Line cadence · a new line every ${b.medianLineIntervalSec}s (median start to start)`);
     }
-    if (b.longestLineGap) {
+    if (b.longestPause) {
+      lines.push(
+        `Longest pause · ${b.longestPause.pauseSec}s of silence from ${formatTimestamp(b.longestPause.atSec)}`,
+      );
+    } else if (b.measurablePauses > 0) {
+      lines.push(`Pauses · no pause of 2s or more between lines (measured from line ends)`);
+    } else if (b.longestLineGap) {
       lines.push(
         `Longest gap between line starts · ${b.longestLineGap.gapSec}s after ${formatTimestamp(b.longestLineGap.atSec)}`,
       );
@@ -156,8 +265,9 @@ export function spokenBreakdownSummary(b: TranscriptBreakdown): string {
     : b.silentOpen
       ? `It opens silently, with first speech at ${formatTimestamp(b.firstSpeechAtSec)}.`
       : `It hooks immediately: ${b.hookFirst5s || b.openingLine}`;
-  const second = b.approxWordsPerMinute
-    ? `Speech runs at about ${b.approxWordsPerMinute} words per minute across ${b.lines} lines. The full breakdown is on screen.`
+  const rate = b.speakingWordsPerMinute ?? b.approxWordsPerMinute;
+  const second = rate
+    ? `Speech runs at about ${rate} words per minute across ${b.lines} lines. The full breakdown is on screen.`
     : `The full breakdown is on screen, with anything unmeasured named as a gap.`;
   return `${first} ${second}`;
 }
