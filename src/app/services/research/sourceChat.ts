@@ -66,17 +66,32 @@ export function loadSourceMemory(storage: StorageLike | null = defaultStorage())
   }
 }
 
+/**
+ * Persists source memory. Returns false when storage is unavailable, full
+ * or blocked, so callers can answer honestly instead of issuing a saved /
+ * indexed / removed receipt for something that never landed. Never throws
+ * into the send path.
+ */
 export function saveSourceMemory(
   items: SourceMemoryItem[],
   storage: StorageLike | null = defaultStorage(),
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return false;
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-MAX_ITEMS)));
+    return true;
   } catch {
-    // Storage full/blocked: the reply already states what happened in chat;
-    // never throw into the send path.
+    return false;
   }
+}
+
+function storageFailureReply(action: string): SourceChatReply {
+  return {
+    text:
+      `I could not ${action} on this device — its storage is full or blocked, ` +
+      `so nothing changed in memory. Free some space or remove a saved source, then try again.`,
+    spoken: `I could not ${action} on this device because its storage is full or blocked. Nothing changed in memory.`,
+  };
 }
 
 // Full URLs, plus the scheme-less forms people actually paste:
@@ -165,17 +180,29 @@ export function handleSourceChatMessage(
         i.status === "ready" &&
         i.chunks.length > 0 &&
         i.dedupeKey.includes("::pasted-transcript-") &&
-        sourceChunksFingerprint(i.chunks) === fingerprint,
+        (i.dedupeKey.endsWith(`::pasted-transcript-${fingerprint}`) ||
+          sourceChunksFingerprint(i.chunks) === fingerprint),
     );
     if (existing) {
       const gainsCueEnds =
         chunks.some((c) => c.endSec != null) && !existing.chunks.some((c) => c.endSec != null);
       if (gainsCueEnds) {
         const upgraded = { ...existing, chunks };
-        saveSourceMemory(
-          items.map((i) => (i.id === existing.id ? upgraded : i)),
-          storage,
-        );
+        if (
+          !saveSourceMemory(
+            items.map((i) => (i.id === existing.id ? upgraded : i)),
+            storage,
+          )
+        ) {
+          return {
+            text:
+              `That transcript is already saved for this project, so I kept the one copy, ` +
+              `but I could not update it with the cue end times — this device's storage is ` +
+              `full or blocked. The saved copy is unchanged and still searchable.`,
+            spoken:
+              "That transcript was already saved, but I could not add its cue end times because storage is full or blocked. The saved copy is unchanged.",
+          };
+        }
         return {
           text:
             `That transcript is already saved for this project, so I kept one copy and ` +
@@ -205,7 +232,35 @@ export function handleSourceChatMessage(
         spoken: "I could not read that transcript. Try pasting it with timestamps.",
       };
     }
-    saveSourceMemory([...items, ready], storage);
+    let stored = ready;
+    let compactNote = "";
+    if (!saveSourceMemory([...items, ready], storage)) {
+      // Device storage nearly full: one compact copy (grouped sections,
+      // citations land on the section start) beats a false "added" receipt
+      // for a transcript that would vanish on reload.
+      const compactChunks = chunkSegmentsForAnalysis(parsed.segments, 1200).map((c) => ({
+        text: c.text,
+        startSec: c.startSec,
+        endSec: c.endSec,
+      }));
+      const compact =
+        compactChunks.length < chunks.length ? completeIndexing(base, compactChunks) : null;
+      if (!compact || compact.status !== "ready" || !saveSourceMemory([...items, compact], storage)) {
+        return {
+          text:
+            `I read that transcript (${stats.segmentCount} lines, about ${stats.wordCount} words) ` +
+            `but could not save it to this device's memory — storage is full or blocked, so it is ` +
+            `not searchable and would not survive a reload. Free some space, remove a saved ` +
+            `source, or paste a shorter transcript, then try again.`,
+          spoken:
+            "I read that transcript but could not save it because this device's storage is full or blocked. It is not searchable yet.",
+        };
+      }
+      stored = compact;
+      compactNote =
+        " Device storage was nearly full, so I stored it in compact sections; " +
+        "search citations land on the start of the matching section.";
+    }
     const duration = formatTranscriptTimestamp(stats.durationSec);
     const speakerNote = stats.speakers.length
       ? ` Speakers: ${stats.speakers.slice(0, 6).join(", ")}.`
@@ -216,9 +271,9 @@ export function handleSourceChatMessage(
     return {
       text:
         `Transcript added to memory: ${stats.segmentCount} lines, about ${stats.wordCount} words, ` +
-        `${ready.chunks.length} searchable section${ready.chunks.length === 1 ? "" : "s"}.${speakerNote}${timeNote} ` +
+        `${stored.chunks.length} searchable section${stored.chunks.length === 1 ? "" : "s"}.${speakerNote}${timeNote}${compactNote} ` +
         `Ask me to search it, for example: search for "hook" in the transcript.`,
-      spoken: `Transcript added to memory with ${ready.chunks.length} searchable sections. Ask me to search it any time.`,
+      spoken: `Transcript added to memory with ${stored.chunks.length} searchable sections. Ask me to search it any time.`,
     };
   }
 
@@ -276,7 +331,9 @@ export function handleSourceChatMessage(
       };
     }
     const { item, receipt } = removeSource(latest);
-    saveSourceMemory(items.map((i) => (i.id === item.id ? item : i)), storage);
+    if (!saveSourceMemory(items.map((i) => (i.id === item.id ? item : i)), storage)) {
+      return storageFailureReply("remove that source");
+    }
     return { text: receipt, spoken: receipt };
   }
 
@@ -342,7 +399,19 @@ export function handleSourceChatMessage(
         saved.push(candidate);
       }
     }
-    if (saved.length) saveSourceMemory([...items, ...saved], storage);
+    if (saved.length && !saveSourceMemory([...items, ...saved], storage)) {
+      const alreadyNote = already.length
+        ? ` ${already.length} link${already.length === 1 ? " was" : "s were"} already saved and remain${already.length === 1 ? "s" : ""} in memory.`
+        : "";
+      return {
+        text:
+          `I could not save ${saved.length === 1 ? "that link" : `those ${saved.length} links`} ` +
+          `to this device's memory — storage is full or blocked, so ${saved.length === 1 ? "it is" : "they are"} ` +
+          `not queued to be read.${alreadyNote} Free some space or remove a saved source, then paste again.`,
+        spoken:
+          "I could not save that to this device's memory because storage is full or blocked. It is not queued.",
+      };
+    }
     const overflowNote = overflow
       ? ` ${overflow} more link${overflow === 1 ? " was" : "s were"} not saved (limit ${MAX_LINKS_PER_MESSAGE} per message) — paste ${overflow === 1 ? "it" : "them"} again to add ${overflow === 1 ? "it" : "them"}.`
       : "";

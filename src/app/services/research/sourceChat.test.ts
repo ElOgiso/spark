@@ -206,4 +206,71 @@ describe("sourceChat", () => {
     const corrupt = { getItem: () => "{nope", setItem: () => {} };
     assert.deepEqual(loadSourceMemory(corrupt), []);
   });
+
+  it("never claims a save that storage rejected", () => {
+    const blocked = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    const link = handleSourceChatMessage("https://youtu.be/dQw4w9WgXcQ", "proj1", blocked);
+    assert.match(link?.text ?? "", /could not save/);
+    assert.match(link?.text ?? "", /not queued/);
+    assert.doesNotMatch(link?.text ?? "", /Saved that/);
+    const transcript = handleSourceChatMessage(TRANSCRIPT, "proj1", blocked);
+    assert.match(transcript?.text ?? "", /could not save it/);
+    assert.match(transcript?.text ?? "", /not searchable/);
+    assert.doesNotMatch(transcript?.text ?? "", /Transcript added/);
+    // No storage at all is the same honest failure, not a silent save.
+    const none = handleSourceChatMessage("https://youtu.be/dQw4w9WgXcQ", "proj1", null);
+    assert.match(none?.text ?? "", /could not save/);
+  });
+
+  it("stores a compact copy when full per-line storage does not fit", () => {
+    const map = new Map<string, string>();
+    const tight = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (v.length > 4000) throw new Error("QuotaExceededError");
+        map.set(k, v);
+      },
+    };
+    const lines = Array.from(
+      { length: 60 },
+      (_, n) => `[${Math.floor(n / 6)}:${String((n % 6) * 10).padStart(2, "0")}] Line ${n} about the hook and payoff.`,
+    ).join("\n");
+    const reply = handleSourceChatMessage(lines, "proj1", tight);
+    assert.match(reply?.text ?? "", /Transcript added to memory/);
+    assert.match(reply?.text ?? "", /compact sections/);
+    const items = loadSourceMemory(tight);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].status, "ready");
+    assert.ok(items[0].chunks.length < 60);
+    // Re-pasting recognises the compact copy instead of storing another.
+    const again = handleSourceChatMessage(lines, "proj1", tight);
+    assert.match(again?.text ?? "", /already saved/);
+    assert.equal(loadSourceMemory(tight).length, 1);
+    const found = handleSourceChatMessage('search for "Line 42" in the transcript', "proj1", tight);
+    assert.match(found?.text ?? "", /Line 42/);
+  });
+
+  it("does not claim a removal that storage rejected", () => {
+    const map = new Map<string, string>();
+    let failing = false;
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failing) throw new Error("QuotaExceededError");
+        map.set(k, v);
+      },
+    };
+    handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
+    failing = true;
+    const reply = handleSourceChatMessage("forget that source", "proj1", storage);
+    assert.match(reply?.text ?? "", /could not remove that source/);
+    assert.doesNotMatch(reply?.text ?? "", /Removed/);
+    failing = false;
+    assert.equal(loadSourceMemory(storage).filter((i) => i.status !== "removed").length, 1);
+  });
 });
