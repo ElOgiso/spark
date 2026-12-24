@@ -30,6 +30,6 @@
  .spark-muse-composer :is(textarea,input){font-size:16px}
  .spark-muse-nav{padding:4px max(24px,var(--sar)) calc(4px + var(--sab)) max(24px,var(--sal));background:rgba(15,11,26,.96)}
  .spark-muse-shell[data-keyboard-open="true"] .spark-muse-nav{display:none}
- .spark-muse-shell[data-keyboard-open="true"] .spark-muse-composer{padding-bottom:calc(8px + var(--sab))}
+ .spark-muse-shell[data-keyboard-open="true"] .spark-muse-composer{padding-bottom:8px}
 }
 @media (prefers-reduced-motion:reduce){.spark-muse-header *, .spark-muse-header *::before, .spark-muse-header *::after{animation:none!important;transition:none!important}}

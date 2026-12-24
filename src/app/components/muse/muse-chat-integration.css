@@ -29,7 +29,7 @@
  .spark-muse-approved-nav button[aria-current="page"]{color:var(--violet2);background:rgba(167,139,250,.16);margin:0 16px}
  .spark-muse-approved-nav button span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
  .spark-muse-chat-host .spark-muse-shell[data-keyboard-open="true"] .spark-muse-nav{display:none!important}
- .spark-muse-chat-host .spark-muse-shell[data-keyboard-open="true"] .spark-muse-composer{padding-bottom:calc(8px + var(--sab))!important}
+ .spark-muse-chat-host .spark-muse-shell[data-keyboard-open="true"] .spark-muse-composer{padding-bottom:8px!important}
  .spark-muse-drawer-host{position:relative;z-index:70;--app-h:var(--spark-app-h,100dvh);font:15.5px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--text)}
  .spark-muse-drawer-host *{box-sizing:border-box}
  .spark-muse-drawer-host button{font:inherit;cursor:pointer;background:none;border:0;color:inherit;min-height:36px}

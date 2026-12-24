@@ -11,7 +11,7 @@ const poster=(c:ChatProductionCardView)=>safeChatMediaUrl(c.production.thumbnail
 const isReview=(c:ChatProductionCardView)=>!c.active&&(c.status==="Ready for Review"||c.review?.status==="Pending Review"||c.status==="Needs Edit");
 const pct=(c:ChatProductionCardView)=>typeof c.production.generationProgress?.percent==="number"?Math.round(Math.max(0,Math.min(100,c.production.generationProgress.percent))):null;
 
-export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDiscuss,onReview,onLibrary}:{surface:VisionSurface;onSurface:(s:VisionSurface)=>void;onClose:()=>void;onOpenStudio:()=>void;onDiscuss:(t:string)=>void;onReview:()=>void;onLibrary:()=>void}){
+export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDiscuss,onReview,onLibrary,onOpenMenu}:{surface:VisionSurface;onSurface:(s:VisionSurface)=>void;onClose:()=>void;onOpenStudio:()=>void;onDiscuss:(t:string)=>void;onReview:()=>void;onLibrary:()=>void;onOpenMenu:()=>void}){
  const auth=useAuth(),spark=useSpark(),brandId=auth.brand?.id||"";
  const ready=hubWorkspaceReady({ownerId:auth.currentUser?.id,brandId,brandOwnerId:auth.brand?.owner_id,loadedBrandId:spark.workspaceLoad.brandId,status:spark.workspaceLoad.status,access:auth.accessStatus,authenticated:auth.isAuthenticated})&&spark.brand?.id===brandId;
  const {cards}=projectHubProduction(brandId,ready,spark.productions||[],spark.reviewItems||[],spark.publishJobs||[]);
@@ -28,7 +28,7 @@ export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDis
     <span>{c.production.generationProgress?.message||(isReview(c)?"One look from you and Spark can lock it.":c.active?"Spark is directing this now.":c.status)}</span>
     {pct(c)!==null&&c.active&&<span className="vision-bar"><i style={{width:pct(c)+"%"}}/></span>}</span>
     {pct(c)!==null&&c.active&&<strong className="vision-pct">{pct(c)}%</strong>}</button>{action}</article>;
- const head=(title:string,sub:string)=><><header className="vision-top"><span className="vision-disc" aria-hidden>≡</span><b>{title}</b><button className="vision-disc" aria-label="Back to chat" onClick={onClose}><X size={18}/></button></header>
+ const head=(title:string,sub:string)=><><header className="vision-top"><button type="button" className="vision-disc" aria-label="Open side menu" aria-haspopup="dialog" onClick={onOpenMenu}>≡</button><b>{title}</b><button className="vision-disc" aria-label="Back to chat" onClick={onClose}><X size={18}/></button></header>
   <h1 className="vision-h1">{title==="Home"?`${greet}${name?", "+name:""}.`:title}</h1><p className="vision-sub">{sub}</p></>;
  const empty=(t:string)=><p className="vision-empty">{ready?t:"Loading your workspace…"}</p>;
 
