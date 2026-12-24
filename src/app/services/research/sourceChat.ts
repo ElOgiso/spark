@@ -66,23 +66,55 @@ export function loadSourceMemory(storage: StorageLike | null = defaultStorage())
   }
 }
 
+export interface SaveSourceMemoryResult {
+  saved: boolean;
+  /** Live sources pushed out by the device cap, oldest first. */
+  evicted: SourceMemoryItem[];
+}
+
 /**
- * Persists source memory. Returns false when storage is unavailable, full
- * or blocked, so callers can answer honestly instead of issuing a saved /
- * indexed / removed receipt for something that never landed. Never throws
- * into the send path.
+ * Persists source memory. `saved` is false when storage is unavailable,
+ * full or blocked, so callers can answer honestly instead of issuing a
+ * saved / indexed / removed receipt for something that never landed.
+ * The device cap drops forgotten (removed) tombstones first, then the
+ * oldest live sources; live evictions are returned so the receipt can
+ * name them instead of a source vanishing silently. Never throws into
+ * the send path.
  */
 export function saveSourceMemory(
   items: SourceMemoryItem[],
   storage: StorageLike | null = defaultStorage(),
-): boolean {
-  if (!storage) return false;
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-MAX_ITEMS)));
-    return true;
-  } catch {
-    return false;
+): SaveSourceMemoryResult {
+  if (!storage) return { saved: false, evicted: [] };
+  const kept = [...items];
+  const evicted: SourceMemoryItem[] = [];
+  while (kept.length > MAX_ITEMS) {
+    const tombstone = kept.findIndex((i) => i.status === "removed");
+    const [gone] = kept.splice(tombstone >= 0 ? tombstone : 0, 1);
+    if (gone.status !== "removed") evicted.push(gone);
   }
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(kept));
+    return { saved: true, evicted };
+  } catch {
+    return { saved: false, evicted: [] };
+  }
+}
+
+/** Honest receipt suffix naming any live sources the cap pushed out. */
+function evictionNote(evicted: SourceMemoryItem[]): string {
+  if (!evicted.length) return "";
+  const names = evicted
+    .slice(0, 3)
+    .map((i) => i.title.length > 80 ? `${i.title.slice(0, 77)}…` : i.title)
+    .join(", ");
+  const more = evicted.length > 3 ? ` and ${evicted.length - 3} more` : "";
+  const one = evicted.length === 1;
+  return (
+    ` Memory on this device holds ${MAX_ITEMS} sources, so the oldest saved ` +
+    `source${one ? "" : "s"} (${names}${more}) ${one ? "was" : "were"} dropped ` +
+    `to make room — paste ${one ? "it" : "them"} again if you still need ${one ? "it" : "them"}.`
+  );
 }
 
 function storageFailureReply(action: string): SourceChatReply {
@@ -188,12 +220,11 @@ export function handleSourceChatMessage(
         chunks.some((c) => c.endSec != null) && !existing.chunks.some((c) => c.endSec != null);
       if (gainsCueEnds) {
         const upgraded = { ...existing, chunks };
-        if (
-          !saveSourceMemory(
-            items.map((i) => (i.id === existing.id ? upgraded : i)),
-            storage,
-          )
-        ) {
+        const upgradeSave = saveSourceMemory(
+          items.map((i) => (i.id === existing.id ? upgraded : i)),
+          storage,
+        );
+        if (!upgradeSave.saved) {
           return {
             text:
               `That transcript is already saved for this project, so I kept the one copy, ` +
@@ -207,7 +238,7 @@ export function handleSourceChatMessage(
           text:
             `That transcript is already saved for this project, so I kept one copy and ` +
             `updated it with the cue end times from this paste. It has ${existing.chunks.length} ` +
-            `searchable section${existing.chunks.length === 1 ? "" : "s"} and pause timing is now measurable.`,
+            `searchable section${existing.chunks.length === 1 ? "" : "s"} and pause timing is now measurable.${evictionNote(upgradeSave.evicted)}`,
           spoken: "That transcript was already saved. I kept one copy and added its cue end times.",
         };
       }
@@ -234,7 +265,8 @@ export function handleSourceChatMessage(
     }
     let stored = ready;
     let compactNote = "";
-    if (!saveSourceMemory([...items, ready], storage)) {
+    let addSave = saveSourceMemory([...items, ready], storage);
+    if (!addSave.saved) {
       // Device storage nearly full: one compact copy (grouped sections,
       // citations land on the section start) beats a false "added" receipt
       // for a transcript that would vanish on reload.
@@ -245,7 +277,11 @@ export function handleSourceChatMessage(
       }));
       const compact =
         compactChunks.length < chunks.length ? completeIndexing(base, compactChunks) : null;
-      if (!compact || compact.status !== "ready" || !saveSourceMemory([...items, compact], storage)) {
+      addSave =
+        compact && compact.status === "ready"
+          ? saveSourceMemory([...items, compact], storage)
+          : { saved: false, evicted: [] };
+      if (!compact || compact.status !== "ready" || !addSave.saved) {
         return {
           text:
             `I read that transcript (${stats.segmentCount} lines, about ${stats.wordCount} words) ` +
@@ -271,9 +307,9 @@ export function handleSourceChatMessage(
     return {
       text:
         `Transcript added to memory: ${stats.segmentCount} lines, about ${stats.wordCount} words, ` +
-        `${stored.chunks.length} searchable section${stored.chunks.length === 1 ? "" : "s"}.${speakerNote}${timeNote}${compactNote} ` +
+        `${stored.chunks.length} searchable section${stored.chunks.length === 1 ? "" : "s"}.${speakerNote}${timeNote}${compactNote}${evictionNote(addSave.evicted)} ` +
         `Ask me to search it, for example: search for "hook" in the transcript.`,
-      spoken: `Transcript added to memory with ${stored.chunks.length} searchable sections. Ask me to search it any time.`,
+      spoken: `Transcript added to memory with ${stored.chunks.length} searchable sections.${addSave.evicted.length ? " The oldest saved source was dropped to make room." : ""} Ask me to search it any time.`,
     };
   }
 
@@ -331,10 +367,14 @@ export function handleSourceChatMessage(
       };
     }
     const { item, receipt } = removeSource(latest);
-    if (!saveSourceMemory(items.map((i) => (i.id === item.id ? item : i)), storage)) {
+    const forgetSave = saveSourceMemory(
+      items.map((i) => (i.id === item.id ? item : i)),
+      storage,
+    );
+    if (!forgetSave.saved) {
       return storageFailureReply("remove that source");
     }
-    return { text: receipt, spoken: receipt };
+    return { text: receipt + evictionNote(forgetSave.evicted), spoken: receipt };
   }
 
   // Breakdown from stored evidence only: latest ready source in scope.
@@ -399,7 +439,10 @@ export function handleSourceChatMessage(
         saved.push(candidate);
       }
     }
-    if (saved.length && !saveSourceMemory([...items, ...saved], storage)) {
+    const linkSave = saved.length
+      ? saveSourceMemory([...items, ...saved], storage)
+      : { saved: true, evicted: [] as SourceMemoryItem[] };
+    if (saved.length && !linkSave.saved) {
       const alreadyNote = already.length
         ? ` ${already.length} link${already.length === 1 ? " was" : "s were"} already saved and remain${already.length === 1 ? "s" : ""} in memory.`
         : "";
@@ -432,8 +475,8 @@ export function handleSourceChatMessage(
         text:
           `Saved that ${kindLabel(candidate)} to this project's memory, queued to be read. ` +
           `I have not read it yet, so I will not pretend to know what is in it. ` +
-          `Paste its transcript and it becomes searchable immediately, with timestamp citations.`,
-        spoken: `Saved that ${kindLabel(candidate)}, queued to be read. Paste its transcript to make it searchable now.`,
+          `Paste its transcript and it becomes searchable immediately, with timestamp citations.${evictionNote(linkSave.evicted)}`,
+        spoken: `Saved that ${kindLabel(candidate)}, queued to be read.${linkSave.evicted.length ? " The oldest saved source was dropped to make room." : ""} Paste its transcript to make it searchable now.`,
       };
     }
     const lines = [
@@ -444,7 +487,7 @@ export function handleSourceChatMessage(
       ? `Saved ${saved.length} source${saved.length === 1 ? "" : "s"} to this project's memory, queued to be read. I have not read them yet, so I will not pretend to know what is in them. Paste a transcript and it becomes searchable immediately, with timestamp citations.`
       : "Nothing new to save — every link was already in this project's memory.";
     return {
-      text: `${savedNote}\n${lines.join("\n")}${overflowNote}`,
+      text: `${savedNote}\n${lines.join("\n")}${overflowNote}${evictionNote(linkSave.evicted)}`,
       spoken: saved.length
         ? `Saved ${saved.length} source${saved.length === 1 ? "" : "s"}, queued to be read.${already.length ? ` ${already.length} ${already.length === 1 ? "was" : "were"} already saved.` : ""}`
         : "Those links were already saved for this project.",

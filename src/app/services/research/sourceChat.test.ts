@@ -273,4 +273,59 @@ describe("sourceChat", () => {
     failing = false;
     assert.equal(loadSourceMemory(storage).filter((i) => i.status !== "removed").length, 1);
   });
+
+  it("names the oldest source dropped when device memory is full", () => {
+    const storage = fakeStorage();
+    const seed = Array.from({ length: 100 }, (_, n) => ({
+      id: `seed-${n}`,
+      kind: "web-link",
+      ownership: "reference",
+      scopeId: "proj1",
+      title: `https://example.com/old-${n}`,
+      url: `https://example.com/old-${n}`,
+      dedupeKey: `proj1::https://example.com/old-${n}`,
+      status: "pending",
+      chunks: [],
+      failureReason: null,
+      addedAt: "2026-12-24T00:00:00.000Z",
+      indexedAt: null,
+    }));
+    storage.setItem("spark.sourceMemory.v1", JSON.stringify(seed));
+    const reply = handleSourceChatMessage("https://example.com/new-one", "proj1", storage);
+    assert.match(reply?.text ?? "", /Saved that web link/);
+    assert.match(reply?.text ?? "", /holds 100 sources/);
+    assert.match(reply?.text ?? "", /old-0/);
+    assert.match(reply?.text ?? "", /dropped to make room/);
+    const items = loadSourceMemory(storage);
+    assert.equal(items.length, 100);
+    assert.ok(!items.some((i) => i.id === "seed-0"));
+    assert.ok(items.some((i) => i.title.includes("new-one")));
+  });
+
+  it("drops forgotten tombstones before any live source at the cap", () => {
+    const storage = fakeStorage();
+    const seed = Array.from({ length: 104 }, (_, n) => ({
+      id: `seed-${n}`,
+      kind: "web-link",
+      ownership: "reference",
+      scopeId: "proj1",
+      title: `https://example.com/old-${n}`,
+      url: `https://example.com/old-${n}`,
+      dedupeKey: `proj1::https://example.com/old-${n}`,
+      status: n < 5 ? "removed" : "pending",
+      chunks: [],
+      failureReason: null,
+      addedAt: "2026-12-24T00:00:00.000Z",
+      indexedAt: null,
+    }));
+    storage.setItem("spark.sourceMemory.v1", JSON.stringify(seed));
+    const reply = handleSourceChatMessage("https://example.com/new-one", "proj1", storage);
+    assert.match(reply?.text ?? "", /Saved that web link/);
+    assert.doesNotMatch(reply?.text ?? "", /dropped to make room/);
+    const items = loadSourceMemory(storage);
+    assert.equal(items.length, 100);
+    // Every live seed survives; only tombstones made room.
+    assert.equal(items.filter((i) => i.status !== "removed").length, 100);
+    assert.ok(items.some((i) => i.id === "seed-5"));
+  });
 });
