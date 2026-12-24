@@ -200,6 +200,8 @@ export interface VoiceAudioLike {
   pause(): void;
   onended: (() => void) | null;
   onplaying?: (() => void) | null;
+  preload?: string;
+  load?: () => void;
 }
 
 export interface VoiceQueueOptions {
@@ -218,6 +220,8 @@ interface QueueItem {
   status: "pending" | "synthesizing" | "ready" | "playing" | "done" | "failed";
   url: string | null;
   controller: AbortController | null;
+  /** Preloaded element for this sentence, created before its turn. */
+  audio: VoiceAudioLike | null;
   /** True when awaiting another item's synthesis of the same sentence. */
   shared: boolean;
 }
@@ -244,7 +248,7 @@ export class VoiceQueue {
     const trimmed = sentence.trim();
     if (!trimmed) return;
     if (!this.active) this.firstAudioFired = false;
-    this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null, shared: false });
+    this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null, shared: false, audio: null });
     this.pump();
   }
 
@@ -252,7 +256,14 @@ export class VoiceQueue {
   cancel(): void {
     this.generation++;
     this.inFlightSynth.clear();
-    for (const item of this.items) item.controller?.abort();
+    for (const item of this.items) {
+      item.controller?.abort();
+      if (item.audio && item.audio !== this.currentAudio) {
+        try { item.audio.pause(); } catch { /* never started */ }
+        item.audio.onended = null;
+        item.audio = null;
+      }
+    }
     this.items = [];
     this.playing = false;
     if (this.currentAudio) {
@@ -315,7 +326,30 @@ export class VoiceQueue {
           this.playNext();
         });
     }
+    this.prepareNext();
     this.playNext();
+  }
+
+  /**
+   * Create and load the next ready sentence's audio element while the
+   * current one is still playing. Without this the element is only
+   * created after the previous sentence ends, so MP3 decode of the
+   * blob/data URL starts then and inserts a gap between sentences,
+   * drifting voice behind the text already shown.
+   */
+  private prepareNext(): void {
+    if (!this.playing) return;
+    const next = this.items.find(
+      (item) => item.status === "ready" && item.url && !item.audio,
+    );
+    if (!next || !next.url) return;
+    const createAudio = this.options.createAudio ?? ((url: string) => new Audio(url) as VoiceAudioLike);
+    try {
+      const audio = createAudio(next.url);
+      audio.preload = "auto";
+      audio.load?.();
+      next.audio = audio;
+    } catch { /* playNext creates a fresh element as before */ }
   }
 
   private remember(sentence: string, url: string): void {
@@ -342,7 +376,8 @@ export class VoiceQueue {
     head.status = "playing";
     this.playing = true;
     const createAudio = this.options.createAudio ?? ((url: string) => new Audio(url) as VoiceAudioLike);
-    const audio = createAudio(head.url);
+    const audio = head.audio ?? createAudio(head.url);
+    head.audio = null;
     this.currentAudio = audio;
     const advance = () => {
       if (generation !== this.generation) return;
@@ -363,6 +398,7 @@ export class VoiceQueue {
       }
     };
     if ("onplaying" in audio) audio.onplaying = markStarted;
+    this.prepareNext();
     audio.play().then(
       // Some players never fire onplaying; a resolved play() still starts
       // the sentence, so text/animation sync fires exactly once either way.

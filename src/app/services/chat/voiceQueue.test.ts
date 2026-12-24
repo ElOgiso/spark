@@ -306,3 +306,38 @@ test("duplicate sentence in flight shares one synthesis, plays twice", async () 
   assert.deepEqual(played, ["url-repeat", "url-repeat"]);
   assert.equal(syntheses, 1);
 });
+
+test("next sentence audio is preloaded while current plays, same element then plays", async () => {
+  const played: string[] = [];
+  const loaded: string[] = [];
+  const audios: VoiceAudioLike[] = [];
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio: (url: string): VoiceAudioLike => {
+      const audio: VoiceAudioLike = {
+        onended: null,
+        onplaying: null,
+        play: async () => { played.push(url); audio.onplaying?.(); },
+        pause: () => {},
+        load: () => { loaded.push(url); },
+      };
+      audios.push(audio);
+      return audio;
+    },
+    synthesize: async (sentence) => `url-${sentence.slice(0, 3).toLowerCase()}`,
+  });
+  queue.enqueue("One opening sentence here.");
+  queue.enqueue("Two following sentence here.");
+  await tick();
+  await tick();
+  // First is playing; second element already exists and was loaded,
+  // before the first ends, so no decode gap between sentences.
+  assert.deepEqual(played, ["url-one"]);
+  assert.equal(audios.length, 2);
+  assert.deepEqual(loaded, ["url-two"]);
+  assert.equal(audios[1].preload, "auto");
+  audios[0].onended?.();
+  await tick();
+  assert.deepEqual(played, ["url-one", "url-two"]);
+  assert.equal(audios.length, 2, "preloaded element is reused, not recreated");
+});
