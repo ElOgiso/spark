@@ -19,6 +19,7 @@ import {
   findDuplicate,
   removeSource,
   searchSourceMemory,
+  sourceChunksFingerprint,
   sourceStatusSummary,
   type SourceMemoryItem,
 } from "./sourceMemory";
@@ -155,9 +156,45 @@ export function handleSourceChatMessage(
             startSec: c.startSec,
             endSec: c.endSec,
           }));
+    // Content-addressed, not timestamp-addressed: pasting the same
+    // transcript again (even in another format, or stored before this
+    // dedupe existed) is one memory, not a second searchable copy.
+    const fingerprint = sourceChunksFingerprint(chunks);
+    const existing = scoped.find(
+      (i) =>
+        i.status === "ready" &&
+        i.chunks.length > 0 &&
+        i.dedupeKey.includes("::pasted-transcript-") &&
+        sourceChunksFingerprint(i.chunks) === fingerprint,
+    );
+    if (existing) {
+      const gainsCueEnds =
+        chunks.some((c) => c.endSec != null) && !existing.chunks.some((c) => c.endSec != null);
+      if (gainsCueEnds) {
+        const upgraded = { ...existing, chunks };
+        saveSourceMemory(
+          items.map((i) => (i.id === existing.id ? upgraded : i)),
+          storage,
+        );
+        return {
+          text:
+            `That transcript is already saved for this project, so I kept one copy and ` +
+            `updated it with the cue end times from this paste. It has ${existing.chunks.length} ` +
+            `searchable section${existing.chunks.length === 1 ? "" : "s"} and pause timing is now measurable.`,
+          spoken: "That transcript was already saved. I kept one copy and added its cue end times.",
+        };
+      }
+      return {
+        text:
+          `That transcript is already saved for this project, so I did not add a second copy. ` +
+          `It has ${existing.chunks.length} searchable section${existing.chunks.length === 1 ? "" : "s"}. ` +
+          `Ask me to search it, for example: search for "hook" in the transcript.`,
+        spoken: "That transcript is already saved for this project, so I did not add a second copy.",
+      };
+    }
     const base = createSourceMemory({
       id: newId(),
-      input: `pasted-transcript-${Date.now()}`,
+      input: `pasted-transcript-${fingerprint}`,
       title: "Pasted transcript",
       scopeId,
     });

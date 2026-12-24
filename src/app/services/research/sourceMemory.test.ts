@@ -9,6 +9,7 @@ import {
   findDuplicate,
   removeSource,
   searchSourceMemory,
+  sourceChunksFingerprint,
   sourceStatusSummary,
 } from "./sourceMemory";
 
@@ -72,6 +73,24 @@ describe("sourceMemory", () => {
     assert.equal(item.chunks.length, 0);
     assert.match(receipt, /2 indexed sections deleted/);
     assert.throws(() => beginIndexing(item));
+  });
+
+  it("fingerprints chunk content, ignoring case, spacing and cue ends", () => {
+    const a = sourceChunksFingerprint([{ text: "The  hook lands", startSec: 3, endSec: 5 }]);
+    const b = sourceChunksFingerprint([{ text: "the hook lands", startSec: 3 }]);
+    const shifted = sourceChunksFingerprint([{ text: "the hook lands", startSec: 4 }]);
+    assert.equal(a, b);
+    assert.notEqual(a, shifted);
+  });
+
+  it("search never answers twice from legacy duplicate copies", () => {
+    const make = (id: string) =>
+      completeIndexing(
+        createSourceMemory({ id, input: `pasted-transcript-${id}`, title: "Pasted transcript", scopeId: "ch1" }),
+        [{ text: "The hook promises a result", startSec: 65 }],
+      );
+    const hits = searchSourceMemory([make("1"), make("2")], "ch1", "hook");
+    assert.equal(hits.length, 1);
   });
 
   it("citation without timestamp invents none", () => {

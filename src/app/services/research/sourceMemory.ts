@@ -124,6 +124,39 @@ export function createSourceMemory(args: {
   };
 }
 
+/**
+ * Stable content fingerprint for indexed chunks, so the same transcript
+ * pasted again is recognised as the same memory instead of a second copy.
+ * Whitespace and case do not make a new transcript; the words, their order
+ * and their start moments do. Cue end times are excluded, so the same
+ * transcript pasted as SRT and as plain timestamped lines still matches.
+ */
+export function sourceChunksFingerprint(chunks: SourceChunk[]): string {
+  const normalised = chunks
+    .map(
+      (c) =>
+        `${c.startSec === null ? "" : Math.round(c.startSec * 1000)}:${c.text
+          .toLowerCase()
+          .replace(/\s+/g, " ")
+          .trim()}`,
+    )
+    .join("\n");
+  // cyrb53 with two seeds: a 106-bit-ish fingerprint, no crypto needed.
+  const hash = (seed: number): string => {
+    let h1 = 0xdeadbeef ^ seed;
+    let h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < normalised.length; i++) {
+      const ch = normalised.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+  };
+  return `${hash(0)}${hash(1)}`;
+}
+
 /** Same source pasted twice into the same scope is one memory, not two. */
 export function findDuplicate(
   items: SourceMemoryItem[],
@@ -218,9 +251,15 @@ export function searchSourceMemory(
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const hits: SourceSearchHit[] = [];
+  // Legacy duplicates (same transcript stored twice before content dedupe)
+  // must not answer twice with the identical line at the identical moment.
+  const seen = new Set<string>();
   for (const item of items) {
     if (item.scopeId !== scopeId || item.status !== "ready") continue;
     for (const chunk of item.chunks) {
+      const key = `${chunk.startSec ?? ""}:${chunk.text.toLowerCase().replace(/\s+/g, " ").trim()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       if (chunk.text.toLowerCase().includes(q)) {
         hits.push({ item, chunk, citation: citationFor(item, chunk) });
         if (hits.length >= limit) return hits;

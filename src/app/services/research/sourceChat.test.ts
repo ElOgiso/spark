@@ -116,6 +116,39 @@ describe("sourceChat", () => {
     assert.match(missing?.text ?? "", /No match/);
   });
 
+  it("does not store a second copy when the same transcript is pasted again", () => {
+    const storage = fakeStorage();
+    handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
+    const again = handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
+    assert.match(again?.text ?? "", /already saved/);
+    assert.match(again?.text ?? "", /did not add a second copy/);
+    assert.equal(loadSourceMemory(storage).length, 1);
+    // Same words at different moments are a different transcript.
+    const shifted = TRANSCRIPT.replace("[0:08]", "[0:09]");
+    const added = handleSourceChatMessage(shifted, "proj1", storage);
+    assert.match(added?.text ?? "", /Transcript added to memory/);
+    assert.equal(loadSourceMemory(storage).length, 2);
+    // Another project still gets its own copy.
+    handleSourceChatMessage(TRANSCRIPT, "proj2", storage);
+    assert.equal(loadSourceMemory(storage).length, 3);
+  });
+
+  it("upgrades a saved transcript with cue ends instead of duplicating it", () => {
+    const storage = fakeStorage();
+    handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
+    const srt = [
+      "1\n00:00:00,000 --> 00:00:04,000\nMaurice: The hook decides everything.",
+      "2\n00:00:08,000 --> 00:00:12,000\nMost creators bury the payoff too late.",
+      "3\n00:00:15,000 --> 00:00:19,000\nPut the promise in the first three seconds.",
+    ].join("\n\n");
+    const reply = handleSourceChatMessage(srt, "proj1", storage);
+    assert.match(reply?.text ?? "", /already saved/);
+    assert.match(reply?.text ?? "", /cue end times/);
+    const items = loadSourceMemory(storage);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].chunks[0].endSec, 4);
+  });
+
   it("lists and forgets saved sources with receipts", () => {
     const storage = fakeStorage();
     handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
