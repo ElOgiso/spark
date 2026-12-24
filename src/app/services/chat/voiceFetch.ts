@@ -29,6 +29,47 @@ export function chatVoiceAttemptMs(textLength: number): number {
   return Math.min(CHAT_TTS_ATTEMPT_MS, Math.round(4_000 + chars * 12));
 }
 
+/**
+ * Spoken form of a chat sentence. Replies are written for the screen:
+ * Markdown links, bare URLs (including harvested preview links flushed
+ * into the queue), emoji, table pipes and list markers were sent to TTS
+ * verbatim, so synthesis input and audio both ran long while voice
+ * read out addresses and symbols behind text already shown. Chat voice
+ * speaks the words only; the link itself stays on screen. A sentence
+ * that is only a URL cleans to empty and is skipped without a provider
+ * call. Production voiceover does not use this.
+ */
+export function chatSpokenText(text: string): string {
+  // Drop the address but keep the sentence punctuation that followed it,
+  // so "Go to https://…, then save." keeps its pause.
+  const dropUrl = (url: string): string => {
+    const trailing = url.match(/[,.!?;:]+$/)?.[0] ?? "";
+    return trailing ? ` ${trailing}` : " ";
+  };
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/gi, dropUrl)
+    .replace(/\bwww\.\S+/gi, dropUrl)
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/#(?=[A-Za-z])/g, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/gm, "")
+    .replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, " ")
+    .replace(/\|/g, " ")
+    .replace(/\*\*(\S(?:[^*]*\S)?)\*\*/g, "$1")
+    .replace(/__(\S(?:[^_]*\S)?)__/g, "$1")
+    .replace(/\*(\S(?:[^*\n]*\S)?)\*/g, "$1")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/[\u200d\ufe0f]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/[:;,]+([.!?])/g, "$1")
+    .trim();
+}
+
 export interface VoiceDeadline {
   remainingMs: () => number;
   expired: () => boolean;

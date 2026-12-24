@@ -5,7 +5,7 @@ import { AIProviderOrchestrator, resolveProviderKey } from "./runtime/AIProvider
 import type { ThinkingState, AIProviderId } from "../domain/types";
 import { ProductionGenerationGuard } from "./production/ProductionGenerationGuard";
 import { answerAssistantWorkspaceRead, looksLikeUnverifiedAssistantCompletion, projectAssistantWorkspace } from "./chat/workspaceEvidence";
-import { blobToPlayableUrl, chatVoiceAttemptMs, createVoiceDeadline, shouldAttemptVoice, voiceAttemptSignal, type VoiceDeadline } from "./chat/voiceFetch";
+import { blobToPlayableUrl, chatSpokenText, chatVoiceAttemptMs, createVoiceDeadline, shouldAttemptVoice, voiceAttemptSignal, type VoiceDeadline } from "./chat/voiceFetch";
 
 /**
  * Immutable Executive Director Voice & Identity Configuration
@@ -270,12 +270,16 @@ export async function generateSuperSparkVoice(
 
   const preferred = providerId || AIProviderOrchestrator.getLastUsedProviderId() || "openai";
 
-  const cleanText = text
-    .replace(/^#+\s*/gm, "")
-    .replace(/\*\*/g, "")
-    .replace(/^[-*•]\s+/gm, "")
-    .replace(/```[\s\S]*?```/g, "")
-    .trim();
+  // Chat speaks the words only (links/URLs/emoji stay on screen, see
+  // chatSpokenText); production voiceover keeps its existing cleaning.
+  const cleanText = options?.superSparkChat
+    ? chatSpokenText(text)
+    : text
+        .replace(/^#+\s*/gm, "")
+        .replace(/\*\*/g, "")
+        .replace(/^[-*•]\s+/gm, "")
+        .replace(/```[\s\S]*?```/g, "")
+        .trim();
 
   if (!cleanText) return null;
 

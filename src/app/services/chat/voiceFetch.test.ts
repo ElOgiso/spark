@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   blobToPlayableUrl,
+  chatSpokenText,
   chatVoiceAttemptMs,
   CHAT_TTS_ATTEMPT_MS,
   createVoiceDeadline,
@@ -119,4 +120,28 @@ test("attempt cap scales with spoken length so a hung short clause falls back so
   assert.equal(chatVoiceAttemptMs(400), CHAT_TTS_ATTEMPT_MS);
   assert.equal(chatVoiceAttemptMs(0), 4_000);
   assert.equal(chatVoiceAttemptMs(Number.NaN), 4_000);
+});
+
+test("chat spoken text drops links, URLs and symbols, keeps the words", () => {
+  assert.equal(
+    chatSpokenText("**Done.** Your cut is at [the studio page](https://spark.example/cuts/42?x=1) now."),
+    "Done. Your cut is at the studio page now.",
+  );
+  assert.equal(
+    chatSpokenText("Preview: https://spark.example/preview/abc123."),
+    "Preview.",
+  );
+  // A sentence that is only a harvested preview link cleans to empty,
+  // so the queue skips it without a provider call.
+  assert.equal(chatSpokenText("https://spark.example/preview/abc123"), "");
+  assert.equal(chatSpokenText("See www.spark.example/help for details."), "See for details.");
+});
+
+test("chat spoken text strips markdown structure but not meaning", () => {
+  assert.equal(chatSpokenText("## Ready\n- First *hook* lands\n- Second `scene` works"), "Ready First hook lands Second scene works");
+  assert.equal(chatSpokenText("1. Open the studio. 2. Press record."), "Open the studio. 2. Press record.");
+  assert.equal(chatSpokenText("| Scene | Status |\n| --- | --- |\n| Opening | Ready |"), "Scene Status Opening Ready");
+  assert.equal(chatSpokenText("Great work 🎬✨ today."), "Great work today.");
+  // Numbers, decimals, multiplication and snake_case survive untouched.
+  assert.equal(chatSpokenText("It costs 3.5 credits, 2 * 3 renders, file cut_final_v2."), "It costs 3.5 credits, 2 * 3 renders, file cut_final_v2.");
 });
