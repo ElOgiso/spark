@@ -82,6 +82,7 @@ import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSy
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
 import { SentenceExtractor, VoiceQueue, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
+import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
@@ -887,6 +888,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
     try { if (await handleSetupMessage(commandText)) { finishTurn(); return; } }
     catch { addChatMessage({sender:"spark",text:"Setup could not be saved. You can retry or continue later.",timestamp:new Date()});finishTurn();return; }
+    // Chat-speed ask: answered instantly from this device's recorded timing
+    // ring. No provider call, no credit spend; spoken summary rides the same
+    // voice queue, so mute still stops voice only. Read before this turn is
+    // recorded, so the report never counts itself.
+    if (isChatSpeedIntent(commandText)) {
+      const timings = readChatTimings();
+      const text = formatChatSpeedReport(timings);
+      addChatMessage({sender:"spark",text,timestamp:new Date()});
+      setReplyAnnouncement(text);
+      speakInstantReply(spokenChatSpeedSummary(timings));
+      finishTurn();
+      return;
+    }
     // Read-only V16 cards use this verified workspace's existing data. No provider call,
     // generation, publication, subscription or payment is implied by an insight request.
     const v16Insight = v16Root ? v16ReadOnlyIntent(commandText) : undefined;
