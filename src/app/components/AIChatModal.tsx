@@ -489,7 +489,7 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
     try {
       const Ctx = window.AudioContext || (window as any).webkitAudioContext;
       if (Ctx) {
-        audioContextRef.current = audioContextRef.current || new Ctx();
+        if (!audioContextRef.current || audioContextRef.current.state === "closed") audioContextRef.current = new Ctx();
         void audioContextRef.current.resume().catch(() => {});
       }
     } catch {}
@@ -765,6 +765,28 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
       }
     }
   }, [isOpen]);
+
+  // Unmounting is leaving too: sign-out, a user/workspace key remount or
+  // navigating away never flips isOpen, so without this the sentence
+  // queue, pending fallback synthesis and playing audio kept speaking
+  // from a chat that no longer exists, and each remount leaked the warm
+  // AudioContext (browsers cap live contexts, so voice unlock would
+  // eventually fail silently). Text and history are untouched.
+  useEffect(() => {
+    return () => {
+      voiceQueueRef.current?.cancel();
+      voiceFallbackTokenRef.current = invalidateVoiceFallbackToken(voiceFallbackTokenRef.current);
+      stopSpeaking();
+      if (activeAudioRef.current) {
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
+      }
+      if (audioContextRef.current) {
+        void audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
+      }
+    };
+  }, [stopSpeaking]);
 
   const toggleVoiceMode = () => {
     if (!isVoiceModeOpen) {

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { generateSuperSparkVoice, SPARK_EXECUTIVE_VOICE_PROFILE } from '../services/geminiService';
 import { resolveProviderKey } from '../services/runtime/AIProviderOrchestrator';
 import type { AIProviderId } from '../domain/types';
+import { invalidateSpeakToken, isSpeakCurrent, nextSpeakToken } from '../services/chat/speakGate';
 
 export interface VoiceMessage {
   role: 'user' | 'model';
@@ -18,6 +19,11 @@ export function useXaiRealtime() {
   const recognitionRef = useRef<any>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  // Token for in-flight speakText synthesis: stopSpeaking (mute, close,
+  // Stop, leaving the conversation, unmount) invalidates it, so pending
+  // synthesis can never start playing after it was silenced, and a newer
+  // speakText supersedes an older one still synthesising.
+  const speakTokenRef = useRef(0);
 
   // Pre-fetch and cache available Web Speech voices
   useEffect(() => {
@@ -39,6 +45,7 @@ export function useXaiRealtime() {
    * Stop any ongoing speech or audio immediately
    */
   const stopSpeaking = useCallback(() => {
+    speakTokenRef.current = invalidateSpeakToken(speakTokenRef.current);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -109,6 +116,27 @@ export function useXaiRealtime() {
     }
   }, []);
 
+  // Unmount is a silence intent too: sign-out, a user/workspace key
+  // remount or navigating away must not leave recognition running,
+  // audio playing, or pending synthesis able to start afterwards.
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.onstart = null;
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.stop();
+        } catch (e) {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+    };
+  }, [stopSpeaking]);
+
   const connect = useCallback(async () => {
     setStatus('connecting');
     setCurrentText('');
@@ -152,8 +180,12 @@ export function useXaiRealtime() {
       return;
     }
 
-    // Stop any currently playing audio before starting new speech
+    // Stop any currently playing audio before starting new speech. This
+    // also invalidates any older pending synthesis; capture a fresh
+    // token for this call so a later stop (or newer call) wins.
     stopSpeaking();
+    const speakToken = nextSpeakToken(speakTokenRef.current);
+    speakTokenRef.current = speakToken;
 
     // Clean text for speech synthesis (strip markdown headers, bold symbols, bullet dashes)
     const spokenText = text
@@ -168,7 +200,7 @@ export function useXaiRealtime() {
     // Provider-Native Premium TTS Execution (OpenAI 'coral' / Gemini 'Aoede')
     try {
       const audioUri = await generateSuperSparkVoice(spokenText, providerId, { superSparkChat: true });
-      if (audioUri) {
+      if (audioUri && isSpeakCurrent(speakToken, speakTokenRef.current)) {
         const audio = new Audio(audioUri);
         audioRef.current = audio;
         await audio.play().catch((playErr) => {
