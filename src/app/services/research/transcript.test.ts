@@ -44,6 +44,41 @@ describe("transcript", () => {
     assert.equal(srt.segments[1].endSec, 7);
   });
 
+  it("parses YouTube-panel transcripts: timestamp alone, text below", () => {
+    const yt = [
+      "0:00",
+      "Welcome back to the channel, today we break",
+      "down the hook that carried this video.",
+      "0:08",
+      "Maurice: The first three seconds decide everything.",
+      "1:02:15",
+      "And that is the payoff line.",
+    ].join("\n");
+    assert.equal(looksLikeTranscript(yt), true);
+    const parsed = parseTranscript(yt);
+    assert.equal(parsed.timed, true);
+    assert.equal(parsed.segments.length, 3);
+    assert.equal(parsed.segments[0].startSec, 0);
+    assert.match(parsed.segments[0].text, /break down the hook/);
+    assert.equal(parsed.segments[1].startSec, 8);
+    assert.equal(parsed.segments[1].speaker, "Maurice");
+    assert.equal(parsed.segments[2].startSec, 3735);
+    const hits = searchSegments(parsed.segments, "payoff");
+    assert.equal(hits[0].segment.startSec, 3735);
+  });
+
+  it("a bare list of timestamps is not a transcript", () => {
+    assert.equal(looksLikeTranscript("0:00\n0:08\n0:15\n0:22"), false);
+    assert.equal(parseTranscript("0:00\n0:08").segments.length, 0);
+  });
+
+  it("rejects impossible timestamps, keeps long-video minutes", () => {
+    const parsed = parseTranscript("[0:99] Not a real moment\n[75:20] Deep into the video");
+    // Untimed segments sort last; the impossible time is never invented.
+    assert.equal(parsed.segments[0].startSec, 4520);
+    assert.equal(parsed.segments[1].startSec, null);
+  });
+
   it("keeps untimed plain lines untimed", () => {
     const parsed = parseTranscript("Hello there.\nGeneral Kenobi.");
     assert.equal(parsed.timed, false);

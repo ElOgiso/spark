@@ -20,12 +20,15 @@ export interface ParsedTranscript {
   hasSpeakers: boolean;
 }
 
-const TIME_RE = /(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?/;
+const TIME_RE = /(?:(\d+):)?(\d{1,3}):(\d{2})(?:[.,](\d{1,3}))?/;
 
 export function parseTimestamp(value: string): number | null {
   const m = String(value).trim().match(new RegExp(`^${TIME_RE.source}$`));
   if (!m) return null;
   const [, h, min, s, ms] = m;
+  // Seconds are always 00-59; minutes too when hours are present. A bare
+  // "75:20" stays valid (long video, minutes past the hour).
+  if (Number(s) > 59 || (h && Number(min) > 59)) return null;
   return (
     Number(h || 0) * 3600 +
     Number(min) * 60 +
@@ -86,21 +89,47 @@ function parseCues(input: string): TranscriptSegment[] {
   return segments;
 }
 
-// Plain text: lines may carry "[mm:ss]", "mm:ss", "h:mm:ss" prefixes and/or
-// "Speaker: text". Lines without a time stay untimed (startSec null) rather
-// than inventing a position.
+// Plain text: lines may carry "[mm:ss]", "(mm:ss)", "mm:ss", "h:mm:ss"
+// prefixes and/or "Speaker: text". A timestamp alone on its own line (the
+// shape copied from YouTube's transcript panel) times the text lines that
+// follow it, until the next timestamp. Lines without a time stay untimed
+// (startSec null) rather than inventing a position.
+const TIME_ONLY_RE = /^[[(]?((?:\d+:)?\d{1,3}:\d{2}(?:[.,]\d{1,3})?)[\])]?\s*[-–—]?$/;
+const TIME_PREFIX_RE =
+  /^[[(]?((?:\d+:)?\d{1,3}:\d{2}(?:[.,]\d{1,3})?)(?:[\])]\s*[-–—]?\s*|\s+[-–—]?\s*|\s*[-–—]\s*)(.+)$/;
+
 function parsePlain(input: string): TranscriptSegment[] {
   const segments: TranscriptSegment[] = [];
+  let pendingStart: number | null = null;
+  let open: TranscriptSegment | null = null;
   for (const rawLine of input.replace(/\r\n?/g, "\n").split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
-    const timed = line.match(/^\[?((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\]?\s*[-–—]?\s*(.+)$/);
-    const startSec = timed ? parseTimestamp(timed[1]) : null;
-    const rest = timed ? timed[2] : line;
+    const alone = line.match(TIME_ONLY_RE);
+    if (alone && parseTimestamp(alone[1]) != null) {
+      pendingStart = parseTimestamp(alone[1]);
+      open = null;
+      continue;
+    }
+    const timed = line.match(TIME_PREFIX_RE);
+    const timedStart = timed ? parseTimestamp(timed[1]) : null;
+    if (timed && timedStart != null) {
+      pendingStart = null;
+      open = null;
+    }
+    const startSec = timedStart ?? pendingStart;
+    const rest = timed && timedStart != null ? timed[2] : line;
     const { speaker, text } = extractSpeaker(rest);
     const cleaned = cleanText(text);
     if (!cleaned) continue;
-    segments.push({ startSec, endSec: null, speaker, text: cleaned });
+    // Wrapped lines under one timestamp-only line are one segment.
+    if (open && pendingStart != null && !speaker) {
+      open.text = `${open.text} ${cleaned}`;
+      continue;
+    }
+    const segment: TranscriptSegment = { startSec, endSec: null, speaker, text: cleaned };
+    segments.push(segment);
+    open = pendingStart != null ? segment : null;
   }
   // No end inference: a plain timestamped line's end is unknown, so pause
   // and speaking-rate measurement stay honest. Only SRT/WebVTT cues carry
@@ -144,10 +173,14 @@ export function looksLikeTranscript(input: string): boolean {
   if (text.trim().length < 40) return false;
   const format = detectTranscriptFormat(text);
   if (format !== "plain") return parseTranscript(text, format).segments.length >= 2;
-  const timedLines = text
-    .split("\n")
-    .filter((l) => /^\s*\[?(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]?\s+\S/.test(l)).length;
-  return timedLines >= 3;
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const timedLines = lines.filter(
+    (l) => TIME_ONLY_RE.test(l) || TIME_PREFIX_RE.test(l),
+  ).length;
+  // Timestamp-only lines need real text under them; a bare list of times
+  // is not a transcript.
+  const textLines = lines.filter((l) => !TIME_ONLY_RE.test(l)).length;
+  return timedLines >= 3 && textLines >= 2;
 }
 
 export interface TranscriptSearchHit {
