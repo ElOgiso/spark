@@ -83,6 +83,7 @@ import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCa
 import { SentenceExtractor, VoiceQueue, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
+import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
@@ -898,6 +899,18 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       addChatMessage({sender:"spark",text,timestamp:new Date()});
       setReplyAnnouncement(text);
       speakInstantReply(spokenChatSpeedSummary(timings));
+      finishTurn();
+      return;
+    }
+    // Paste-a-source: a bare link is queued honestly (never claimed read),
+    // a pasted transcript is indexed and searchable immediately, and
+    // search/list/forget answer from saved sources. Instant, no provider
+    // call, no credit spend; production requests with links fall through.
+    const sourceReply = handleSourceChatMessage(commandText, requestScope.split(":").slice(0, 2).join(":"));
+    if (sourceReply) {
+      addChatMessage({sender:"spark",text:sourceReply.text,timestamp:new Date()});
+      setReplyAnnouncement(sourceReply.text);
+      speakInstantReply(sourceReply.spoken);
       finishTurn();
       return;
     }

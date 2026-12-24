@@ -1,0 +1,261 @@
+/**
+ * Paste-a-source flow for Super Spark chat.
+ *
+ * A pasted link or transcript becomes a source-memory item for the current
+ * channel/project scope, answered inline with an honest receipt:
+ * - a link alone is "queued" (pending) — never claimed as read or indexed;
+ * - a pasted transcript is parsed and indexed immediately, so it is
+ *   searchable with timestamp citations in the same conversation;
+ * - search / list / forget commands answer from stored items only.
+ *
+ * Storage is this device's localStorage for now (durable per scope, reload
+ * safe); a backend sync can replace load/save without changing callers.
+ * No provider call and no credit spend happen here.
+ */
+
+import {
+  completeIndexing,
+  createSourceMemory,
+  findDuplicate,
+  removeSource,
+  searchSourceMemory,
+  sourceStatusSummary,
+  type SourceMemoryItem,
+} from "./sourceMemory";
+import {
+  chunkSegmentsForAnalysis,
+  formatTranscriptTimestamp,
+  looksLikeTranscript,
+  parseTranscript,
+  transcriptStats,
+} from "./transcript";
+
+const STORAGE_KEY = "spark.sourceMemory.v1";
+const MAX_ITEMS = 100;
+
+export interface SourceChatReply {
+  text: string;
+  spoken: string;
+}
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function defaultStorage(): StorageLike | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadSourceMemory(storage: StorageLike | null = defaultStorage()): SourceMemoryItem[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SourceMemoryItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSourceMemory(
+  items: SourceMemoryItem[],
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-MAX_ITEMS)));
+  } catch {
+    // Storage full/blocked: the reply already states what happened in chat;
+    // never throw into the send path.
+  }
+}
+
+const URL_RE = /https?:\/\/[^\s<>"')\]]+/i;
+const REMEMBER_RE =
+  /\b(remember|learn from|study|save|add|keep)\b[^.?!]*\b(this|it|source|link|video|channel|page)?\b/i;
+const ANALYSE_RE = /\b(analyse|analyze|watch|break down|review)\b/i;
+const LIST_RE =
+  /\b(what|which|list|show)\b[^.?!]*\b(sources?|links?|transcripts?)\b[^.?!]*\b(remember|saved|memory|have)\b|\bmy (saved )?sources\b/i;
+const FORGET_RE = /\b(forget|remove|delete)\b[^.?!]*\b(that|the|this|last)?\s*(source|link|transcript)\b/i;
+const SEARCH_RE =
+  /\b(?:search|find|look up)\b\s+(?:for\s+)?["“]?(.+?)["”]?\s+in\s+(?:the\s+|my\s+)?(?:transcript|sources?|memory)\b/i;
+
+function kindLabel(item: SourceMemoryItem): string {
+  switch (item.kind) {
+    case "youtube-video":
+      return "YouTube video";
+    case "youtube-channel":
+      return "YouTube channel";
+    case "tiktok-video":
+      return "TikTok video";
+    case "instagram-post":
+      return "Instagram post";
+    case "web-link":
+      return "web link";
+    case "file":
+      return "file";
+  }
+}
+
+function newId(): string {
+  try {
+    return globalThis.crypto.randomUUID();
+  } catch {
+    return `src-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
+
+/**
+ * Returns an inline reply when the message is a source-memory action,
+ * or null to let the normal chat flow handle it. Production requests that
+ * merely contain a link are never hijacked.
+ */
+export function handleSourceChatMessage(
+  message: string,
+  scopeId: string,
+  storage: StorageLike | null = defaultStorage(),
+): SourceChatReply | null {
+  const text = String(message ?? "").trim();
+  if (!text) return null;
+  const items = loadSourceMemory(storage);
+  const scoped = items.filter((i) => i.scopeId === scopeId && i.status !== "removed");
+
+  // Pasted transcript: parse and index now, searchable with citations.
+  if (looksLikeTranscript(text)) {
+    const parsed = parseTranscript(text);
+    const stats = transcriptStats(parsed);
+    // One chunk per segment so a search citation lands on the exact line;
+    // very long transcripts fall back to grouped chunks to bound storage.
+    const chunks =
+      parsed.segments.length <= 1500
+        ? parsed.segments.map((s) => ({
+            text: `${s.speaker ? `${s.speaker}: ` : ""}${s.text}`,
+            startSec: s.startSec,
+          }))
+        : chunkSegmentsForAnalysis(parsed.segments, 1200).map((c) => ({
+            text: c.text,
+            startSec: c.startSec,
+          }));
+    const base = createSourceMemory({
+      id: newId(),
+      input: `pasted-transcript-${Date.now()}`,
+      title: "Pasted transcript",
+      scopeId,
+    });
+    const ready = completeIndexing(base, chunks);
+    if (ready.status !== "ready") {
+      return {
+        text: `I could not read that transcript. ${ready.failureReason ?? ""} Paste it as SRT, WebVTT, or lines starting with timestamps like [0:12].`.trim(),
+        spoken: "I could not read that transcript. Try pasting it with timestamps.",
+      };
+    }
+    saveSourceMemory([...items, ready], storage);
+    const duration = formatTranscriptTimestamp(stats.durationSec);
+    const speakerNote = stats.speakers.length
+      ? ` Speakers: ${stats.speakers.slice(0, 6).join(", ")}.`
+      : "";
+    const timeNote = parsed.timed
+      ? ` It runs to ${duration ?? "an unknown end"}, and answers can cite the moment.`
+      : " It has no timestamps, so answers cannot cite a moment yet.";
+    return {
+      text:
+        `Transcript added to memory: ${stats.segmentCount} lines, about ${stats.wordCount} words, ` +
+        `${ready.chunks.length} searchable section${ready.chunks.length === 1 ? "" : "s"}.${speakerNote}${timeNote} ` +
+        `Ask me to search it, for example: search for "hook" in the transcript.`,
+      spoken: `Transcript added to memory with ${ready.chunks.length} searchable sections. Ask me to search it any time.`,
+    };
+  }
+
+  // Search stored sources/transcripts.
+  const search = text.match(SEARCH_RE);
+  if (search) {
+    const query = search[1].trim();
+    const hits = searchSourceMemory(items, scopeId, query);
+    if (!hits.length) {
+      const pending = scoped.filter((i) => i.status === "pending" || i.status === "indexing").length;
+      const note = pending
+        ? ` ${pending} saved source${pending === 1 ? " is" : "s are"} still queued and not searchable yet — paste a transcript to make one searchable now.`
+        : scoped.length
+          ? ""
+          : " Nothing is saved in memory for this project yet — paste a link or a transcript to add one.";
+      return {
+        text: `No match for "${query}" in your saved sources.${note}`,
+        spoken: `No match for ${query} in your saved sources.`,
+      };
+    }
+    const lines = hits.map((h) => {
+      const snippet = h.chunk.text.replace(/\s+/g, " ").slice(0, 220);
+      return `• ${h.citation.label} — ${snippet}`;
+    });
+    return {
+      text: `Found "${query}" in your saved sources:\n${lines.join("\n")}`,
+      spoken: `Found ${hits.length} match${hits.length === 1 ? "" : "es"} for ${query}. The first is at ${hits[0].citation.label}.`,
+    };
+  }
+
+  // List saved sources.
+  if (LIST_RE.test(text)) {
+    if (!scoped.length) {
+      return {
+        text: "No sources saved for this project yet. Paste a video, channel or page link to queue it, or paste a transcript to make it searchable straight away.",
+        spoken: "No sources saved for this project yet. Paste a link or a transcript to add one.",
+      };
+    }
+    const lines = scoped
+      .slice(-10)
+      .map((i) => `• ${kindLabel(i)} — ${sourceStatusSummary(i)}`);
+    return {
+      text: `Saved sources for this project:\n${lines.join("\n")}`,
+      spoken: `You have ${scoped.length} saved source${scoped.length === 1 ? "" : "s"} for this project.`,
+    };
+  }
+
+  // Forget the most recent source.
+  if (FORGET_RE.test(text)) {
+    const latest = scoped[scoped.length - 1];
+    if (!latest) {
+      return {
+        text: "There is no saved source to forget for this project.",
+        spoken: "There is no saved source to forget.",
+      };
+    }
+    const { item, receipt } = removeSource(latest);
+    saveSourceMemory(items.map((i) => (i.id === item.id ? item : i)), storage);
+    return { text: receipt, spoken: receipt };
+  }
+
+  // Pasted link: bare link, or an explicit remember/study/analyse ask.
+  const urlMatch = text.match(URL_RE);
+  if (urlMatch) {
+    const url = urlMatch[0].replace(/[.,;]+$/, "");
+    const rest = text.replace(urlMatch[0], "").trim();
+    const explicit = REMEMBER_RE.test(text) || ANALYSE_RE.test(text);
+    if (rest && !explicit) return null; // production request with a link: normal flow
+    const candidate = createSourceMemory({ id: newId(), input: url, scopeId });
+    const duplicate = findDuplicate(items, candidate);
+    if (duplicate) {
+      const summary = sourceStatusSummary(duplicate);
+      return {
+        text: `That ${kindLabel(duplicate)} is already saved for this project. ${summary}${
+          duplicate.status === "pending"
+            ? " Paste its transcript and I will make it searchable straight away."
+            : ""
+        }`,
+        spoken: `That ${kindLabel(duplicate)} is already saved for this project.`,
+      };
+    }
+    saveSourceMemory([...items, candidate], storage);
+    return {
+      text:
+        `Saved that ${kindLabel(candidate)} to this project's memory, queued to be read. ` +
+        `I have not read it yet, so I will not pretend to know what is in it. ` +
+        `Paste its transcript and it becomes searchable immediately, with timestamp citations.`,
+      spoken: `Saved that ${kindLabel(candidate)}, queued to be read. Paste its transcript to make it searchable now.`,
+    };
+  }
+
+  return null;
+}
