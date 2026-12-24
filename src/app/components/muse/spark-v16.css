@@ -191,9 +191,16 @@ html,body,#root{height:100%}
 body{overscroll-behavior:none}
 .spark-v16-workspace{height:100dvh;max-height:100dvh}
 @media(max-width:860px){
- .spark-v16-chat{height:100dvh;max-height:100dvh}
- .spark-v16-chat .spark-muse-shell{height:100dvh}
- .spark-v16-chat .spark-muse-shell[data-keyboard-open=true]{height:var(--spark-app-h,100dvh)}
+ /* iPhone full-screen: 100dvh stops short of the home-indicator area
+    in Safari, leaving a blank strip under the nav; 100lvh fills the
+    screen and safe-area padding keeps the nav clear. Keyboard-open
+    follows the visual viewport and shifts by its offsetTop so the
+    composer stays directly above the keyboard (approved prototype). */
+ .spark-v16-chat{height:100vh;height:100lvh;max-height:100lvh}
+ .spark-v16-chat .spark-muse-shell{height:100vh;height:100lvh;transition:transform .18s cubic-bezier(.22,1,.36,1)}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true]{height:var(--spark-app-h,100lvh);transform:translateY(var(--spark-vv-top,0px))}
+ .spark-v16-chat .spark-muse-thread{scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+ .spark-v16-chat .spark-muse-composer{transition:padding .18s cubic-bezier(.22,1,.36,1)}
  .spark-v16-workspace .spark-v16-nav{order:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:4px max(24px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));min-height:0;border:0;border-radius:0;background:rgba(15,11,26,.38);backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
  .spark-v16-workspace .spark-v16-nav button{min-height:44px;display:grid;place-items:center;gap:0;padding:7px 0;background:transparent;box-shadow:none;border-radius:999px;color:#a79fc0}
  .spark-v16-workspace .spark-v16-nav button[aria-current=page]{margin-inline:16px;background:rgba(196,181,253,.24);color:#a78bfa;box-shadow:none}

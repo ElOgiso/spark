@@ -19,12 +19,17 @@ export function useSparkMuseViewport(root:React.RefObject<HTMLDivElement|null>, 
     // True full-screen by default (100dvh in CSS). Only shrink to the
     // visual viewport while the keyboard is open; using visualViewport
     // height at rest leaves a blank gap under the footer on mobile Safari.
-    if(editing)el.style.setProperty("--spark-app-h",`${Math.round(viewport?.height||window.innerHeight)}px`);
-    else el.style.removeProperty("--spark-app-h");
+    if(editing){el.style.setProperty("--spark-app-h",`${Math.round(viewport?.height||window.innerHeight)}px`);
+     // iOS Safari scrolls the visual viewport to reveal the focused
+     // composer; without offsetTop compensation the fixed shell (and
+     // composer) jumps to the top with a blank gap above the keyboard.
+     el.style.setProperty("--spark-vv-top",`${Math.round(viewport?.offsetTop||0)}px`);}
+    else{el.style.removeProperty("--spark-app-h");el.style.removeProperty("--spark-vv-top");}
    });
   };
-  update();window.addEventListener("resize",update);viewport?.addEventListener("resize",update);viewport?.addEventListener("scroll",update);el.addEventListener("focusin",update);el.addEventListener("focusout",update);media.addEventListener?.("change",update);
-  return()=>{cancelAnimationFrame(frame);window.removeEventListener("resize",update);viewport?.removeEventListener("resize",update);viewport?.removeEventListener("scroll",update);el.removeEventListener("focusin",update);el.removeEventListener("focusout",update);media.removeEventListener?.("change",update);};
+  update();const settle=()=>{update();setTimeout(update,140);setTimeout(update,380);};
+  window.addEventListener("resize",update);window.addEventListener("orientationchange",settle);el.addEventListener("focusin",settle);viewport?.addEventListener("resize",update);viewport?.addEventListener("scroll",update);el.addEventListener("focusin",update);el.addEventListener("focusout",update);media.addEventListener?.("change",update);
+  return()=>{cancelAnimationFrame(frame);window.removeEventListener("resize",update);window.removeEventListener("orientationchange",settle);el.removeEventListener("focusin",settle);viewport?.removeEventListener("resize",update);viewport?.removeEventListener("scroll",update);el.removeEventListener("focusin",update);el.removeEventListener("focusout",update);media.removeEventListener?.("change",update);};
  },[root,enabled]);
 }
 export function SparkMuseMobileShell({header,thread,composer,navigation}:SparkMuseMobileShellProps){
