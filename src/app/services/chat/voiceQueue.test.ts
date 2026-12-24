@@ -196,6 +196,29 @@ test("long opening sentence speaks its first clause before the full stop", () =>
   assert.equal(extractor.matchesFinal(opening), true);
 });
 
+test("long opening sentence arriving in one chunk still clause-splits", () => {
+  const extractor = new SentenceExtractor();
+  const opening = "Your new cut is ready to review in the studio, and the opening hook lands much harder than the last version did.";
+  // One fast chunk with the full stop already present must not skip the
+  // clause split a slow stream would have taken.
+  assert.deepEqual(extractor.push(opening), [
+    "Your new cut is ready to review in the studio,",
+    "and the opening hook lands much harder than the last version did.",
+  ]);
+  assert.equal(extractor.matchesFinal(opening), true);
+});
+
+test("flush clause-splits a long opening sentence when nothing streamed", () => {
+  const extractor = new SentenceExtractor();
+  const reply = "Your transcript is saved and searchable with timestamp citations, so you can ask about any moment in it.";
+  assert.deepEqual(extractor.flush(reply), [
+    "Your transcript is saved and searchable with timestamp citations,",
+    "so you can ask about any moment in it.",
+  ]);
+  const short = new SentenceExtractor();
+  assert.deepEqual(short.flush("Done."), ["Done."]);
+});
+
 test("clause split never fires for short openings, later sentences, or times", () => {
   const short = new SentenceExtractor();
   assert.deepEqual(short.push("Ready, when you are. Next sentence follows here now."), ["Ready, when you are.", "Next sentence follows here now."]);

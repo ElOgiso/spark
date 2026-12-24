@@ -129,7 +129,13 @@ export class SentenceExtractor {
     for (;;) {
       const rest = this.seen.slice(this.consumed);
       let end = firstSentenceEnd(rest);
-      if (end === -1 && this.emitted.length === 0) end = firstClauseEnd(rest);
+      if (this.emitted.length === 0) {
+        // A fast chunk can deliver the whole long opening sentence at
+        // once; clause-split it exactly as a slow stream would, or first
+        // audio waits for synthesis of the full sentence.
+        const clauseEnd = firstClauseEnd(rest);
+        if (clauseEnd !== -1 && (end === -1 || clauseEnd < end)) end = clauseEnd;
+      }
       if (end === -1) break;
       const sentence = rest.slice(0, end).trim();
       this.consumed += end;
@@ -149,6 +155,20 @@ export class SentenceExtractor {
     this.consumed = finalText.length;
     this.seen = finalText;
     if (!tail) return [];
+    // A non-streamed final reply reaches flush with nothing emitted:
+    // clause-split a long opening sentence so first audio is not held
+    // behind synthesis of the whole reply.
+    if (this.emitted.length === 0) {
+      const clauseEnd = firstClauseEnd(tail);
+      if (clauseEnd !== -1) {
+        const clause = tail.slice(0, clauseEnd).trim();
+        const rest = tail.slice(clauseEnd).trim();
+        if (clause && rest) {
+          this.emitted.push(clause, rest);
+          return [clause, rest];
+        }
+      }
+    }
     this.emitted.push(tail);
     return [tail];
   }
