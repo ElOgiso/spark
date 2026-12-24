@@ -5,6 +5,7 @@ import { AIProviderOrchestrator, resolveProviderKey } from "./runtime/AIProvider
 import type { ThinkingState, AIProviderId } from "../domain/types";
 import { ProductionGenerationGuard } from "./production/ProductionGenerationGuard";
 import { answerAssistantWorkspaceRead, looksLikeUnverifiedAssistantCompletion, projectAssistantWorkspace } from "./chat/workspaceEvidence";
+import { blobToPlayableUrl, createVoiceDeadline, shouldAttemptVoice, voiceAttemptSignal, type VoiceDeadline } from "./chat/voiceFetch";
 
 /**
  * Immutable Executive Director Voice & Identity Configuration
@@ -278,70 +279,67 @@ export async function generateSuperSparkVoice(
 
   if (!cleanText) return null;
 
+  // Chat voice is capped per attempt and overall (see voiceFetch): a hung
+  // synthesis must never block the sentence queue behind already-shown
+  // text. Production voiceover passes no deadline and is unchanged.
+  const voiceOpts: VoiceCallOptions = options?.superSparkChat
+    ? { signal: options?.signal, deadline: createVoiceDeadline(), chatFast: true }
+    : { signal: options?.signal };
+
   // 1. If Gemini preferred, attempt Gemini native TTS first (Voice: Aoede) -> fallback to OpenAI
   if (preferred === "gemini") {
-    const geminiAudio = await generateGeminiVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, options?.signal);
-    if (geminiAudio || options?.signal?.aborted) return geminiAudio;
+    const geminiAudio = await generateGeminiVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, voiceOpts);
+    if (geminiAudio || !shouldAttemptVoice(voiceOpts.signal, voiceOpts.deadline)) return geminiAudio;
 
-    const openAiAudio = await generateOpenAIVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, options?.signal);
+    const openAiAudio = await generateOpenAIVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, voiceOpts);
     if (openAiAudio) return openAiAudio;
 
     return null;
   }
 
   // 2. If OpenAI, grok, or auto preferred, attempt OpenAI native TTS first (Voice: coral) -> fallback to Gemini
-  const openAiAudio = await generateOpenAIVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, options?.signal);
-  if (openAiAudio || options?.signal?.aborted) return openAiAudio;
+  const openAiAudio = await generateOpenAIVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, voiceOpts);
+  if (openAiAudio || !shouldAttemptVoice(voiceOpts.signal, voiceOpts.deadline)) return openAiAudio;
 
-  const geminiAudio = await generateGeminiVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, options?.signal);
+  const geminiAudio = await generateGeminiVoice(cleanText, SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, voiceOpts);
   if (geminiAudio) return geminiAudio;
 
   return null;
 }
 
-async function generateOpenAIVoice(text: string, voice: string = SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, signal?: AbortSignal): Promise<string | null> {
+interface VoiceCallOptions {
+  signal?: AbortSignal;
+  deadline?: VoiceDeadline;
+  chatFast?: boolean;
+}
+
+/**
+ * Run one synthesis attempt under the chat deadline. Returns null without
+ * starting when the caller aborted or the budget is spent, so fallback
+ * chains stop instead of stacking more slow attempts behind shown text.
+ */
+async function voiceAttempt<T>(
+  opts: VoiceCallOptions | undefined,
+  run: (signal: AbortSignal) => Promise<T | null>,
+): Promise<T | null> {
+  if (!shouldAttemptVoice(opts?.signal, opts?.deadline)) return null;
+  const attempt = voiceAttemptSignal(opts?.signal, opts?.deadline);
+  try {
+    return await run(attempt.signal);
+  } finally {
+    attempt.cleanup();
+  }
+}
+
+async function generateOpenAIVoice(text: string, voice: string = SPARK_EXECUTIVE_VOICE_PROFILE.openAiVoiceId, opts?: VoiceCallOptions): Promise<string | null> {
   const apiKey = resolveProviderKey("openai");
   const cleanedInput = text.slice(0, 4096);
+  const chatFast = Boolean(opts?.chatFast);
 
   // 1. Direct client call if key available
   if (apiKey) {
     // Attempt 1: gpt-4o-mini-tts with instructions
-    try {
-      const res = await runtimeFetch("https://api.openai.com/v1/audio/speech", {
-        method: "POST",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini-tts",
-          input: cleanedInput,
-          voice,
-          response_format: "mp3",
-          instructions: SPARK_EXECUTIVE_VOICE_PROFILE.instructions,
-        }),
-      });
-
-      if (res.ok) {
-        const blob = await res.blob();
-        return new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = () => resolve(null);
-          reader.readAsDataURL(blob);
-        });
-      } else {
-        const errBody = await res.text().catch(() => "");
-        console.warn(`[OpenAIVoice] gpt-4o-mini-tts (${res.status}):`, errBody);
-      }
-    } catch (e) {
-      console.warn("[OpenAIVoice] Direct gpt-4o-mini-tts notice:", e);
-    }
-
-    // Attempt 2: Fallback to tts-1-hd / tts-1 (no instructions field)
-    for (const model of SPARK_EXECUTIVE_VOICE_PROFILE.openAiTtsFallbackModels) {
-      if (signal?.aborted) return null;
+    const direct = await voiceAttempt(opts, async (signal) => {
       try {
         const res = await runtimeFetch("https://api.openai.com/v1/audio/speech", {
           method: "POST",
@@ -351,28 +349,51 @@ async function generateOpenAIVoice(text: string, voice: string = SPARK_EXECUTIVE
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
-            model,
+            model: "gpt-4o-mini-tts",
             input: cleanedInput,
             voice,
             response_format: "mp3",
+            instructions: SPARK_EXECUTIVE_VOICE_PROFILE.instructions,
           }),
         });
+        if (res.ok) return blobToPlayableUrl(await res.blob(), chatFast);
+        const errBody = await res.text().catch(() => "");
+        console.warn(`[OpenAIVoice] gpt-4o-mini-tts (${res.status}):`, errBody);
+      } catch (e) {
+        console.warn("[OpenAIVoice] Direct gpt-4o-mini-tts notice:", e);
+      }
+      return null;
+    });
+    if (direct) return direct;
 
-        if (res.ok) {
-          const blob = await res.blob();
-          return new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result as string);
-            reader.onerror = () => resolve(null);
-            reader.readAsDataURL(blob);
+    // Attempt 2: Fallback to tts-1-hd / tts-1 (no instructions field)
+    for (const model of SPARK_EXECUTIVE_VOICE_PROFILE.openAiTtsFallbackModels) {
+      if (!shouldAttemptVoice(opts?.signal, opts?.deadline)) return null;
+      const fallback = await voiceAttempt(opts, async (signal) => {
+        try {
+          const res = await runtimeFetch("https://api.openai.com/v1/audio/speech", {
+            method: "POST",
+            signal,
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+              model,
+              input: cleanedInput,
+              voice,
+              response_format: "mp3",
+            }),
           });
-        } else {
+          if (res.ok) return blobToPlayableUrl(await res.blob(), chatFast);
           const errBody = await res.text().catch(() => "");
           console.warn(`[OpenAIVoice] ${model} (${res.status}):`, errBody);
+        } catch (fErr) {
+          console.warn(`[OpenAIVoice] Direct ${model} notice:`, fErr);
         }
-      } catch (fErr) {
-        console.warn(`[OpenAIVoice] Direct ${model} notice:`, fErr);
-      }
+        return null;
+      });
+      if (fallback) return fallback;
     }
   }
 
@@ -381,70 +402,43 @@ async function generateOpenAIVoice(text: string, voice: string = SPARK_EXECUTIVE
   // proxy instead of base64 JSON; a JSON dataUrl reply is still accepted.
   const readProxyAudio = async (res: Response): Promise<string | null> => {
     if ((res.headers.get("content-type") || "").includes("audio/")) {
-      const blob = await res.blob();
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(blob);
-      });
+      return blobToPlayableUrl(await res.blob(), chatFast);
     }
     const data = await res.json().catch(() => ({}));
     if (data.dataUrl) return data.dataUrl;
     if (data.audioBase64) return `data:audio/mpeg;base64,${data.audioBase64}`;
     return null;
   };
-  try {
-    const proxyRes = await runtimeFetch("/api/runtime/execute", {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider: "openai",
-        endpoint: "https://api.openai.com/v1/audio/speech",
-        streamAudio: true,
-        payload: {
-          model: "gpt-4o-mini-tts",
-          input: cleanedInput,
-          voice,
-          response_format: "mp3",
-          instructions: SPARK_EXECUTIVE_VOICE_PROFILE.instructions,
-        },
-      }),
-    });
-
-    if (proxyRes.ok) {
-      const audio = await readProxyAudio(proxyRes);
-      if (audio) return audio;
-    } else if (!signal?.aborted) {
-      // Proxy fallback with tts-1-hd
-      const proxyFallback = await runtimeFetch("/api/runtime/execute", {
-        method: "POST",
-        signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          provider: "openai",
-          endpoint: "https://api.openai.com/v1/audio/speech",
-          streamAudio: true,
-          payload: {
-            model: "tts-1-hd",
-            input: cleanedInput,
-            voice,
-            response_format: "mp3",
-          },
-        }),
-      });
-
-      if (proxyFallback.ok) {
-        const audio = await readProxyAudio(proxyFallback);
-        if (audio) return audio;
+  const proxyAttempt = (model: string, instructions?: string) =>
+    voiceAttempt(opts, async (signal) => {
+      try {
+        const proxyRes = await runtimeFetch("/api/runtime/execute", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: "openai",
+            endpoint: "https://api.openai.com/v1/audio/speech",
+            streamAudio: true,
+            payload: {
+              model,
+              input: cleanedInput,
+              voice,
+              response_format: "mp3",
+              ...(instructions ? { instructions } : {}),
+            },
+          }),
+        });
+        if (proxyRes.ok) return readProxyAudio(proxyRes);
+      } catch (pErr) {
+        console.warn("[OpenAIVoice] Server proxy audio/speech notice:", pErr);
       }
-    }
-  } catch (pErr) {
-    console.warn("[OpenAIVoice] Server proxy audio/speech notice:", pErr);
-  }
-
-  return null;
+      return null;
+    });
+  const proxy = await proxyAttempt("gpt-4o-mini-tts", SPARK_EXECUTIVE_VOICE_PROFILE.instructions);
+  if (proxy) return proxy;
+  // Proxy fallback with tts-1-hd, only while budget remains.
+  return proxyAttempt("tts-1-hd");
 }
 
 /**
@@ -499,15 +493,17 @@ function pcmToWavDataUrl(base64Pcm: string, sampleRate: number = 24000, numChann
   }
 }
 
-async function generateGeminiVoice(text: string, voiceName: string = SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, signal?: AbortSignal): Promise<string | null> {
+async function generateGeminiVoice(text: string, voiceName: string = SPARK_EXECUTIVE_VOICE_PROFILE.voiceId, opts?: VoiceCallOptions): Promise<string | null> {
   const apiKey = resolveProviderKey("gemini");
   const cleanedText = text.slice(0, 600).trim();
   if (!cleanedText) return null;
 
   // 1. Direct client call if key is available in localStorage / environment
   if (apiKey) {
-    // 1a. Try @google/genai SDK
-    try {
+    // 1a. Try @google/genai SDK (production only: the SDK import is heavy
+    // and its call cannot be aborted, so chat goes straight to REST under
+    // the attempt deadline instead of risking a hung first sentence).
+    if (!opts?.chatFast) try {
       const { GoogleGenAI, Modality } = await import("@google/genai").catch(() => ({ GoogleGenAI: null as any, Modality: null as any }));
       if (GoogleGenAI) {
         const ai = new GoogleGenAI({
@@ -553,112 +549,87 @@ async function generateGeminiVoice(text: string, voiceName: string = SPARK_EXECU
     }
 
     // 1b. Direct REST API fallback for gemini-3.1-flash-tts-preview
+    const rest = await voiceAttempt(opts, async (signal) => {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${SPARK_EXECUTIVE_VOICE_PROFILE.ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await runtimeFetch(endpoint, {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(geminiTtsPayload(voiceName, cleanedText)),
+        });
+        if (res.ok) return geminiAudioFromResponse(await res.json());
+      } catch (restErr) {
+        console.warn("[GeminiVoice] Super Spark REST TTS notice:", restErr);
+      }
+      return null;
+    });
+    if (rest) return rest;
+  }
+
+  // 2. Server Proxy Fallback via /api/runtime/execute (uses Vercel server-side GEMINI_API_KEY)
+  return voiceAttempt(opts, async (signal) => {
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${SPARK_EXECUTIVE_VOICE_PROFILE.ttsModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await runtimeFetch(endpoint, {
+      const proxyRes = await runtimeFetch("/api/runtime/execute", {
         method: "POST",
         signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Speak as Super Spark in a relaxed natural conversational female voice — warm, easygoing, not rushed, not formal narrator (${voiceName}): ${cleanedText}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
-          },
+          provider: "gemini",
+          endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${SPARK_EXECUTIVE_VOICE_PROFILE.ttsModel}:generateContent`,
+          payload: geminiTtsPayload(voiceName, cleanedText),
         }),
       });
-
-      if (res.ok) {
-        const json = await res.json();
-        const candidate = json?.candidates?.[0];
-        const part = candidate?.content?.parts?.[0];
-        if (part && part.inlineData?.data) {
-          const mime = (part.inlineData.mimeType || "").toLowerCase();
-          const rawData = part.inlineData.data;
-          if (mime.includes("wav") || mime.includes("mpeg") || mime.includes("mp3") || mime.includes("ogg")) {
-            return `data:${part.inlineData.mimeType || "audio/wav"};base64,${rawData}`;
-          }
-          let sampleRate = 24000;
-          const rateMatch = mime.match(/rate=(\d+)/);
-          if (rateMatch && rateMatch[1]) {
-            sampleRate = parseInt(rateMatch[1], 10) || 24000;
-          }
-          return pcmToWavDataUrl(rawData, sampleRate, 1);
-        }
+      if (proxyRes.ok) {
+        const data = await proxyRes.json();
+        if (data.dataUrl) return data.dataUrl;
+        if (data.audioBase64) return `data:audio/wav;base64,${data.audioBase64}`;
+        return geminiAudioFromResponse(data);
       }
-    } catch (restErr) {
-      console.warn("[GeminiVoice] Super Spark REST TTS notice:", restErr);
+    } catch (proxyErr) {
+      console.warn("[GeminiVoice] Server proxy TTS notice:", proxyErr);
     }
-  }
+    return null;
+  });
+}
 
-  // 2. Server Proxy Fallback via /api/runtime/execute (uses Vercel server-side GEMINI_API_KEY)
-  try {
-    const proxyRes = await runtimeFetch("/api/runtime/execute", {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider: "gemini",
-        endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${SPARK_EXECUTIVE_VOICE_PROFILE.ttsModel}:generateContent`,
-        payload: {
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Speak as Super Spark in a relaxed natural conversational female voice — warm, easygoing, not rushed, not formal narrator (${voiceName}): ${cleanedText}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
-              },
-            },
+function geminiTtsPayload(voiceName: string, cleanedText: string) {
+  return {
+    contents: [
+      {
+        parts: [
+          {
+            text: `Speak as Super Spark in a relaxed natural conversational female voice — warm, easygoing, not rushed, not formal narrator (${voiceName}): ${cleanedText}`,
           },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName },
         },
-      }),
-    });
+      },
+    },
+  };
+}
 
-    if (proxyRes.ok) {
-      const data = await proxyRes.json();
-      if (data.dataUrl) return data.dataUrl;
-      if (data.audioBase64) return `data:audio/wav;base64,${data.audioBase64}`;
-      const candidate = data?.candidates?.[0];
-      const part = candidate?.content?.parts?.[0];
-      if (part && part.inlineData?.data) {
-        const mime = (part.inlineData.mimeType || "").toLowerCase();
-        const rawData = part.inlineData.data;
-        if (mime.includes("wav") || mime.includes("mpeg") || mime.includes("mp3") || mime.includes("ogg")) {
-          return `data:${part.inlineData.mimeType || "audio/wav"};base64,${rawData}`;
-        }
-        let sampleRate = 24000;
-        const rateMatch = mime.match(/rate=(\d+)/);
-        if (rateMatch && rateMatch[1]) {
-          sampleRate = parseInt(rateMatch[1], 10) || 24000;
-        }
-        return pcmToWavDataUrl(rawData, sampleRate, 1);
-      }
-    }
-  } catch (proxyErr) {
-    console.warn("[GeminiVoice] Server proxy TTS notice:", proxyErr);
+function geminiAudioFromResponse(data: any): string | null {
+  const candidate = data?.candidates?.[0];
+  const part = candidate?.content?.parts?.[0];
+  if (!part || !part.inlineData?.data) return null;
+  const mime = (part.inlineData.mimeType || "").toLowerCase();
+  const rawData = part.inlineData.data;
+  if (mime.includes("wav") || mime.includes("mpeg") || mime.includes("mp3") || mime.includes("ogg")) {
+    return `data:${part.inlineData.mimeType || "audio/wav"};base64,${rawData}`;
   }
-
-  return null;
+  let sampleRate = 24000;
+  const rateMatch = mime.match(/rate=(\d+)/);
+  if (rateMatch && rateMatch[1]) {
+    sampleRate = parseInt(rateMatch[1], 10) || 24000;
+  }
+  return pcmToWavDataUrl(rawData, sampleRate, 1);
 }
 
 function cleanEchoingPrefix(text: string, originalPrompt: string): string {
