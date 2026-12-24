@@ -181,3 +181,63 @@ test("instantSpeechChunks clause-splits a long opening sentence for sooner first
   ]);
   assert.deepEqual(instantSpeechChunks(""), []);
 });
+
+test("sentence-start fires once even when onplaying never fires", async () => {
+  const starts: string[] = [];
+  let firstAudio = 0;
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    synthesize: async () => "url",
+    onSentenceStart: (s) => starts.push(s),
+    onFirstAudio: () => { firstAudio++; },
+    createAudio: (): VoiceAudioLike => ({
+      onended: null,
+      onplaying: null,
+      play: async () => { /* resolves, never fires onplaying */ },
+      pause: () => {},
+    }),
+  });
+  queue.enqueue("A sentence with a quiet player.");
+  await tick();
+  await tick();
+  assert.deepEqual(starts, ["A sentence with a quiet player."]);
+  assert.equal(firstAudio, 1);
+});
+
+test("three syntheses overlap by default before any resolves", async () => {
+  let started = 0;
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    synthesize: () => { started++; return new Promise<string | null>(() => {}); },
+  });
+  queue.enqueue("Sentence number one here.");
+  queue.enqueue("Sentence number two here.");
+  queue.enqueue("Sentence number three here.");
+  queue.enqueue("Sentence number four here.");
+  await tick();
+  assert.equal(started, 3);
+  queue.cancel();
+});
+
+test("duplicate sentence in flight shares one synthesis, plays twice", async () => {
+  const played: string[] = [];
+  const { audios, createAudio } = fakeAudioFactory(played);
+  let syntheses = 0;
+  let resolveSynth: (url: string) => void = () => {};
+  const queue = new VoiceQueue({
+    isMuted: () => false,
+    createAudio,
+    synthesize: () => { syntheses++; return new Promise<string>((resolve) => { resolveSynth = resolve; }); },
+  });
+  queue.enqueue("Repeated line spoken twice.");
+  queue.enqueue("Repeated line spoken twice.");
+  await tick();
+  assert.equal(syntheses, 1);
+  resolveSynth("url-repeat");
+  await tick();
+  assert.deepEqual(played, ["url-repeat"]);
+  audios[0].onended?.();
+  await tick();
+  assert.deepEqual(played, ["url-repeat", "url-repeat"]);
+  assert.equal(syntheses, 1);
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseGeminiGrounding, parseDuckDuckGo } from "./web-research";
+import { parseGeminiGrounding, parseDuckDuckGo } from "./_webResearch";
 
 test("gemini grounding keeps answer and cited sources only", () => {
   const result = parseGeminiGrounding({ candidates: [{ content: { parts: [{ text: "Fact." }] },

@@ -87,6 +87,8 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
+import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
+import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
 import { runtimeFetch } from "../backend/runtimeFetch";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
@@ -1011,7 +1013,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     }
     if (action.type==="research") {
       try {
-        const res=await runtimeFetch("/api/runtime/web-research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:action.query})});
+        const res=await runtimeFetch("/api/runtime/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:action.query})});
         const data=await res.json().catch(()=>null);
         if (!res.ok||!data?.answer) throw new Error(data?.error||"Research is unavailable right now.");
         const sources=(data.sources||[]).map((s:any,i:number)=>`${i+1}. ${s.title} — ${s.url}`).join("\n");
@@ -1159,7 +1161,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       }
     }).then(async (res: any) => {
       if (turnScopeRef.current !== requestScope) return;
-      const finalText = (typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.";
+      const harvested = harvestResultPreviews(res).filter(p=>!(typeof res?.text==="string"&&res.text.includes(p.url)));
+      const finalText = ((typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.")
+        + (harvested.length ? "\n\n" + previewsToText(harvested) : "");
       const media = typeof res === "object" ? res?.media : null;
       const providerId = typeof res === "object" ? res?.providerId : AIProviderOrchestrator.getLastUsedProviderId();
       let audioUrl = typeof res === "object" ? res?.audioUrl : null;
@@ -1912,6 +1916,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                         </div>
                       ) : (isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
+                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
                       {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">
                         {msg.persistenceStatus === "pending" ? "Saving…" : msg.persistenceStatus === "legacy" ? "Legacy local history" : "Only on this device · not confirmed saved"}

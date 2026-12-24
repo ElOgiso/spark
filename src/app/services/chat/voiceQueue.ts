@@ -2,7 +2,7 @@
  * Sentence-level voice queue for Super Spark chat replies.
  *
  * Text streams in as accumulated chunks; complete sentences are synthesised
- * (max 2 in flight) and played strictly in order, so first audio starts
+ * (max 3 in flight) and played strictly in order, so first audio starts
  * after the first sentence instead of after the whole reply + whole TTS.
  * Playback checks mute at play time, and cancel() aborts in-flight
  * synthesis and stops playback immediately.
@@ -177,6 +177,8 @@ interface QueueItem {
   status: "pending" | "synthesizing" | "ready" | "playing" | "done" | "failed";
   url: string | null;
   controller: AbortController | null;
+  /** True when awaiting another item's synthesis of the same sentence. */
+  shared: boolean;
 }
 
 export class VoiceQueue {
@@ -186,6 +188,7 @@ export class VoiceQueue {
   private currentAudio: VoiceAudioLike | null = null;
   private firstAudioFired = false;
   private readonly cache = new Map<string, string>();
+  private readonly inFlightSynth = new Map<string, Promise<string | null>>();
   private readonly options: VoiceQueueOptions;
 
   constructor(options: VoiceQueueOptions) {
@@ -200,13 +203,14 @@ export class VoiceQueue {
     const trimmed = sentence.trim();
     if (!trimmed) return;
     if (!this.active) this.firstAudioFired = false;
-    this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null });
+    this.items.push({ sentence: trimmed, status: "pending", url: null, controller: null, shared: false });
     this.pump();
   }
 
   /** Stop playback, abort in-flight synthesis, drop everything queued. */
   cancel(): void {
     this.generation++;
+    this.inFlightSynth.clear();
     for (const item of this.items) item.controller?.abort();
     this.items = [];
     this.playing = false;
@@ -218,10 +222,9 @@ export class VoiceQueue {
   }
 
   private pump(): void {
-    const maxInFlight = this.options.maxInFlight ?? 2;
-    let inFlight = this.items.filter((item) => item.status === "synthesizing").length;
+    const maxInFlight = this.options.maxInFlight ?? 3;
+    let inFlight = this.items.filter((item) => item.status === "synthesizing" && !item.shared).length;
     for (const item of this.items) {
-      if (inFlight >= maxInFlight) break;
       if (item.status !== "pending") continue;
       const cached = this.cache.get(item.sentence);
       if (cached) {
@@ -229,13 +232,26 @@ export class VoiceQueue {
         item.status = "ready";
         continue;
       }
+      const shared = this.inFlightSynth.get(item.sentence);
+      if (!shared && inFlight >= maxInFlight) break;
       item.status = "synthesizing";
-      inFlight++;
+      item.shared = Boolean(shared);
       const generation = this.generation;
-      const controller = new AbortController();
-      item.controller = controller;
-      this.options
-        .synthesize(item.sentence, controller.signal)
+      let synthesis: Promise<string | null>;
+      if (shared) {
+        synthesis = shared;
+      } else {
+        inFlight++;
+        const controller = new AbortController();
+        item.controller = controller;
+        synthesis = this.options.synthesize(item.sentence, controller.signal);
+        this.inFlightSynth.set(item.sentence, synthesis);
+        const clear = () => {
+          if (this.inFlightSynth.get(item.sentence) === synthesis) this.inFlightSynth.delete(item.sentence);
+        };
+        synthesis.then(clear, clear);
+      }
+      synthesis
         .then((url) => {
           if (generation !== this.generation) return;
           item.controller = null;
@@ -295,25 +311,21 @@ export class VoiceQueue {
       this.pump();
     };
     audio.onended = advance;
-    if ("onplaying" in audio) {
-      audio.onplaying = () => {
-        if (generation !== this.generation) return;
-        this.options.onSentenceStart?.(head.sentence);
-        if (!this.firstAudioFired) {
-          this.firstAudioFired = true;
-          this.options.onFirstAudio?.();
-        }
-      };
-    }
+    let started = false;
+    const markStarted = () => {
+      if (started || generation !== this.generation) return;
+      started = true;
+      this.options.onSentenceStart?.(head.sentence);
+      if (!this.firstAudioFired) {
+        this.firstAudioFired = true;
+        this.options.onFirstAudio?.();
+      }
+    };
+    if ("onplaying" in audio) audio.onplaying = markStarted;
     audio.play().then(
-      () => {
-        // Some players never fire onplaying; count a resolved play() too.
-        if (generation !== this.generation) return;
-        if (!this.firstAudioFired) {
-          this.firstAudioFired = true;
-          this.options.onFirstAudio?.();
-        }
-      },
+      // Some players never fire onplaying; a resolved play() still starts
+      // the sentence, so text/animation sync fires exactly once either way.
+      () => markStarted(),
       () => advance(),
     );
   }

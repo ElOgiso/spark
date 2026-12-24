@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { handleWebResearch } from './_webResearch.js';
 
 /**
  * Health/status probe for the SPARK runtime edge.
@@ -6,6 +7,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
  * Live model traffic uses /api/runtime/execute with server-side keys.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // POST = cited internet research for Super Spark chat (auth inside).
+  if (req.method === 'POST') return handleWebResearch(req, res);
   const keys = {
     openai: Boolean(process.env.OPENAI_API_KEY || process.env.OPEN_AI_KEY || process.env.VITE_OPENAI_API_KEY),
     anthropic: Boolean(process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || process.env.VITE_ANTHROPIC_API_KEY),
