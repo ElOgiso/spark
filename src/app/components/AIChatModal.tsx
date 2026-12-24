@@ -85,6 +85,7 @@ import { SentenceExtractor, VoiceQueue, extractSentencesForVoice, flushSentences
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoalescer";
 import { chatTurnFailure } from "../services/chat/chatTurnFailure";
+import { isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -593,6 +594,7 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
   useEffect(() => { setReplyAnnouncement(""); }, [chatHistoryKey]);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceFallbackTokenRef = useRef(0);
   const activeSparkMsgIdRef = useRef<string | null>(null);
 
   // Real Event-Driven Swarm Progression listener via eventBus
@@ -1115,6 +1117,15 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     sendingRef.current = true;
     setIsSending(true);
     voiceQueueRef.current?.cancel();
+    // A new send also silences whole-reply fallback audio from the
+    // previous reply, queued or already playing, so it never speaks
+    // over this turn. Text is untouched.
+    voiceFallbackTokenRef.current = nextVoiceFallbackToken(voiceFallbackTokenRef.current);
+    stopSpeaking();
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+    }
     chatTimingRef.current = { id: globalThis.crypto.randomUUID(), send: performance.now() };
     warmChatTurn();
     followLatestRef.current = true;
@@ -1302,61 +1313,84 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           getVoiceQueue().enqueue(sentence);
         }
       }
-      if (!voiceHandled && !audioUrl && finalText && !mutedRef.current) {
-        try {
-          const { generateSuperSparkVoice } = await import("../services/geminiService");
-          audioUrl = await generateSuperSparkVoice(finalText, providerId, { superSparkChat: true });
-        } catch (err) {
-          console.warn("[AIChatModal] Voice fallback notice:", err);
-        }
-      }
-
-      if (turnScopeRef.current !== requestScope) return;
-      setState((prev: any) => ({
-        ...prev,
-        chatMessages: (prev.chatMessages || []).map((m: any) =>
-          m.id === sparkMessageId
-            ? {
-                ...m,
-                text: finalText,
-                isStreaming: false,
-                media: media || m.media,
-                audioUrl: audioUrl || m.audioUrl,
-              }
-            : m
-        ),
-      }));
-
-      // Play provider-native female executive voice audio immediately
-      if (!voiceHandled && audioUrl && !mutedRef.current && typeof window !== "undefined") {
-        try {
-          stopSpeaking();
-          if (activeAudioRef.current) {
-            activeAudioRef.current.pause();
-            activeAudioRef.current = null;
-          }
-          const audio = new Audio(audioUrl);
-          activeAudioRef.current = audio;
-          await audio.play().catch(async (playErr) => {
-            console.log("[AIChatModal] Primary audio playback notice:", playErr?.message || playErr);
-            if (!v16Root && !mutedRef.current && providerId === "gemini") {
-              try {
-                const { generateSuperSparkVoice } = await import("../services/geminiService");
-                const fallbackUrl = await generateSuperSparkVoice(finalText, "openai", { superSparkChat: true });
-                if (fallbackUrl) {
-                  const fallbackAudio = new Audio(fallbackUrl);
-                  activeAudioRef.current = fallbackAudio;
-                  await fallbackAudio.play().catch(() => {});
-                }
-              } catch {}
-            }
+      // Whole-reply fallback voice runs in the background: the final
+      // text is already shown, so awaiting synthesis/playback here only
+      // kept the composer disabled after the reply had landed. The
+      // token makes it stale the moment a newer send starts, and mute
+      // is re-checked before anything plays.
+      const fallbackToken = nextVoiceFallbackToken(voiceFallbackTokenRef.current);
+      voiceFallbackTokenRef.current = fallbackToken;
+      const fallbackTimingId = timing?.id;
+      const fallbackStillCurrent = () =>
+        isVoiceFallbackCurrent(fallbackToken, voiceFallbackTokenRef.current) &&
+        turnScopeRef.current === requestScope && !mutedRef.current;
+      const recordFallbackFirstAudio = () => {
+        const t = chatTimingRef.current;
+        if (t && t.id === fallbackTimingId && t.firstAudio === undefined) {
+          t.firstAudio = performance.now();
+          recordChatTiming({
+            id: t.id, at: Date.now(),
+            ttftMs: t.firstChunk !== undefined ? Math.round(t.firstChunk - t.send) : undefined,
+            firstAudioMs: Math.round(t.firstAudio - t.send),
+            textVoiceGapMs: t.firstChunk !== undefined ? Math.round(t.firstAudio - t.firstChunk) : undefined,
           });
-        } catch (audioErr) {
-          console.warn("[AIChatModal] Audio playback notice:", audioErr);
         }
-      } else if (!voiceHandled && !mutedRef.current) {
-        void speakText(finalText, mutedRef.current, providerId);
-      }
+      };
+      void (async () => {
+        if (!voiceHandled && !audioUrl && finalText && !mutedRef.current) {
+          try {
+            const { generateSuperSparkVoice } = await import("../services/geminiService");
+            audioUrl = await generateSuperSparkVoice(finalText, providerId, { superSparkChat: true });
+          } catch (err) {
+            console.warn("[AIChatModal] Voice fallback notice:", err);
+          }
+        }
+        if (turnScopeRef.current !== requestScope) return;
+        setState((prev: any) => ({
+          ...prev,
+          chatMessages: (prev.chatMessages || []).map((m: any) =>
+            m.id === sparkMessageId
+              ? {
+                  ...m,
+                  text: finalText,
+                  isStreaming: false,
+                  media: media || m.media,
+                  audioUrl: audioUrl || m.audioUrl,
+                }
+              : m
+          ),
+        }));
+        // Play provider-native female executive voice audio immediately
+        if (!voiceHandled && audioUrl && fallbackStillCurrent() && typeof window !== "undefined") {
+          try {
+            stopSpeaking();
+            if (activeAudioRef.current) {
+              activeAudioRef.current.pause();
+              activeAudioRef.current = null;
+            }
+            const audio = new Audio(audioUrl);
+            activeAudioRef.current = audio;
+            await audio.play().then(recordFallbackFirstAudio).catch(async (playErr) => {
+              console.log("[AIChatModal] Primary audio playback notice:", playErr?.message || playErr);
+              if (!v16Root && fallbackStillCurrent() && providerId === "gemini") {
+                try {
+                  const { generateSuperSparkVoice } = await import("../services/geminiService");
+                  const fallbackUrl = await generateSuperSparkVoice(finalText, "openai", { superSparkChat: true });
+                  if (fallbackUrl && fallbackStillCurrent()) {
+                    const fallbackAudio = new Audio(fallbackUrl);
+                    activeAudioRef.current = fallbackAudio;
+                    await fallbackAudio.play().then(recordFallbackFirstAudio).catch(() => {});
+                  }
+                } catch {}
+              }
+            });
+          } catch (audioErr) {
+            console.warn("[AIChatModal] Audio playback notice:", audioErr);
+          }
+        } else if (!voiceHandled && fallbackStillCurrent()) {
+          void speakText(finalText, mutedRef.current, providerId);
+        }
+      })();
     }).catch((err:any)=>{
       renderCoalescer.cancel();
       // Sentences from the failed reply may already be queued or playing;
