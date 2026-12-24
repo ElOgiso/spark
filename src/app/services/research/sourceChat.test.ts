@@ -39,6 +39,36 @@ describe("sourceChat", () => {
     assert.equal(loadSourceMemory(storage).length, 1);
   });
 
+  it("saves every link in a multi-link paste, collapsing repeats", () => {
+    const storage = fakeStorage();
+    const reply = handleSourceChatMessage(
+      "https://youtu.be/dQw4w9WgXcQ\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ, https://example.com/hook-guide",
+      "proj1",
+      storage,
+    );
+    assert.match(reply?.text ?? "", /Saved 2 sources/);
+    assert.match(reply?.text ?? "", /not read them yet/);
+    const items = loadSourceMemory(storage);
+    assert.equal(items.length, 2);
+    assert.ok(items.every((i) => i.status === "pending" && i.chunks.length === 0));
+    const again = handleSourceChatMessage(
+      "remember these https://youtu.be/dQw4w9WgXcQ and https://example.com/hook-guide",
+      "proj1",
+      storage,
+    );
+    assert.match(again?.text ?? "", /already/);
+    assert.equal(loadSourceMemory(storage).length, 2);
+  });
+
+  it("names links beyond the per-message limit instead of dropping them silently", () => {
+    const storage = fakeStorage();
+    const links = Array.from({ length: 12 }, (_, n) => `https://example.com/page-${n}`).join("\n");
+    const reply = handleSourceChatMessage(links, "proj1", storage);
+    assert.match(reply?.text ?? "", /Saved 10 sources/);
+    assert.match(reply?.text ?? "", /2 more links were not saved/);
+    assert.equal(loadSourceMemory(storage).length, 10);
+  });
+
   it("never hijacks a production request that contains a link", () => {
     const storage = fakeStorage();
     const reply = handleSourceChatMessage(

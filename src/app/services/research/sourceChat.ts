@@ -260,19 +260,41 @@ export function handleSourceChatMessage(
     };
   }
 
-  // Pasted link: bare link, or an explicit remember/study/analyse ask.
-  const urlMatch = text.match(URL_RE);
-  if (urlMatch) {
-    const url = urlMatch[0].replace(/[.,;]+$/, "");
-    const rest = text.replace(urlMatch[0], "").trim();
+  // Pasted links: bare links, or an explicit remember/study/analyse ask.
+  // Every link in the message is saved, not just the first; duplicates
+  // (already saved, or repeated in this message) collapse to one item.
+  const urlMatches = [...text.matchAll(new RegExp(URL_RE.source, "gi"))].map((m) =>
+    m[0].replace(/[.,;]+$/, ""),
+  );
+  if (urlMatches.length) {
+    const rest = text
+      .replace(new RegExp(URL_RE.source, "gi"), "")
+      .replace(/[\s,;•·\-–—]+/g, "")
+      .trim();
     const explicit = REMEMBER_RE.test(text) || ANALYSE_RE.test(text);
     if (rest && !explicit) return null; // production request with a link: normal flow
-    const candidate = createSourceMemory({ id: newId(), input: url, scopeId });
-    const duplicate = findDuplicate(items, candidate);
-    if (duplicate) {
-      const summary = sourceStatusSummary(duplicate);
+    const MAX_LINKS_PER_MESSAGE = 10;
+    const considered = urlMatches.slice(0, MAX_LINKS_PER_MESSAGE);
+    const overflow = urlMatches.length - considered.length;
+    const saved: SourceMemoryItem[] = [];
+    const already: SourceMemoryItem[] = [];
+    for (const url of considered) {
+      const candidate = createSourceMemory({ id: newId(), input: url, scopeId });
+      const duplicate = findDuplicate([...items, ...saved], candidate);
+      if (duplicate) {
+        if (!already.some((i) => i.id === duplicate.id)) already.push(duplicate);
+      } else {
+        saved.push(candidate);
+      }
+    }
+    if (saved.length) saveSourceMemory([...items, ...saved], storage);
+    const overflowNote = overflow
+      ? ` ${overflow} more link${overflow === 1 ? " was" : "s were"} not saved (limit ${MAX_LINKS_PER_MESSAGE} per message) — paste ${overflow === 1 ? "it" : "them"} again to add ${overflow === 1 ? "it" : "them"}.`
+      : "";
+    if (urlMatches.length === 1 && already.length === 1 && !saved.length) {
+      const duplicate = already[0];
       return {
-        text: `That ${kindLabel(duplicate)} is already saved for this project. ${summary}${
+        text: `That ${kindLabel(duplicate)} is already saved for this project. ${sourceStatusSummary(duplicate)}${
           duplicate.status === "pending"
             ? " Paste its transcript and I will make it searchable straight away."
             : ""
@@ -280,13 +302,28 @@ export function handleSourceChatMessage(
         spoken: `That ${kindLabel(duplicate)} is already saved for this project.`,
       };
     }
-    saveSourceMemory([...items, candidate], storage);
+    if (urlMatches.length === 1 && saved.length === 1) {
+      const candidate = saved[0];
+      return {
+        text:
+          `Saved that ${kindLabel(candidate)} to this project's memory, queued to be read. ` +
+          `I have not read it yet, so I will not pretend to know what is in it. ` +
+          `Paste its transcript and it becomes searchable immediately, with timestamp citations.`,
+        spoken: `Saved that ${kindLabel(candidate)}, queued to be read. Paste its transcript to make it searchable now.`,
+      };
+    }
+    const lines = [
+      ...saved.map((i) => `• ${kindLabel(i)} — saved, queued to be read`),
+      ...already.map((i) => `• ${kindLabel(i)} — already saved (${sourceStatusSummary(i)})`),
+    ];
+    const savedNote = saved.length
+      ? `Saved ${saved.length} source${saved.length === 1 ? "" : "s"} to this project's memory, queued to be read. I have not read them yet, so I will not pretend to know what is in them. Paste a transcript and it becomes searchable immediately, with timestamp citations.`
+      : "Nothing new to save — every link was already in this project's memory.";
     return {
-      text:
-        `Saved that ${kindLabel(candidate)} to this project's memory, queued to be read. ` +
-        `I have not read it yet, so I will not pretend to know what is in it. ` +
-        `Paste its transcript and it becomes searchable immediately, with timestamp citations.`,
-      spoken: `Saved that ${kindLabel(candidate)}, queued to be read. Paste its transcript to make it searchable now.`,
+      text: `${savedNote}\n${lines.join("\n")}${overflowNote}`,
+      spoken: saved.length
+        ? `Saved ${saved.length} source${saved.length === 1 ? "" : "s"}, queued to be read.${already.length ? ` ${already.length} ${already.length === 1 ? "was" : "were"} already saved.` : ""}`
+        : "Those links were already saved for this project.",
     };
   }
 
