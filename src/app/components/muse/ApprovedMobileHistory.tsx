@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {Search,Plus,X,ChevronDown,ChevronRight,Check,MoreHorizontal,Bookmark,Images,Settings,Edit2,Trash2} from "lucide-react";
+import {Search,Plus,X,ChevronDown,ChevronRight,Check,MoreHorizontal,Bookmark,Images,Settings,Edit2,Trash2,Sparkles} from "lucide-react";
 import type {ConversationSession} from "../../domain/types";
 import "./approved-drawer.css";
 import "./muse-chat-integration.css";
@@ -10,7 +10,7 @@ export interface ApprovedMobileHistoryProps{
  query:string;onQuery:(text:string)=>void;onClose:()=>void;onNewSession:()=>void;onSwitchSession:(id:string)=>void;
  onRename:(id:string,title:string)=>void;onDelete:(id:string)=>void;onSwitchProject:(id:string)=>void;onNewProject:()=>void;
  onOpenSettings:()=>void;onOpenLibrary:()=>void;onOpenAccount:()=>void;onOpenMemory:()=>void;
- profileName:string;blocked:boolean;historyUnavailable?:boolean;
+ profileName:string;blocked:boolean;creditBalance?:number|null;onOpenCredits?:()=>void;historyUnavailable?:boolean;
 }
 export function ApprovedMobileHistory(p:ApprovedMobileHistoryProps){
  const [projectsOpen,setProjectsOpen]=useState(false),[peek,setPeek]=useState<"memory"|"assets"|null>(null);
@@ -78,6 +78,7 @@ export function ApprovedMobileHistory(p:ApprovedMobileHistoryProps){
     <button className="drawer-entry" type="button" aria-expanded={peek==="assets"} aria-controls="muse-assets-peek" disabled={p.blocked} onClick={()=>setPeek(peek==="assets"?null:"assets")}><span className="e-ico"><Images size={18}/></span><span><b>Assets</b><span className="e-sub">Cast, sets, voices, media</span></span><ChevronRight className="e-chev" size={17}/></button>
     {peek==="assets"&&<div className="drawer-peek open" id="muse-assets-peek"><button type="button" className="drawer-entry" onClick={p.onOpenLibrary}>Open full library <ChevronRight className="e-chev" size={17}/></button></div>}
     <button className="drawer-entry" type="button" onClick={p.onOpenSettings}><span className="e-ico"><Settings size={18}/></span><span><b>Settings</b></span><ChevronRight className="e-chev" size={17}/></button>
+    {typeof p.creditBalance==="number"&&<button className="drawer-entry drawer-credits" type="button" onClick={p.onOpenCredits}><span className="e-ico"><Sparkles size={18}/></span><span><b>{p.creditBalance.toLocaleString()} credits</b><span className="e-sub">Tap for plans and refill</span></span><ChevronRight className="e-chev" size={17}/></button>}
     <button className="drawer-profile" type="button" onClick={p.onOpenAccount}><span className="avatar" aria-hidden="true">{p.profileName.slice(0,1).toUpperCase()}</span><span><b>{p.profileName}</b><span className="p-sub">{p.currentProject?.name||"Spark"}</span></span><ChevronRight size={17}/></button>
    </div>
   </aside>

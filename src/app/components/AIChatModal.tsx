@@ -1406,7 +1406,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           onSwitchProject={id=>{if(!needsConsent&&setupReady&&museOwnedProjects.some(b=>b.id===id)&&id!==setupBrandId){setIsMobileDrawerOpen(false);void auth.switchBrand(id);}}}
           onNewProject={()=>{if(!needsConsent&&setupReady){handleCloseModal();auth.openCreateWorkspaceModal();}}}
           onOpenSettings={()=>openMuseSettings("home")} onOpenLibrary={()=>v16Root?navV16("/studio"):openMuseSettings("library")} onOpenMemory={()=>openMuseSettings("library")}
-          onOpenAccount={()=>openMuseSettings("account")} profileName={auth.profile?.display_name||auth.currentUser?.email?.split("@")[0]||"Creator"}/>
+          onOpenAccount={()=>openMuseSettings("account")} creditBalance={auth.profile?.id===setupOwner?auth.profile?.credit_balance:null} onOpenCredits={()=>{setIsMobileDrawerOpen(false);void executeNaturalLanguageCommand("Show my credits");}} profileName={auth.profile?.display_name||auth.currentUser?.email?.split("@")[0]||"Creator"}/>
         {/* Main Super Spark Chat Container */}
         <div ref={museShellRef} className="spark-muse-shell flex-1 flex flex-col h-full min-w-0 relative overflow-hidden">
           {/* Phase 19F: Dedicated Executive Voice Mode Overlay Surface */}
@@ -2169,8 +2169,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             className={`spark-muse-composer px-4 sm:px-6 pt-3 space-y-3 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/95 border-t border-white/10 backdrop-blur-md" : "border-t border-border/50 bg-card/95 backdrop-blur-md"}`}
             style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 16px))" }}
           >
-            {v16Root&&typeof auth.profile?.credit_balance==="number"&&<button type="button" className="v16-credit" disabled={needsConsent||!setupReady} onClick={()=>void executeNaturalLanguageCommand("Show my credits")}>✦ {auth.profile.credit_balance} credits left</button>}
-            {/* Quick Actions Pills */}
+                        {/* Quick Actions Pills */}
             <div className="spark-muse-quick-actions max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
               <button
                 onClick={() => executeNaturalLanguageCommand("Create Vertical Short")}
