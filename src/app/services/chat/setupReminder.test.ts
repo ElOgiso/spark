@@ -1,23 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { shouldShowSetupReminder } from "./setupReminder";
+import { setupOutstanding, setupReminderDue } from "./setupReminder";
 
-const base = { isAuthenticated: true, isOnboardingComplete: false, ownsBrand: true, flowOpen: false, dismissedThisSession: false };
+const base = { isAuthenticated: true, isOnboardingComplete: false, ownsBrand: true, flowOpen: false };
 
 describe("setup reminder", () => {
-  test("reminds an authenticated owner who has not set up", () => {
-    expect(shouldShowSetupReminder(base)).toBe(true);
+  test("outstanding only for an authenticated owner who has not set up", () => {
+    expect(setupOutstanding(base)).toBe(true);
+    expect(setupOutstanding({ ...base, isOnboardingComplete: true })).toBe(false);
+    expect(setupOutstanding({ ...base, flowOpen: true })).toBe(false);
+    expect(setupOutstanding({ ...base, isAuthenticated: false })).toBe(false);
+    expect(setupOutstanding({ ...base, ownsBrand: false })).toBe(false);
   });
-  test("never reminds once setup is complete", () => {
-    expect(shouldShowSetupReminder({ ...base, isOnboardingComplete: true })).toBe(false);
-  });
-  test("hides while the inline flow is open and after Later, this session only", () => {
-    expect(shouldShowSetupReminder({ ...base, flowOpen: true })).toBe(false);
-    expect(shouldShowSetupReminder({ ...base, dismissedThisSession: true })).toBe(false);
-    // Next session (dismissal reset) reminds again until complete.
-    expect(shouldShowSetupReminder({ ...base, dismissedThisSession: false })).toBe(true);
-  });
-  test("does not remind signed-out or non-owner accounts", () => {
-    expect(shouldShowSetupReminder({ ...base, isAuthenticated: false })).toBe(false);
-    expect(shouldShowSetupReminder({ ...base, ownsBrand: false })).toBe(false);
+  test("inline reminder every 2-4 user messages, not spam", () => {
+    expect(setupReminderDue(0, null)).toBe(false);
+    expect(setupReminderDue(1, null)).toBe(false);
+    expect(setupReminderDue(2, null)).toBe(true);
+    // Ignored at 2: gone, next only 3 user messages later.
+    expect(setupReminderDue(3, 2)).toBe(false);
+    expect(setupReminderDue(4, 2)).toBe(false);
+    expect(setupReminderDue(5, 2)).toBe(true);
   });
 });

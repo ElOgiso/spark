@@ -16,8 +16,12 @@ export interface SparkMuseMobileHeaderProps {
   /** Optional existing, real current-task detail action. Not a preview-pack cycler. */
   onOpenActivity?:()=>void;
   userTyping?:boolean;
+  /** Account setup outstanding: now and then, while idle, she holds up a
+   * little typed sign. Tapping her opens setup. Never a popup. */
+  setupHint?:boolean;
+  onSetupHint?:()=>void;
 }
-const working=new Set(["talking","dancing","production","generating","singing","magic","posting","warning","listening","bored-eating","bored-playing","bored-dancing","bored-movie"]);
+const working=new Set(["talking","dancing","production","generating","singing","magic","posting","warning","listening","bored-eating","bored-playing","bored-dancing","bored-movie","setup-hint"]);
 const BORED=[{pack:"bored-eating",label:"Snack break…"},{pack:"bored-playing",label:"Playing while we wait…"},{pack:"bored-dancing",label:"Dancing a little…"},{pack:"bored-movie",label:"Watching a movie…"}] as const;
 function useTypedActivity(activity:SparkAgentActivity) {
   const [text,setText]=useState(activity.label);
@@ -40,13 +44,21 @@ function useTypedActivity(activity:SparkAgentActivity) {
 }
 export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
  const [boredIdx,setBoredIdx]=useState(-1);
+ const [signUp,setSignUp]=useState(false);
+ useEffect(()=>{ if(!props.setupHint){setSignUp(false);return;}
+   let hide:ReturnType<typeof setTimeout>|undefined;
+   const show=()=>{setSignUp(true);hide=setTimeout(()=>setSignUp(false),5200);};
+   const first=setTimeout(show,6000);
+   const cycle=setInterval(show,26000);
+   return()=>{clearTimeout(first);clearInterval(cycle);if(hide)clearTimeout(hide);};
+ },[props.setupHint]);
  const isIdle=props.activity.pack==="idle";
  useEffect(()=>{ if(!isIdle||props.userTyping){setBoredIdx(-1);return;}
    let cycle:ReturnType<typeof setInterval>|undefined;
    const start=setTimeout(()=>{setBoredIdx(0);cycle=setInterval(()=>setBoredIdx(i=>(i+1)%BORED.length),9000);},45000);
    return()=>{clearTimeout(start);if(cycle)clearInterval(cycle);};
  },[isIdle,props.userTyping]);
- const activity:SparkAgentActivity=!isIdle?props.activity:props.userTyping?{pack:"listening",label:"Listening…"}:boredIdx>=0?{pack:BORED[boredIdx].pack,label:BORED[boredIdx].label}:props.activity;
+ const activity:SparkAgentActivity=!isIdle?props.activity:props.userTyping?{pack:"listening",label:"Listening…"}:signUp&&props.setupHint?{pack:"setup-hint",label:"Setup your account"}:boredIdx>=0?{pack:BORED[boredIdx].pack,label:BORED[boredIdx].label}:props.activity;
  // Approved tap/hold separation: tap mutes/unmutes, 550ms hold (ring
  // fills, pointer or keyboard) opens voice; release click is swallowed.
  const press=useRef<ReturnType<typeof setTimeout>|null>(null), raf=useRef(0), holdStart=useRef(0), holdFrom=useRef<{x:number;y:number}|null>(null), fired=useRef(false), suppress=useRef(false), keyHolding=useRef(false);
@@ -76,7 +88,7 @@ export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
     <button className="m-round" type="button" onClick={props.onOpenHistory} aria-label="Open history" aria-haspopup="dialog" aria-expanded={props.historyOpen} aria-controls={props.historyDialogId}>
       <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 7h13M4 13h9"/></svg>
     </button>
-    {props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
+    {props.setupHint&&props.onSetupHint ? <button className="agent" data-state={activity.pack} onClick={props.onSetupHint} type="button" aria-label="Super Spark: setup your account">{visual}</button> : props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
     <span className="spark-muse-sr-only" role="status" aria-live="polite" aria-atomic="true">{activity.label}</span>
     <button ref={voiceRef} className={`m-round${props.onToggleReadAloud?" voice-btn":""}${holding?" holding":""}${props.onToggleReadAloud&&!props.readAloud?" muted":""}`} type="button" onClick={voiceClick}
       onPointerDown={e=>{if(e.pointerType==="mouse"&&e.button!==0)return;startPress(e.clientX,e.clientY);}}

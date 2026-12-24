@@ -74,7 +74,7 @@ import { normalizeHandle, normalizePlatformKey } from "../domain/accountUtils";
 import { getOAuthAuthorizationUrl } from "../services/socialIntegrationService";
 import { getProviderLogo } from "./ui/AIProviderLogos";
 import { LegalFlow, BrandGenesisFlow } from "./onboarding/BrandGenesisFlow";
-import { shouldShowSetupReminder, SETUP_REMINDER_TEXT, SETUP_REMINDER_SPOKEN } from "../services/chat/setupReminder";
+import { setupOutstanding, setupReminderDue, SETUP_REMINDER_TEXT, SETUP_REMINDER_SPOKEN } from "../services/chat/setupReminder";
 import { CharacterStudioModal } from "./ui/CharacterStudioModal";
 import { VoiceStudioModal } from "./ui/VoiceStudioModal";
 import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
@@ -344,7 +344,8 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,activeSessionId]);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
   const [setupFlowOpen,setSetupFlowOpen] = useState(false);
-  const [setupDismissed,setSetupDismissed] = useState(false);
+  const [setupReminderAt,setSetupReminderAt] = useState<number|null>(null);
+  const [setupReminderVisible,setSetupReminderVisible] = useState(false);
   const [legalOpen,setLegalOpen] = useState(false);
   const [legalAccepted,setLegalAccepted] = useState(false);
   const [setupStudio,setSetupStudio] = useState<"character"|"voice"|null>(null);
@@ -358,7 +359,15 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const setupBrandSettings=(auth.brand?.audience as any)?.settings;
   const acceptedExistingAgreement=setupBrandSettings?.chat_legal_agreement_version==="existing-genesis-v1" && Number.isFinite(Date.parse(setupBrandSettings?.chat_legal_accepted_at||""));
   const needsConsent=Boolean(auth.isAuthenticated && auth.brand?.owner_id===setupOwner && !auth.isOnboardingComplete && !legalAccepted && !acceptedExistingAgreement);
-  const showSetupReminder=shouldShowSetupReminder({isAuthenticated:auth.isAuthenticated,isOnboardingComplete:auth.isOnboardingComplete,ownsBrand:Boolean(setupOwner && auth.brand?.owner_id===setupOwner),flowOpen:setupFlowOpen,dismissedThisSession:setupDismissed});
+  const setupIsOutstanding=setupOutstanding({isAuthenticated:auth.isAuthenticated,isOnboardingComplete:auth.isOnboardingComplete,ownsBrand:Boolean(setupOwner && auth.brand?.owner_id===setupOwner),flowOpen:setupFlowOpen});
+  const setupUserMessages=(chatMessages||[]).filter(m=>m.sender==="user").length;
+  // Gentle cadence: inline reminder every few user messages; if the user
+  // just keeps chatting it disappears and the count restarts. No popup.
+  useEffect(()=>{
+    if(!setupIsOutstanding){setSetupReminderVisible(false);return;}
+    if(setupReminderVisible && setupReminderAt!==null && setupUserMessages>setupReminderAt){setSetupReminderVisible(false);setSetupReminderAt(setupUserMessages);return;}
+    if(!setupReminderVisible && setupReminderDue(setupUserMessages,setupReminderAt)){setSetupReminderVisible(true);setSetupReminderAt(setupUserMessages);}
+  },[setupIsOutstanding,setupUserMessages,setupReminderVisible,setupReminderAt]);
   const setupConsent=async()=>{
     if (!setupReady || !setupBrandId || setupSaving) {setLegalOpen(false);setSetupError("Workspace not verified. Please retry.");return;}
     const scope=setupScopeRef.current;setSetupSaving(true);setSetupError("");
@@ -388,7 +397,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const handleSetupMessage=async(text:string)=>{
     const clean=text.trim();
     if(/^(?:help me )?(?:set up|setup|start setup|resume setup)(?: my (?:workspace|brand|spark))?[.!]?$/i.test(clean)){
-      setSetupDismissed(false);setSetupFlowOpen(true);addChatMessage({sender:"spark",text:"Let's set up your Spark together, one step at a time. You can pause anytime and pick up where you left off.",timestamp:new Date()});return true;
+      setSetupReminderVisible(false);setSetupFlowOpen(true);addChatMessage({sender:"spark",text:"Let's set up your Spark together, one step at a time. You can pause anytime and pick up where you left off.",timestamp:new Date()});return true;
     }
     if(needsConsent){addChatMessage({sender:"spark",text:"Before we use production tools, please review the agreements. Workspace, character and voice setup can wait.",timestamp:new Date()});return true;}
     if(!setupVisible)return false;
@@ -1889,7 +1898,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </motion.div>
             )}
           </AnimatePresence>
-          <SparkMuseMobileHeader userTyping={inputText.trim().length>0} activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
+          <SparkMuseMobileHeader setupHint={setupIsOutstanding} onSetupHint={()=>{setSetupReminderVisible(false);setSetupFlowOpen(true);}} userTyping={inputText.trim().length>0} activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
             onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
           {/* Existing desktop header remains unchanged. */}
           <header
@@ -2506,14 +2515,12 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                   </div>
                 </> : null}
               </section>}
-              {showSetupReminder && <section aria-label="Set up your Spark" className="rounded-3xl border border-purple-400/25 bg-purple-500/[0.07] p-4 space-y-3 text-sm">
-                <p className="font-semibold">Set up your Spark</p>
-                <p className="text-muted-foreground leading-relaxed">{SETUP_REMINDER_TEXT}</p>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={setupSaving||isSending} onClick={()=>{setSetupFlowOpen(true);speakInstantReply(SETUP_REMINDER_SPOKEN);}} className="px-4 py-2.5 rounded-full bg-purple-600 text-white font-semibold disabled:opacity-50">Start setup</button>
-                  <button type="button" onClick={()=>setSetupDismissed(true)} className="px-4 py-2.5 rounded-full bg-secondary text-xs">Later</button>
-                </div>
-              </section>}
+              {setupIsOutstanding && setupReminderVisible && <div role="note" className="flex items-center gap-3 rounded-2xl border border-purple-400/15 bg-purple-500/[0.05] px-4 py-3 text-[13px]">
+                <span aria-hidden="true" className="text-purple-300">✦</span>
+                <p className="flex-1 text-muted-foreground leading-snug">{SETUP_REMINDER_TEXT}</p>
+                <button type="button" disabled={setupSaving||isSending} onClick={()=>{setSetupReminderVisible(false);setSetupFlowOpen(true);speakInstantReply(SETUP_REMINDER_SPOKEN);}} className="shrink-0 px-3.5 py-2 rounded-full bg-purple-600 text-white text-xs font-semibold disabled:opacity-50">Start setup</button>
+                <button type="button" aria-label="Dismiss setup reminder" onClick={()=>setSetupReminderVisible(false)} className="shrink-0 text-muted-foreground px-1">×</button>
+              </div>}
               {setupFlowOpen && !auth.isOnboardingComplete && <section aria-label="Spark setup" className="w-full">
                 <BrandGenesisFlow inline mode="first_user"
                   onCancel={()=>{setSetupFlowOpen(false);addChatMessage({sender:"spark",text:"Paused — your setup is saved where you left off. Tap Start setup whenever you're ready and we'll continue from there.",timestamp:new Date()});}}
