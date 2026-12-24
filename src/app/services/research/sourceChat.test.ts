@@ -73,6 +73,29 @@ describe("sourceChat", () => {
     assert.match(after?.text ?? "", /No sources saved/);
   });
 
+  it("breaks down a remembered transcript from stored evidence", () => {
+    const storage = fakeStorage();
+    handleSourceChatMessage(TRANSCRIPT, "proj1", storage);
+    const reply = handleSourceChatMessage("break down this transcript", "proj1", storage);
+    assert.match(reply?.text ?? "", /Breakdown · Pasted transcript/);
+    assert.match(reply?.text ?? "", /hook decides everything/);
+    assert.match(reply?.text ?? "", /Not measured/);
+    assert.match(reply?.spoken ?? "", /hooks immediately/);
+  });
+
+  it("breakdown with only a queued link stays honest, production falls through", () => {
+    const storage = fakeStorage();
+    handleSourceChatMessage("https://youtu.be/dQw4w9WgXcQ", "proj1", storage);
+    const reply = handleSourceChatMessage("analyse this video", "proj1", storage);
+    assert.match(reply?.text ?? "", /still queued and unread/);
+    assert.equal(
+      handleSourceChatMessage("make a video and break down this transcript style", "proj1", storage),
+      null,
+    );
+    const empty = handleSourceChatMessage("break down this video", "proj2", storage);
+    assert.match(empty?.text ?? "", /Nothing readable is saved/);
+  });
+
   it("scopes memory per project and survives corrupt storage", () => {
     const storage = fakeStorage();
     handleSourceChatMessage(TRANSCRIPT, "proj1", storage);

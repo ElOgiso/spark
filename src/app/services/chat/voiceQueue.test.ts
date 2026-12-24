@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SentenceExtractor, VoiceQueue, splitSentences, type VoiceAudioLike } from "./voiceQueue";
+import { SentenceExtractor, VoiceQueue, instantSpeechChunks, splitSentences, type VoiceAudioLike } from "./voiceQueue";
 
 test("splitSentences keeps abbreviations and decimals together", () => {
   assert.deepEqual(
@@ -164,4 +164,20 @@ test("clause split never fires for short openings, later sentences, or times", (
   );
   const time = new SentenceExtractor();
   assert.deepEqual(time.push("We publish at 12:30 today for the lunch audience in Lagos"), []);
+});
+
+test("instantSpeechChunks clause-splits a long opening sentence for sooner first audio", () => {
+  const chunks = instantSpeechChunks(
+    "Your transcript is saved and searchable with timestamp citations, so you can ask about any moment in it. Search it any time you like. A third sentence stays on screen only.",
+  );
+  assert.deepEqual(chunks, [
+    "Your transcript is saved and searchable with timestamp citations,",
+    "so you can ask about any moment in it.",
+    "Search it any time you like.",
+  ]);
+  assert.deepEqual(instantSpeechChunks("Short reply. Second one here."), [
+    "Short reply.",
+    "Second one here.",
+  ]);
+  assert.deepEqual(instantSpeechChunks(""), []);
 });

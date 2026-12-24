@@ -138,6 +138,22 @@ export class SentenceExtractor {
   }
 }
 
+/**
+ * Utterances for an instant (already-complete) reply: the first two
+ * sentences, with a long opening sentence clause-split so first audio
+ * starts after the opening clause instead of the whole sentence's
+ * synthesis. Same spoken words, sooner first audio.
+ */
+export function instantSpeechChunks(text: string, maxSentences = 2): string[] {
+  const sentences = splitSentences(text.replace(/\s*\n\s*/g, " ")).slice(0, maxSentences);
+  if (!sentences.length) return [];
+  const clauseEnd = firstClauseEnd(sentences[0]);
+  if (clauseEnd === -1) return sentences;
+  const clause = sentences[0].slice(0, clauseEnd).trim();
+  const rest = sentences[0].slice(clauseEnd).trim();
+  return [clause, ...(rest ? [rest] : []), ...sentences.slice(1)];
+}
+
 export interface VoiceAudioLike {
   play(): Promise<void>;
   pause(): void;

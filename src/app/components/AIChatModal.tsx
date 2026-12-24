@@ -80,7 +80,7 @@ import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
 import { SPARK_USE_CASES, useCaseDefinition } from "../domain/sparkExperience";
 import { uploadBrandAssetFile, persistBrandUpdate } from "../backend/workspaceSync";
 import { deriveVideoProductionPlanMetrics } from "../services/runtime/providerCapabilities";
-import { SentenceExtractor, VoiceQueue, splitSentences } from "../services/chat/voiceQueue";
+import { SentenceExtractor, VoiceQueue, instantSpeechChunks, splitSentences } from "../services/chat/voiceQueue";
 import { recordChatTiming } from "../services/chat/chatTiming";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
@@ -476,6 +476,10 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
     if (now - lastWarmRef.current > 60_000) {
       lastWarmRef.current = now;
       void runtimeFetch("/api/runtime/chat").catch(() => {});
+      // Load the voice module in parallel with the model turn so first
+      // audio is not gated on a cold dynamic import. Module load only:
+      // no provider call, nothing paid is prefetched.
+      if (!mutedRef.current) void import("../services/geminiService").catch(() => {});
     }
   };
 
@@ -495,7 +499,9 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
       });
     }
     if (mutedRef.current) return;
-    for (const sentence of splitSentences(text.replace(/\s*\n\s*/g, " ")).slice(0, 2)) {
+    // Clause-split a long opening sentence so first audio is not gated on
+    // synthesising the whole sentence.
+    for (const sentence of instantSpeechChunks(text)) {
       getVoiceQueue().enqueue(sentence);
     }
   };

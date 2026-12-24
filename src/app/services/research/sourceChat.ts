@@ -29,6 +29,11 @@ import {
   parseTranscript,
   transcriptStats,
 } from "./transcript";
+import {
+  analyseTranscriptChunks,
+  formatTranscriptBreakdown,
+  spokenBreakdownSummary,
+} from "./videoBreakdown";
 
 const STORAGE_KEY = "spark.sourceMemory.v1";
 const MAX_ITEMS = 100;
@@ -82,6 +87,11 @@ const LIST_RE =
 const FORGET_RE = /\b(forget|remove|delete)\b[^.?!]*\b(that|the|this|last)?\s*(source|link|transcript)\b/i;
 const SEARCH_RE =
   /\b(?:search|find|look up)\b\s+(?:for\s+)?["“]?(.+?)["”]?\s+in\s+(?:the\s+|my\s+)?(?:transcript|sources?|memory)\b/i;
+// Breakdown of an already-remembered source. A link in the same message
+// keeps the queue flow below; production verbs are never hijacked.
+const BREAKDOWN_RE =
+  /\b(analyse|analyze|review)\b[^.?!]*\b(transcript|video|source)\b|\bbreak ?down\b[^.?!]*\b(transcript|video|source|it|this)\b|\bwhat(?:'s| is) the hook\b/i;
+const PRODUCTION_RE = /\b(make|create|generate|produce|edit|film|shoot)\b/i;
 
 function kindLabel(item: SourceMemoryItem): string {
   switch (item.kind) {
@@ -225,6 +235,27 @@ export function handleSourceChatMessage(
     const { item, receipt } = removeSource(latest);
     saveSourceMemory(items.map((i) => (i.id === item.id ? item : i)), storage);
     return { text: receipt, spoken: receipt };
+  }
+
+  // Breakdown from stored evidence only: latest ready source in scope.
+  if (BREAKDOWN_RE.test(text) && !URL_RE.test(text) && !PRODUCTION_RE.test(text)) {
+    const ready = [...scoped].reverse().find((i) => i.status === "ready" && i.chunks.length);
+    const breakdown = ready ? analyseTranscriptChunks(ready.chunks) : null;
+    if (ready && breakdown) {
+      return {
+        text: formatTranscriptBreakdown(breakdown, ready.title),
+        spoken: spokenBreakdownSummary(breakdown),
+      };
+    }
+    const pending = scoped.filter((i) => i.status === "pending" || i.status === "indexing").length;
+    return {
+      text: pending
+        ? `I cannot break that down honestly yet: ${pending} saved source${pending === 1 ? " is" : "s are"} still queued and unread. Paste its transcript and I will break down the hook, pacing and gaps from the stored lines straight away.`
+        : "Nothing readable is saved for this project yet, so there is no transcript to break down. Paste a transcript and I will analyse its hook and pacing, or paste a link to queue it for reading.",
+      spoken: pending
+        ? "That source is still queued and unread, so I cannot break it down yet. Paste its transcript and I will."
+        : "Nothing readable is saved yet. Paste a transcript and I will break it down.",
+    };
   }
 
   // Pasted link: bare link, or an explicit remember/study/analyse ask.
