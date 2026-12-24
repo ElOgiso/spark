@@ -87,6 +87,7 @@ import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoales
 import { chatTurnFailure } from "../services/chat/chatTurnFailure";
 import { invalidateVoiceFallbackToken, isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
 import { shouldSilenceVoiceOnSessionDelete, shouldSilenceVoiceOnSessionSwitch } from "../services/chat/sessionVoiceScope";
+import { createTurnPresenceTracker, shouldDeliverStashedTurnResult, shouldStashTurnResult } from "../services/chat/turnReturn";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -598,6 +599,25 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
   };
 
   useEffect(() => { setReplyAnnouncement(""); }, [chatHistoryKey]);
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
+  // A reply that completes while the user is in another conversation is
+  // stashed here and delivered when they come back, instead of being
+  // dropped. Text only on return: speaking a stale reply behind its own
+  // text would be worse than silence.
+  const stashedTurnResultRef = useRef<{scope:string;id:string;text:string;media?:MessageMedia;announcement:string}|null>(null);
+  useEffect(() => {
+    const stashed = stashedTurnResultRef.current;
+    if (!stashed) return;
+    const alreadyPresent = messagesRef.current.some((m) => m.id === stashed.id);
+    if (!shouldDeliverStashedTurnResult(stashed.scope, chatHistoryKey, alreadyPresent)) {
+      if (stashed.scope === chatHistoryKey) stashedTurnResultRef.current = null;
+      return;
+    }
+    stashedTurnResultRef.current = null;
+    addChatMessage({id:stashed.id,sender:"spark",text:stashed.text,timestamp:new Date(),media:stashed.media});
+    setReplyAnnouncement(stashed.announcement);
+  }, [chatHistoryKey]);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceFallbackTokenRef = useRef(0);
@@ -1308,10 +1328,27 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // Last accumulated chunk, so a stream that dies mid-reply can keep
     // the partial text already shown instead of erasing it.
     let lastStreamedText = "";
+    const turnPresence = createTurnPresenceTracker();
     // Send to SparkContext & LLM Engine
     sendMessage(commandText, (chunk: string) => {
-      if (turnScopeRef.current !== requestScope) return;
+      const presence = turnPresence.observe(turnScopeRef.current === requestScope);
       if (chunk && chunk !== "Thinking…") lastStreamedText = chunk;
+      const awayTiming = chatTimingRef.current;
+      if (awayTiming && awayTiming.firstChunk === undefined && chunk && chunk !== "Thinking…") {
+        awayTiming.firstChunk = performance.now();
+      }
+      if (!presence.inScope) {
+        // Away: consume sentences like muted so returning never replays
+        // the reply from the top, but render and speak nothing here.
+        if (chunk) extractSentencesForVoice(sentenceExtractor, chunk, true);
+        return;
+      }
+      if (presence.returned && !messagesRef.current.some((m) => m.id === sparkMessageId)) {
+        // Streaming messages are not in cached history, so the bubble
+        // this turn was updating is gone; restore it or every later
+        // update (including the final reply) maps over nothing.
+        addChatMessage({id:sparkMessageId,sender:"spark",text:chunk || "Thinking…",timestamp:new Date(),isStreaming:true});
+      }
       renderCoalescer.push(chunk);
       const timing = chatTimingRef.current;
       if (timing && timing.firstChunk === undefined && chunk && chunk !== "Thinking…") {
@@ -1332,12 +1369,29 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       }
     }).then(async (res: any) => {
       renderCoalescer.cancel();
-      if (turnScopeRef.current !== requestScope) return;
       const harvested = harvestResultPreviews(res).filter(p=>!(typeof res?.text==="string"&&res.text.includes(p.url)));
       const finalText = ((typeof res === "string" ? res : res?.text || "").trim() || "No response was received. Please try again.")
         + (harvested.length ? "\n\n" + previewsToText(harvested) : "");
       const media = typeof res === "object" ? res?.media : null;
       const providerId = typeof res === "object" ? res?.providerId : AIProviderOrchestrator.getLastUsedProviderId();
+      if (shouldStashTurnResult(turnScopeRef.current === requestScope)) {
+        // Completed while the user is elsewhere: keep the reply for
+        // their return instead of dropping it, and speak nothing.
+        stashedTurnResultRef.current = {scope:requestScope,id:sparkMessageId,text:finalText,media:media || undefined,announcement:finalText};
+        const awayTiming = chatTimingRef.current;
+        if (awayTiming) {
+          recordChatTiming({
+            id: awayTiming.id, at: Date.now(),
+            ttftMs: awayTiming.firstChunk !== undefined ? Math.round(awayTiming.firstChunk - awayTiming.send) : undefined,
+            totalMs: Math.round(performance.now() - awayTiming.send),
+            provider: providerId || undefined,
+          });
+        }
+        return;
+      }
+      if (turnPresence.wasAway && !messagesRef.current.some((m) => m.id === sparkMessageId)) {
+        addChatMessage({id:sparkMessageId,sender:"spark",text:finalText,timestamp:new Date(),media:media || undefined});
+      }
       let audioUrl = typeof res === "object" ? res?.audioUrl : null;
 
       // Final text is complete; optional voice must not delay the visible reply.
@@ -1455,8 +1509,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       // turn can have started yet (sendingRef clears in finishTurn), so
       // this cannot silence a later reply.
       voiceQueueRef.current?.cancel();
-      if (turnScopeRef.current === requestScope) {
-        const failure = chatTurnFailure(lastStreamedText, err?.message);
+      const failure = chatTurnFailure(lastStreamedText, err?.message);
+      if (shouldStashTurnResult(turnScopeRef.current === requestScope)) {
+        stashedTurnResultRef.current = {scope:requestScope,id:sparkMessageId,text:failure.text,announcement:failure.announcement};
+      } else if (turnPresence.wasAway && !messagesRef.current.some((m) => m.id === sparkMessageId)) {
+        addChatMessage({id:sparkMessageId,sender:"spark",text:failure.text,timestamp:new Date()});
+        setReplyAnnouncement(failure.announcement);
+      } else {
         updateChatMessage(sparkMessageId,failure.text,false);
         setReplyAnnouncement(failure.announcement);
       }
