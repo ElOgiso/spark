@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   blobToPlayableUrl,
+  chatVoiceAttemptMs,
+  CHAT_TTS_ATTEMPT_MS,
   createVoiceDeadline,
   shouldAttemptVoice,
   voiceAttemptSignal,
@@ -105,4 +107,16 @@ test("object URL failure falls back to a data URL", async () => {
     readAsDataUrl: async () => "data:audio/mpeg;base64,BBBB",
   });
   assert.equal(url, "data:audio/mpeg;base64,BBBB");
+});
+
+test("attempt cap scales with spoken length so a hung short clause falls back sooner", () => {
+  // The ~46-char opening clause the queue speaks first no longer waits the
+  // flat 8s on a hung primary before the next fallback may start.
+  assert.equal(chatVoiceAttemptMs(46), 4_552);
+  assert.ok(chatVoiceAttemptMs(46) < CHAT_TTS_ATTEMPT_MS);
+  assert.ok(chatVoiceAttemptMs(112) > chatVoiceAttemptMs(46));
+  // Long sentences keep the full cap; degenerate lengths get the floor.
+  assert.equal(chatVoiceAttemptMs(400), CHAT_TTS_ATTEMPT_MS);
+  assert.equal(chatVoiceAttemptMs(0), 4_000);
+  assert.equal(chatVoiceAttemptMs(Number.NaN), 4_000);
 });

@@ -15,6 +15,20 @@ export const CHAT_TTS_ATTEMPT_MS = 8_000;
 /** The whole chat fallback chain may take at most this long. */
 export const CHAT_TTS_BUDGET_MS = 15_000;
 
+/**
+ * Per-attempt cap scaled to the text being spoken. The flat 8s cap meant a
+ * hung primary provider held first audio for the full 8s even for the short
+ * opening clause the queue speaks first (~46 chars), although synthesising
+ * that little text legitimately takes far less; the fallback that might
+ * answer quickly only started afterwards. Short text now gives up on a hung
+ * attempt sooner and lets the next fallback try inside the same 15s budget,
+ * while long sentences keep the full 8s cap they may genuinely need.
+ */
+export function chatVoiceAttemptMs(textLength: number): number {
+  const chars = Number.isFinite(textLength) ? Math.max(0, textLength) : 0;
+  return Math.min(CHAT_TTS_ATTEMPT_MS, Math.round(4_000 + chars * 12));
+}
+
 export interface VoiceDeadline {
   remainingMs: () => number;
   expired: () => boolean;

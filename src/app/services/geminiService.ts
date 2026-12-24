@@ -5,7 +5,7 @@ import { AIProviderOrchestrator, resolveProviderKey } from "./runtime/AIProvider
 import type { ThinkingState, AIProviderId } from "../domain/types";
 import { ProductionGenerationGuard } from "./production/ProductionGenerationGuard";
 import { answerAssistantWorkspaceRead, looksLikeUnverifiedAssistantCompletion, projectAssistantWorkspace } from "./chat/workspaceEvidence";
-import { blobToPlayableUrl, createVoiceDeadline, shouldAttemptVoice, voiceAttemptSignal, type VoiceDeadline } from "./chat/voiceFetch";
+import { blobToPlayableUrl, chatVoiceAttemptMs, createVoiceDeadline, shouldAttemptVoice, voiceAttemptSignal, type VoiceDeadline } from "./chat/voiceFetch";
 
 /**
  * Immutable Executive Director Voice & Identity Configuration
@@ -283,7 +283,7 @@ export async function generateSuperSparkVoice(
   // synthesis must never block the sentence queue behind already-shown
   // text. Production voiceover passes no deadline and is unchanged.
   const voiceOpts: VoiceCallOptions = options?.superSparkChat
-    ? { signal: options?.signal, deadline: createVoiceDeadline(), chatFast: true }
+    ? { signal: options?.signal, deadline: createVoiceDeadline(), chatFast: true, attemptMs: chatVoiceAttemptMs(cleanText.length) }
     : { signal: options?.signal };
 
   // 1. If Gemini preferred, attempt Gemini native TTS first (Voice: Aoede) -> fallback to OpenAI
@@ -311,6 +311,8 @@ interface VoiceCallOptions {
   signal?: AbortSignal;
   deadline?: VoiceDeadline;
   chatFast?: boolean;
+  /** Length-scaled per-attempt cap (chat only; see chatVoiceAttemptMs). */
+  attemptMs?: number;
 }
 
 /**
@@ -323,7 +325,7 @@ async function voiceAttempt<T>(
   run: (signal: AbortSignal) => Promise<T | null>,
 ): Promise<T | null> {
   if (!shouldAttemptVoice(opts?.signal, opts?.deadline)) return null;
-  const attempt = voiceAttemptSignal(opts?.signal, opts?.deadline);
+  const attempt = voiceAttemptSignal(opts?.signal, opts?.deadline, opts?.attemptMs);
   try {
     return await run(attempt.signal);
   } finally {
