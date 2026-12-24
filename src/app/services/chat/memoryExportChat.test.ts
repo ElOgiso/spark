@@ -1,0 +1,69 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseMemoryCommand, matchMemory, formatMemoryList,
+  parseExportCommand, buildChatExport, buildMemoryExport,
+} from "./memoryExportChat";
+
+const items = [
+  { id: "1", text: "Always open with a hook in the first two seconds", pinned: true },
+  { id: "2", text: "Brand voice is warm Nigerian English" },
+  { id: "3", text: "Never use orange and teal grading" },
+];
+
+test("memory list/search commands are explicit", () => {
+  assert.deepEqual(parseMemoryCommand("What do you remember?"), { type: "list" });
+  assert.deepEqual(parseMemoryCommand("show my memory"), { type: "list" });
+  assert.deepEqual(parseMemoryCommand("what do you remember about brand voice"),
+    { type: "search", query: "brand voice" });
+  assert.deepEqual(parseMemoryCommand("search memory for hook"), { type: "search", query: "hook" });
+  assert.equal(parseMemoryCommand("make a film about memory"), null);
+  assert.equal(parseMemoryCommand("remember that hooks matter"), null); // settings owns remember
+});
+
+test("forget/pin parse, dismissal does not", () => {
+  assert.deepEqual(parseMemoryCommand("forget 2"), { type: "forget", query: "2" });
+  assert.deepEqual(parseMemoryCommand("forget the orange and teal rule"),
+    { type: "forget", query: "the orange and teal rule" });
+  assert.deepEqual(parseMemoryCommand("delete from memory about brand voice"),
+    { type: "forget", query: "brand voice" });
+  assert.equal(parseMemoryCommand("forget it"), null);
+  assert.deepEqual(parseMemoryCommand("pin memory 3"), { type: "pin", pinned: true, query: "3" });
+  assert.deepEqual(parseMemoryCommand("unpin memory about hook"), { type: "pin", pinned: false, query: "hook" });
+});
+
+test("matching: number, exact phrase, tokens, none", () => {
+  assert.equal(matchMemory(items, "2")[0].id, "2");
+  assert.equal(matchMemory(items, "99").length, 0);
+  assert.equal(matchMemory(items, "brand voice")[0].id, "2");
+  assert.equal(matchMemory(items, "orange teal grading")[0].id, "3");
+  assert.equal(matchMemory(items, "submarine").length, 0);
+});
+
+test("list formatting is honest about empty", () => {
+  assert.match(formatMemoryList(items), /\[pinned\] Always open/);
+  assert.match(formatMemoryList([]), /Memory is empty/);
+  assert.match(formatMemoryList([], "hooks"), /Nothing in memory matches/);
+});
+
+test("export commands and formats", () => {
+  assert.deepEqual(parseExportCommand("export this chat"), { target: "chat", format: "md" });
+  assert.deepEqual(parseExportCommand("download conversation as json"), { target: "chat", format: "json" });
+  assert.deepEqual(parseExportCommand("save memory as text"), { target: "memory", format: "txt" });
+  assert.equal(parseExportCommand("export the video"), null);
+  const now = new Date("2026-12-24T20:46:00Z");
+  const md = buildChatExport([
+    { sender: "user", text: "Hi", timestamp: now },
+    { sender: "spark", text: "Thinking…" },
+    { sender: "spark", text: "Hello", timestamp: now },
+  ], "md", now);
+  assert.equal(md.count, 2);
+  assert.match(md.filename, /^spark-chat-.*\.md$/);
+  assert.match(md.content, /## You/);
+  assert.doesNotMatch(md.content, /Thinking/);
+  const json = JSON.parse(buildChatExport([{ sender: "user", text: "Hi" }], "json", now).content);
+  assert.equal(json.messages[0].sender, "You");
+  const mem = buildMemoryExport(items, "md", now);
+  assert.equal(mem.count, 3);
+  assert.match(mem.content, /\*\*\[pinned\]\*\*/);
+});

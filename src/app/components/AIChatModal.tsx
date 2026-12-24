@@ -91,6 +91,7 @@ import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
 import { runtimeFetch } from "../backend/runtimeFetch";
+import { parseMemoryCommand, matchMemory, formatMemoryList, savePendingForget, readPendingForget, clearPendingForget, parseExportCommand, buildChatExport, buildMemoryExport } from "../services/chat/memoryExportChat";
 
 const V16_SETUP_QUESTION = "So… what are we making first? A film, a series, a channel of shorts — or just tell me the idea in your own words. And if you’d rather look around first, say skip; I’ll be right here.";
 const V16_SETUP_OPTIONS = [
@@ -1032,6 +1033,69 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     return false;
   };
 
+  // Inline memory control + export: explicit commands answered from real
+  // workspace state / on-device file build. No provider call, no credits.
+  // Forget is destructive, so it confirms first; ambiguous matches list
+  // candidates instead of guessing.
+  const handleMemoryExportCommand = async (commandText:string, scope:string, currentUserText:string): Promise<boolean> => {
+    const reply=(text:string,spoken?:string)=>{addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(spoken||text.split("\n")[0]);};
+    const exp=parseExportCommand(commandText);
+    if (exp) {
+      const built=exp.target==="memory"
+        ? buildMemoryExport(memoryItems||[],exp.format)
+        : buildChatExport([...messages,{sender:"user",text:currentUserText,timestamp:new Date()}]
+            .map(m=>({...m,text:decodeSettingsCard(m.text)?"[Spark settings card]":m.text})),exp.format);
+      if (!built.count) { reply(exp.target==="memory"?"Memory is empty, so there is nothing to export yet.":"This conversation is empty, so there is nothing to export yet."); return true; }
+      try {
+        const url=URL.createObjectURL(new Blob([built.content],{type:built.mime}));
+        const a=document.createElement("a"); a.href=url; a.download=built.filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),4000);
+        reply(`Exported ${built.count} ${exp.target==="memory"?"memory item":"message"}${built.count===1?"":"s"} as ${built.filename} (${Math.max(1,Math.round(built.content.length/102.4)/10)} KB). The download started on this device; nothing was uploaded.`,
+          `Exported ${built.filename}.`);
+      } catch { reply("Export could not start on this device. Nothing was uploaded — please retry."); }
+      return true;
+    }
+    const cmd=parseMemoryCommand(commandText);
+    if (!cmd) return false;
+    const workspaceReady=sparkState.workspaceLoad?.status==="ready"&&sparkState.workspaceLoad?.brandId===(auth.brand?.id||brand?.id);
+    if (cmd.type==="confirm"||cmd.type==="cancel") {
+      const pending=readPendingForget(scope);
+      if (!pending) return false; // ordinary yes/cancel falls through
+      clearPendingForget(scope);
+      if (cmd.type==="cancel") { reply("Kept — nothing was forgotten."); return true; }
+      if (!workspaceReady||!(memoryItems||[]).some((m:any)=>m.id===pending.id)) {
+        reply("That memory item is not verified in the active workspace, so nothing was forgotten."); return true;
+      }
+      removeMemoryItem?.(pending.id);
+      reply(`Forgotten: ${pending.text}`,"Forgotten.");
+      return true;
+    }
+    if (cmd.type==="list") { reply(formatMemoryList(memoryItems||[]),`${(memoryItems||[]).length} memory items for this brand.`); return true; }
+    if (cmd.type==="search") {
+      const found=matchMemory(memoryItems||[],cmd.query);
+      reply(formatMemoryList(found,cmd.query),found.length?`${found.length} matching memory items.`:"Nothing in memory matches that.");
+      return true;
+    }
+    const matches=matchMemory(memoryItems||[],cmd.query);
+    if (!matches.length) { reply(`Nothing in memory matches “${cmd.query}”, so nothing was changed. Say “what do you remember” to see the list.`); return true; }
+    if (matches.length>1) {
+      reply(`More than one memory item matches “${cmd.query}”:\n${matches.map(m=>`${(memoryItems||[]).indexOf(m)+1}. ${m.text}`).join("\n")}\nSay “forget <number>” so I remove the right one.`);
+      return true;
+    }
+    const item=matches[0];
+    if (cmd.type==="forget") {
+      savePendingForget(scope,item);
+      reply(`Forget this?\n${item.text}\nSay confirm to forget it, or cancel to keep it.`,"Say confirm to forget it, or cancel to keep it.");
+      return true;
+    }
+    // pin / unpin
+    if (!workspaceReady) { reply("Memory is not verified in the active workspace yet, so nothing was changed."); return true; }
+    const ok=await pinMemoryItem?.(item.id,cmd.pinned,true).catch(()=>false);
+    reply(ok?`${cmd.pinned?"Pinned":"Unpinned"}: ${item.text}`:"That pin change could not be verified as saved. Please retry.");
+    return true;
+  };
+
   const executeNaturalLanguageCommand = async (commandText: string) => {
     if (sendingRef.current || !commandText.trim() || sparkState.conversationHistoryStatus === "loading" || (!activeSessionId && sparkState.conversationHistoryStatus==="unavailable")) return;
     sendingRef.current = true;
@@ -1090,6 +1154,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       addChatMessage({sender:"spark",text:planReply.text,timestamp:new Date()});
       setReplyAnnouncement(planReply.text);
       speakInstantReply(planReply.spoken);
+      finishTurn();
+      return;
+    }
+
+    // Memory control + export: explicit commands from real state / on-device
+    // file. Forget confirms first; no provider call, no credit spend.
+    if (await handleMemoryExportCommand(commandText, requestScope.split(":").slice(0,2).join(":"), commandText).catch(()=>false)) {
       finishTurn();
       return;
     }
