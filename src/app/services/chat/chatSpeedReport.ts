@@ -20,9 +20,10 @@ const PRODUCTION = /\b(?:make|create|generate|film|movie|video|render|produce)\b
 export function isChatSpeedIntent(prompt: unknown): boolean {
   if (typeof prompt !== "string") return false;
   const p = prompt.trim().toLowerCase().replace(/[?!.]+$/, "")
-    .replace(/^(?:please |can you |could you |would you )+/, "");
+    .replace(/^(?:please |can you |could you |would you )+/, "")
+    .replace(/(?:,? please)+$/, "");
   if (!p || NEGATIVE.test(p) || PRODUCTION.test(p)) return false;
-  return /^(?:how fast are you|how fast (?:is|are) (?:your )?(?:replies|chat|voice)|show(?: me)? (?:my |the )?(?:chat )?(?:speed|timings?|latency|response times?)|chat speed|reply speed|response time|voice (?:timing|sync|gap|delay)|text[- ]voice gap|how long (?:do you|does it) take to (?:reply|respond|answer))$/.test(p);
+  return /^(?:how fast are you|how fast do you (?:reply|respond|answer)|how fast (?:is|are) (?:your )?(?:replies|chat|voice)|how'?s your (?:chat |reply |voice )?speed|what(?:'s| is) your (?:chat |reply |voice )?(?:speed|response time|latency)|(?:show|check)(?: me)? (?:my |the |your )?(?:chat )?(?:speed(?: report)?|timings?|latency|response times?)|show(?: me)? how fast you are|(?:chat |reply )?speed report|chat speed|reply speed|response time|voice (?:timing|sync|gap|delay)|text[- ]voice gap|how long (?:do you|does it) take to (?:reply|respond|answer)|how long does your voice take)$/.test(p);
 }
 
 function percentile(values: number[], p: number): number | undefined {

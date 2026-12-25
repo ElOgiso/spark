@@ -15,7 +15,9 @@ const turn = (id: string, extra: Partial<ChatTurnTiming> = {}): ChatTurnTiming =
 test("speed intent matches asks, not production or negatives", () => {
   for (const p of ["How fast are you?", "show chat speed", "Reply speed", "voice gap", "how long do you take to reply", "please show my response times"])
     assert.equal(isChatSpeedIntent(p), true, p);
-  for (const p of ["Make a film about speed", "Don't show chat speed", "Show my credits", "Generate a fast video", "", null, undefined])
+  for (const p of ["how fast are you please", "show me your speed", "What's your reply speed?", "how fast do you reply?", "speed report", "show speed report", "check your speed", "How's your speed?", "can you show me how fast you are?", "show chat speed please", "what is your response time?", "how long does your voice take?", "voice delay please", "show my timings please"])
+    assert.equal(isChatSpeedIntent(p), true, p);
+  for (const p of ["Make a film about speed", "Don't show chat speed", "Show my credits", "Generate a fast video", "how fast can you make a video?", "what's your fastest render speed?", "", null, undefined])
     assert.equal(isChatSpeedIntent(p), false, String(p));
 });
 
