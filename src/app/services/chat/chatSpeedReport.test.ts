@@ -85,3 +85,25 @@ test("storage read never throws when localStorage access itself is blocked", () 
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
 });
+
+test("partially recorded turns name the missing measurement, never speak it as a duration", () => {
+  // Voice played (first audio recorded) but no text-voice gap was recorded.
+  const gapMissing = [turn("g", { route: "stream", ttftMs: 900, firstAudioMs: 1600 })];
+  const gapReport = formatChatSpeedReport(gapMissing);
+  assert.match(gapReport, /First voice · typical 1\.6s after sending/);
+  assert.match(gapReport, /Text-voice gap · not measured yet/);
+  assert.doesNotMatch(gapReport, /typical not measured/);
+  const gapSpoken = spokenChatSpeedSummary(gapMissing);
+  assert.match(gapSpoken, /text-voice gap is not measured yet/);
+  assert.doesNotMatch(gapSpoken, /starts not measured/);
+  assert.equal(gapSpoken.split(". ").length, 2);
+  // Stream turn recorded without a first-token time.
+  const ttftMissing = [turn("t", { route: "stream", firstAudioMs: 1600, textVoiceGapMs: 700 })];
+  const ttftReport = formatChatSpeedReport(ttftMissing);
+  assert.match(ttftReport, /First token · not measured yet/);
+  assert.doesNotMatch(ttftReport, /typical not measured/);
+  const ttftSpoken = spokenChatSpeedSummary(ttftMissing);
+  assert.match(ttftSpoken, /first-token time is not measured yet/);
+  assert.doesNotMatch(ttftSpoken, /first token is not measured,/);
+  assert.match(ttftSpoken, /Voice typically starts 700ms after the first text/);
+});

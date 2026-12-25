@@ -95,14 +95,25 @@ export function formatChatSpeedReport(timings: ChatTurnTiming[]): string {
     ].join("\n");
   }
   const lines = ["Chat speed", `Measured on this device · last ${s.turns} turn${s.turns === 1 ? "" : "s"}`];
-  if (s.streamTurns > 0) {
+  if (s.streamTurns > 0 && s.ttftP50Ms !== undefined) {
     lines.push(`First token · typical ${formatMs(s.ttftP50Ms)} · slowest 1 in 20 ${formatMs(s.ttftP95Ms)} (${s.streamTurns} model repl${s.streamTurns === 1 ? "y" : "ies"})`);
+  } else if (s.streamTurns > 0) {
+    // A stream turn can be recorded without a first-token time (e.g. only
+    // first audio merged in late); name the gap instead of printing
+    // "typical not measured".
+    lines.push(`First token · not measured yet: ${s.streamTurns} model repl${s.streamTurns === 1 ? "y" : "ies"} recorded without a first-token time.`);
   } else {
     lines.push("First token · not measured yet: no model reply recorded, only instant local answers.");
   }
   if (s.voiceTurns > 0) {
     lines.push(`First voice · typical ${formatMs(s.firstAudioP50Ms)} after sending`);
-    lines.push(`Text-voice gap · typical ${formatMs(s.textVoiceGapP50Ms)} · slowest 1 in 20 ${formatMs(s.textVoiceGapP95Ms)}`);
+    // Voice can play (first audio recorded) without a text-voice gap ever
+    // being recorded; name that gap instead of "typical not measured".
+    if (s.textVoiceGapP50Ms !== undefined) {
+      lines.push(`Text-voice gap · typical ${formatMs(s.textVoiceGapP50Ms)} · slowest 1 in 20 ${formatMs(s.textVoiceGapP95Ms)}`);
+    } else {
+      lines.push("Text-voice gap · not measured yet: voice played, but no text-voice gap was recorded.");
+    }
   } else {
     lines.push("Voice timing · not measured yet: no unmuted reply has played on this device.");
   }
@@ -116,11 +127,15 @@ export function formatChatSpeedReport(timings: ChatTurnTiming[]): string {
 export function spokenChatSpeedSummary(timings: ChatTurnTiming[]): string {
   const s = summarizeByRoute(timings);
   if (s.turns === 0) return "I have no reply timings on this device yet. Send a message, then ask me again.";
-  const first = s.streamTurns > 0
+  const first = s.streamTurns > 0 && s.ttftP50Ms !== undefined
     ? `My typical first token is ${formatMs(s.ttftP50Ms)}, measured over ${s.streamTurns} model ${s.streamTurns === 1 ? "reply" : "replies"} on this device.`
-    : "I have only instant local answers recorded so far, so model speed is not measured yet.";
-  const second = s.voiceTurns > 0
+    : s.streamTurns > 0
+      ? "Model replies are recorded on this device, but first-token time is not measured yet."
+      : "I have only instant local answers recorded so far, so model speed is not measured yet.";
+  const second = s.voiceTurns > 0 && s.textVoiceGapP50Ms !== undefined
     ? `Voice typically starts ${formatMs(s.textVoiceGapP50Ms)} after the first text.`
-    : "Voice timing is not measured yet, because no unmuted reply has played here.";
+    : s.voiceTurns > 0
+      ? "Voice has played here, but the text-voice gap is not measured yet."
+      : "Voice timing is not measured yet, because no unmuted reply has played here.";
   return `${first} ${second}`;
 }
