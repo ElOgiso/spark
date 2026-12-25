@@ -744,6 +744,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const isAlreadyActive = profile?.access_status === "active";
     const targetAccessStatus = userRole === "admin" || isAlreadyActive || !requireAdminApproval ? "active" : "pending_approval";
 
+    if (requirePersistedResult && (!targetUserId || !isConfigured)) {
+      throw new Error("Your onboarding status could not be saved. Please retry.");
+    }
     if (targetUserId && isConfigured) {
       try {
         const res = await markProfileOnboardingComplete(targetUserId, targetBrandId, targetAccessStatus);

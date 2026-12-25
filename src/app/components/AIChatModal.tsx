@@ -399,10 +399,10 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     if(needsConsent || !setupReady || !setupBrandId || setupSaving)return;
     const scope=setupScopeRef.current;setSetupSaving(true);setSetupError("");
     try{
-      // Persist against the DB profile flag, not the local onboarding
-      // flag: a stale local true previously skipped the save and still
-      // showed success while profiles.onboarding_complete stayed false.
-      if(auth.profile?.onboarding_complete!==true)await auth.markOnboardingComplete(setupBrandId,true);
+      // Always persist (idempotent): local and in-memory profile flags
+      // can read true while profiles.onboarding_complete is still false,
+      // which previously skipped the save and still showed success.
+      await auth.markOnboardingComplete(setupBrandId,true);
       if(scope!==setupScopeRef.current)return;
       setSetupVisible(false);
       addChatMessage({sender:"spark",text:"You can continue working here. Optional workspace, character and voice setup can be resumed by asking me to set up your workspace.",timestamp:new Date()});
