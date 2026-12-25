@@ -40,18 +40,33 @@ export function restoreLocalConversation(cached: readonly ScopedChatMessage[]): 
 export function mergeFinalizedConversation(remote: readonly FinalizedConversationMessage[], local: readonly ScopedChatMessage[]): ScopedChatMessage[] {
   const byId=new Map(remote.map(m=>[m.id,m]));
   const rows:ScopedChatMessage[]=remote.map(m=>({...m,persistenceStatus:"saved",media:mediaFromRefs(m.artifactRefs)}));
+  const rowIndexById=new Map<string,number>();
+  rows.forEach((m,i)=>{ if(m.id && !rowIndexById.has(m.id)) rowIndexById.set(m.id,i); });
+  const usedIds=new Set([...rows,...local].map(m=>m.id).filter(Boolean));
   // Retain pending/local/legacy rows as separate unsynced material; no text-based deduplication.
   for(const m of local) {
     const record=m.id?byId.get(m.id):undefined;
-    if(!record){rows.push(m);continue;}
+    if(!record){rows.push(m); if(m.id) usedIds.add(m.id); continue;}
     // Keep current live card, if the canonical text agrees, but use remote receipt for saved status.
     if(record.text===m.text && record.sender===m.sender && JSON.stringify(record.artifactRefs)===JSON.stringify(m.artifactRefs||[])) {
-      const i=rows.findIndex(x=>x.id===m.id);
-      if(m.media) rows[i]={...rows[i],media:m.media};
+      const i=rowIndexById.get(m.id as string);
+      if(m.media && i!==undefined) rows[i]={...rows[i],media:m.media};
     } else {
       // Keep conflict text local without presenting it as the existing saved message.
-      rows.push({...m,id:m.id+"-local-conflict",persistenceStatus:"local_only"});
+      // Repeated conflicts (or a local row already carrying the conflict id)
+      // must not share an id: duplicate keys make rows render/update as one.
+      let conflictId=m.id+"-local-conflict";
+      for(let n=2; usedIds.has(conflictId); n++) conflictId=`${m.id}-local-conflict-${n}`;
+      usedIds.add(conflictId);
+      rows.push({...m,id:conflictId,persistenceStatus:"local_only"});
     }
   }
-  return rows.sort((a,b)=> new Date(a.timestamp).getTime()-new Date(b.timestamp).getTime());
+  // Parse each timestamp once. A corrupt cached timestamp parses to NaN,
+  // and a NaN comparator leaves that row wherever the sort drops it,
+  // scrambling history order; undated rows keep their relative order at
+  // the end instead. Equal timestamps keep insertion order.
+  return rows
+    .map((m,i)=>{ const t=new Date(m.timestamp).getTime(); return {m,i,t:Number.isNaN(t)?Infinity:t}; })
+    .sort((a,b)=> a.t===b.t ? a.i-b.i : a.t-b.t)
+    .map(x=>x.m);
 }

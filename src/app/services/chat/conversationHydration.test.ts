@@ -30,6 +30,26 @@ test("verified remote rows reconcile by stable ID, preserve unversioned and loca
  assert.equal(merged.find(m=>m.id==="other")?.persistenceStatus,"local_only");
  assert.equal(merged.find(m=>m.id===id)?.media.productionId,productionId);
 });
+test("a corrupt cached timestamp cannot scramble merged history order",()=>{
+ const remote=[{id:"r1",sender:"spark" as const,text:"remote",timestamp:new Date(2000)}];
+ const local=[
+  {id:"l1",sender:"user" as const,text:"first",timestamp:new Date(1000)},
+  {id:"bad",sender:"user" as const,text:"corrupt cache",timestamp:"not-a-date"},
+  {id:"l2",sender:"user" as const,text:"last",timestamp:new Date(3000)},
+ ];
+ assert.deepEqual(mergeFinalizedConversation(remote,local).map(m=>m.id),["l1","r1","l2","bad"]);
+});
+test("repeated local conflicts never share a row id",()=>{
+ const remote=[{id:"r1",sender:"spark" as const,text:"saved",timestamp:new Date(1000)}];
+ const local=[
+  {id:"r1",sender:"spark" as const,text:"conflict one",timestamp:new Date(1000)},
+  {id:"r1",sender:"spark" as const,text:"conflict two",timestamp:new Date(1000)},
+  {id:"r1-local-conflict",sender:"user" as const,text:"already here",timestamp:new Date(1000)},
+ ];
+ const merged=mergeFinalizedConversation(remote,local);
+ assert.equal(new Set(merged.map(m=>m.id)).size,merged.length);
+ assert.equal(merged.filter(m=>m.persistenceStatus==="local_only").length,2);
+});
 test("only workspace-matched production references survive; unrelated card or source URL never stored",()=>{
  const m={...draft,media:{type:"video",productionId,id:"review",url:"https://example.invalid/private?token=fake"}};
  assert.deepEqual(conversationArtifactRefs(m,[productionId]),[{kind:"production",productionId}]);
