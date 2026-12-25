@@ -27,11 +27,19 @@ export type MemoryCommand =
 const clean = (s: string) => s.trim().replace(/[.!?]+$/, "").trim();
 
 export function parseMemoryCommand(raw: string): MemoryCommand | null {
-  const text = raw.trim();
+  // Polite dressing counts too ("please show my memory", "can you forget
+  // 2?", "search memory for hooks please"): without stripping it those
+  // fell through to the model, which could invent a memory answer, and
+  // "hooks please" searched for a word nobody saved. Forget still goes
+  // through the caller's confirmation gate; dismissal stays dismissal.
+  const text = raw.trim()
+    .replace(/^(?:(?:can|could|would) you\s+|please\s+)/i, "")
+    .replace(/,?\s+please[.!?]?$/i, "")
+    .trim();
   const p = clean(text).toLowerCase();
   if (/^(?:confirm|yes,? forget(?: it)?|forget it,? confirm)$/.test(p)) return { type: "confirm" };
   if (/^(?:cancel|never ?mind|keep it|don'?t forget)$/.test(p)) return { type: "cancel" };
-  if (/^(?:what do you remember(?: about me| about this brand| for this brand)?|show(?: me)? (?:your |my )?memory|list (?:your |my )?memory|show memory|memory list)$/.test(p)) {
+  if (/^(?:what do you remember(?: about me| about this brand| for this brand)?|show(?: me)? (?:your |my )?memory|show me what you remember(?: about me)?|list (?:your |my )?memory|show memory|memory list)$/.test(p)) {
     return { type: "list" };
   }
   const about = text.match(/^what do you remember about\s+(.+)$/i);
@@ -41,6 +49,7 @@ export function parseMemoryCommand(raw: string): MemoryCommand | null {
   // Forget: explicit memory wording, or "forget <thing>" that is not the
   // conversational "forget it/that/this" dismissal (settings cancel owns it).
   const forget = text.match(/^(?:forget|delete|remove)(?: from)? (?:your |my )?memory(?: about| of|:)?\s+(.+)$/i)
+    || text.match(/^(?:delete|remove)\s+(.+?)\s+from (?:your |my )?memory[.!?]?$/i)
     || text.match(/^forget\s+(?!it\b|that\b|this\b)(.+)$/i);
   if (forget && (clean(forget[1]).length >= 2 || /^\d+$/.test(clean(forget[1])))) return { type: "forget", query: clean(forget[1]) };
   const pin = text.match(/^(pin|unpin)(?: in)? (?:your |my )?memory(?: about| of|:)?\s+(.+)$/i)

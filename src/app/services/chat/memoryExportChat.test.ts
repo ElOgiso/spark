@@ -19,6 +19,12 @@ test("memory list/search commands are explicit", () => {
   assert.deepEqual(parseMemoryCommand("search memory for hook"), { type: "search", query: "hook" });
   assert.equal(parseMemoryCommand("make a film about memory"), null);
   assert.equal(parseMemoryCommand("remember that hooks matter"), null); // settings owns remember
+  // Polite phrasings answer inline instead of falling through to the model.
+  assert.deepEqual(parseMemoryCommand("please show my memory"), { type: "list" });
+  assert.deepEqual(parseMemoryCommand("can you show me what you remember?"), { type: "list" });
+  assert.deepEqual(parseMemoryCommand("show my memory please"), { type: "list" });
+  assert.deepEqual(parseMemoryCommand("search my memory for hooks please"),
+    { type: "search", query: "hooks" });
 });
 
 test("forget/pin parse, dismissal does not", () => {
@@ -30,6 +36,17 @@ test("forget/pin parse, dismissal does not", () => {
   assert.equal(parseMemoryCommand("forget it"), null);
   assert.deepEqual(parseMemoryCommand("pin memory 3"), { type: "pin", pinned: true, query: "3" });
   assert.deepEqual(parseMemoryCommand("unpin memory about hook"), { type: "pin", pinned: false, query: "hook" });
+  assert.deepEqual(parseMemoryCommand("please forget 2"), { type: "forget", query: "2" });
+  assert.deepEqual(parseMemoryCommand("can you forget the orange rule?"),
+    { type: "forget", query: "the orange rule" });
+  assert.deepEqual(parseMemoryCommand("delete the brand voice rule from memory"),
+    { type: "forget", query: "the brand voice rule" });
+  assert.deepEqual(parseMemoryCommand("remove brand voice from your memory."),
+    { type: "forget", query: "brand voice" });
+  assert.deepEqual(parseMemoryCommand("please pin memory 3"), { type: "pin", pinned: true, query: "3" });
+  // Polite dismissal is still a dismissal, not a forget.
+  assert.equal(parseMemoryCommand("please forget it"), null);
+  assert.equal(parseMemoryCommand("forget it please"), null);
 });
 
 test("matching: number, exact phrase, tokens, none", () => {
