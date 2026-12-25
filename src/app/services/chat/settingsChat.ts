@@ -155,11 +155,18 @@ const SECTION_ALIASES: Record<string, string> = {
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
   const text = raw.trim();
-  const p = clean(text).replace(/^(?:please |can you |could you |would you |spark,? )+/, "");
+  // Polite dressing is not part of the command or its value: "show my
+  // settings please", "can you set automation to balanced?" and "set brand
+  // name to Discover Africa please" must parse exactly like the bare forms,
+  // never fall through to the model or save "please" into a free-text value.
+  const p = clean(text).replace(/^(?:please |can you |could you |would you |spark,? )+/, "")
+    .replace(/,? please$/, "");
   if (!p) return null;
+  const dressed = text.replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|spark,?\s*)+/i, "")
+    .replace(/,?\s+please[.!?]*$/i, "");
 
   // Internet research — explicit only, never hijacks ordinary chat.
-  const research = text.trim().replace(/^(?:please |can you |could you |would you |spark,?\s*)+/i, "")
+  const research = dressed
     .match(/^(?:research|search (?:the )?(?:internet|web|online)(?: for)?|look up|google|check online(?: for)?)\s+(.+)$/i);
   if (research && !/^(?:my|our) (?:channel|analytics|credits|settings)\b/i.test(research[1])) {
     const query = research[1].replace(/\s+online$/i, "").replace(/[.!?]+$/, "").trim();
@@ -169,7 +176,7 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   if (/^(?:confirm|yes,? (?:do it|confirm|apply it)|apply it|do it)$/.test(p)) return { type: "confirm" };
   if (/^(?:cancel|never ?mind|forget it|don'?t)$/.test(p)) return { type: "cancel" };
 
-  const remember = text.match(/^remember(?: that)?\s+(.+)$/i);
+  const remember = dressed.match(/^remember(?: that)?\s+(.+)$/i);
   if (remember && remember[1].trim().length >= 4) return { type: "remember", text: remember[1].trim() };
 
   // Secrets never go through chat.
@@ -208,7 +215,7 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   }
 
   // set/change/switch/update X to Y
-  const set = text.match(/^(?:please\s+)?(?:set|change|switch|update|make)\s+(.+?)\s+(?:to|as|=)\s+(.+)$/i);
+  const set = dressed.match(/^(?:set|change|switch|update|make)\s+(.+?)\s+(?:to|as|=)\s+(.+)$/i);
   if (set) {
     const def = findDef(set[1]);
     if (def) {

@@ -46,6 +46,24 @@ test("research, connect, secrets, destructive, remember", () => {
     { type: "remember", text: "shorts post at 7pm" });
 });
 
+test("polite dressing parses like the bare command, never into the value", () => {
+  assert.deepEqual(parseSettingsCommand("show my settings please"), { type: "show", section: undefined });
+  assert.deepEqual(parseSettingsCommand("show settings for models please"), { type: "show", section: "AI models" });
+  assert.equal((parseSettingsCommand("turn production generation off please") as any).value, "off");
+  assert.equal((parseSettingsCommand("set theme to light please") as any).value, "light");
+  assert.equal((parseSettingsCommand("can you set automation to balanced?") as any).value, "balanced");
+  assert.equal((parseSettingsCommand("change automation please") as any).focusKey, "automationMode");
+  assert.equal((parseSettingsCommand("set brand name to Discover Africa please") as any).value, "Discover Africa");
+  assert.deepEqual(parseSettingsCommand("please remember that shorts post at 7pm"),
+    { type: "remember", text: "shorts post at 7pm" });
+  assert.deepEqual(parseSettingsCommand("remember that shorts post at 7pm please"),
+    { type: "remember", text: "shorts post at 7pm" });
+  assert.equal((parseSettingsCommand("wipe learning please") as any).type, "destructive");
+  assert.equal((parseSettingsCommand("delete my account please") as any).type, "open");
+  assert.deepEqual(parseSettingsCommand("research trending formats please"),
+    { type: "research", query: "trending formats" });
+});
+
 test("ordinary chat and production requests fall through", () => {
   assert.equal(parseSettingsCommand("make a film about a village chief"), null);
   assert.equal(parseSettingsCommand("what is trending?"), null);
