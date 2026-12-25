@@ -96,14 +96,33 @@ export interface ChatTimingStorage {
 
 /** Record one turn (or merge late first-audio into it). Never throws. */
 export function recordChatTiming(timing: ChatTurnTiming, storage?: ChatTimingStorage | null): ChatTimingSummary {
-  const store = storage === undefined
-    ? (typeof localStorage !== "undefined" ? localStorage : null)
-    : storage;
-  const merged = mergeChatTiming(parseChatTimings(store?.getItem(CHAT_TIMING_STORAGE_KEY) ?? null), timing);
+  // Accessing localStorage itself can throw (blocked storage, sandboxed
+  // frame), and so can getItem; timing is diagnostics only and must never
+  // break the turn it is measuring, first-audio recording included.
+  let store: ChatTimingStorage | null = null;
   try {
-    store?.setItem(CHAT_TIMING_STORAGE_KEY, JSON.stringify(merged));
+    store = storage === undefined
+      ? (typeof localStorage !== "undefined" ? localStorage : null)
+      : storage;
   } catch {
-    // Timing is diagnostics only; storage failure must not break chat.
+    store = null;
+  }
+  let existing: ChatTurnTiming[] = [];
+  let readFailed = false;
+  try {
+    existing = parseChatTimings(store?.getItem(CHAT_TIMING_STORAGE_KEY) ?? null);
+  } catch {
+    readFailed = true;
+  }
+  const merged = mergeChatTiming(existing, timing);
+  // A failed read must not be followed by a write: that would replace the
+  // whole recorded ring with this single turn.
+  if (!readFailed) {
+    try {
+      store?.setItem(CHAT_TIMING_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Timing is diagnostics only; storage failure must not break chat.
+    }
   }
   return summarizeChatTimings(merged);
 }

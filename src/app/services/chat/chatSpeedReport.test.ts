@@ -69,3 +69,19 @@ test("formatMs boundaries and storage read survives corrupt data", () => {
   assert.equal(readChatTimings(good)[0].ttftMs, 900);
   assert.deepEqual(readChatTimings(null), []);
 });
+
+test("storage read never throws when localStorage access itself is blocked", () => {
+  const blocked = { getItem: () => { throw new Error("SecurityError: storage blocked"); }, setItem: () => {} };
+  assert.deepEqual(readChatTimings(blocked), []);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() { throw new Error("SecurityError: access denied"); },
+  });
+  try {
+    assert.deepEqual(readChatTimings(), []);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});

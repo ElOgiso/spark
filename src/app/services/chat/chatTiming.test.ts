@@ -53,3 +53,31 @@ test("record persists through injected storage and survives corrupt data", () =>
   assert.deepEqual(parseChatTimings(null), []);
   assert.deepEqual(parseChatTimings("[{\"bad\":true}]"), []);
 });
+
+test("record never throws when storage read is blocked, and does not clobber the ring", () => {
+  let writes = 0;
+  const blocked = {
+    getItem: () => { throw new Error("SecurityError: storage blocked"); },
+    setItem: () => { writes++; },
+  };
+  const summary = recordChatTiming(turn("a", { ttftMs: 800, firstAudioMs: 1500, textVoiceGapMs: 700 }), blocked);
+  assert.equal(summary.turns, 1);
+  assert.equal(summary.ttftP50Ms, 800);
+  assert.equal(summary.firstAudioP50Ms, 1500);
+  // Writing after a failed read would replace the whole ring with one turn.
+  assert.equal(writes, 0);
+});
+
+test("record never throws when localStorage access itself is blocked", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() { throw new Error("SecurityError: access denied"); },
+  });
+  try {
+    assert.equal(recordChatTiming(turn("a", { ttftMs: 500 })).turns, 1);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});

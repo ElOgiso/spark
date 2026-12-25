@@ -73,10 +73,12 @@ export function formatMs(ms: number | undefined): string {
 
 /** Read the recorded timing ring. Never throws. */
 export function readChatTimings(storage?: ChatTimingStorage | null): ChatTurnTiming[] {
-  const store = storage === undefined
-    ? (typeof localStorage !== "undefined" ? localStorage : null)
-    : storage;
   try {
+    // Resolving localStorage can itself throw (blocked storage, sandboxed
+    // frame); the speed answer must degrade to "not measured", not throw.
+    const store = storage === undefined
+      ? (typeof localStorage !== "undefined" ? localStorage : null)
+      : storage;
     return parseChatTimings(store?.getItem(CHAT_TIMING_STORAGE_KEY) ?? null);
   } catch {
     return [];
