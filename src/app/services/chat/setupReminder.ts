@@ -32,3 +32,13 @@ export const SETUP_REMINDER_TEXT =
   "Setup your account with me, one step at a time — pause anytime and pick up where you left off.";
 export const SETUP_REMINDER_SPOKEN =
   "Tap Start setup and we'll set up your account together, one step at a time.";
+
+/** A visible reminder hides once the user keeps chatting (count moves
+ * past the mark). The count is per conversation while the mark survives
+ * a switch, so a count below the mark means the reminder was shown in a
+ * longer previous conversation: hide it too and restart the cadence
+ * from here, instead of leaving it pinned until this conversation
+ * outgrows the old mark. */
+export function setupReminderShouldHide(userMessages: number, lastReminderAt: number | null): boolean {
+  return lastReminderAt !== null && userMessages !== lastReminderAt;
+}

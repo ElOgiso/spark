@@ -74,7 +74,7 @@ import { normalizeHandle, normalizePlatformKey } from "../domain/accountUtils";
 import { getOAuthAuthorizationUrl } from "../services/socialIntegrationService";
 import { getProviderLogo } from "./ui/AIProviderLogos";
 import { LegalFlow, BrandGenesisFlow } from "./onboarding/BrandGenesisFlow";
-import { setupOutstanding, setupReminderDue, SETUP_REMINDER_TEXT, SETUP_REMINDER_SPOKEN } from "../services/chat/setupReminder";
+import { setupOutstanding, setupReminderDue, setupReminderShouldHide, SETUP_REMINDER_TEXT, SETUP_REMINDER_SPOKEN } from "../services/chat/setupReminder";
 import { CharacterStudioModal } from "./ui/CharacterStudioModal";
 import { VoiceStudioModal } from "./ui/VoiceStudioModal";
 import {parseChatSetupRequest} from "../services/chat/chatOnboarding";
@@ -369,7 +369,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   // just keeps chatting it disappears and the count restarts. No popup.
   useEffect(()=>{
     if(!setupIsOutstanding){setSetupReminderVisible(false);return;}
-    if(setupReminderVisible && setupReminderAt!==null && setupUserMessages>setupReminderAt){setSetupReminderVisible(false);setSetupReminderAt(setupUserMessages);return;}
+    if(setupReminderVisible && setupReminderShouldHide(setupUserMessages,setupReminderAt)){setSetupReminderVisible(false);setSetupReminderAt(setupUserMessages);return;}
     if(!setupReminderVisible && setupReminderDue(setupUserMessages,setupReminderAt)){setSetupReminderVisible(true);setSetupReminderAt(setupUserMessages);}
   },[setupIsOutstanding,setupUserMessages,setupReminderVisible,setupReminderAt]);
   const setupConsent=async()=>{

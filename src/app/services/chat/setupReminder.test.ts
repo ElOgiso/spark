@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { setupOutstanding, setupReminderDue } from "./setupReminder";
+import { setupOutstanding, setupReminderDue, setupReminderShouldHide } from "./setupReminder";
 
 const base = { isAuthenticated: true, isOnboardingComplete: false, ownsBrand: true, flowOpen: false };
 
@@ -28,5 +28,16 @@ describe("setup reminder", () => {
     // Still not before a couple of user messages in the new conversation.
     expect(setupReminderDue(1, 8)).toBe(false);
     expect(setupReminderDue(0, 8)).toBe(false);
+  });
+  test("visible reminder hides when chatting on or switching conversation", () => {
+    // Just shown at 2 user messages: stays until the user chats on.
+    expect(setupReminderShouldHide(2, 2)).toBe(false);
+    expect(setupReminderShouldHide(3, 2)).toBe(true);
+    // Shown at 8 in a longer conversation, switched to a shorter one:
+    // hides instead of staying pinned until this count passes 8.
+    expect(setupReminderShouldHide(2, 8)).toBe(true);
+    expect(setupReminderShouldHide(0, 8)).toBe(true);
+    // No mark, nothing to hide.
+    expect(setupReminderShouldHide(5, null)).toBe(false);
   });
 });
