@@ -40,6 +40,23 @@ test("matching: number, exact phrase, tokens, none", () => {
   assert.equal(matchMemory(items, "submarine").length, 0);
 });
 
+test("matching is whole-word, so forget cannot target a substring lookalike", () => {
+  const lookalikes = [
+    { id: "1", text: "Start every video with the product shot" },
+    { id: "2", text: "Art direction: warm earthy tones" },
+    { id: "3", text: "Category pages come first" },
+    { id: "4", text: "Adébáyọ̀ presents the Lagos series" },
+    { id: "5", text: "Hooks land in the first two seconds" },
+  ];
+  // "art" inside "Start" must not outrank (or join) the real art memory.
+  assert.deepEqual(matchMemory(lookalikes, "art").map((i) => i.id), ["2"]);
+  assert.equal(matchMemory(lookalikes, "cat").length, 0);
+  // Unicode names match as whole words, not stripped fragments.
+  assert.deepEqual(matchMemory(lookalikes, "Adébáyọ̀").map((i) => i.id), ["4"]);
+  // Simple plurals still match either way round.
+  assert.deepEqual(matchMemory(lookalikes, "hook").map((i) => i.id), ["5"]);
+});
+
 test("list formatting is honest about empty", () => {
   assert.match(formatMemoryList(items), /\[pinned\] Always open/);
   assert.match(formatMemoryList([]), /Memory is empty/);

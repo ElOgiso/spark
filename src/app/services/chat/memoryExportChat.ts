@@ -49,8 +49,16 @@ export function parseMemoryCommand(raw: string): MemoryCommand | null {
   return null;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+// Keep Unicode letters/numbers: stripping to a-z tore names like
+// "Adébáyọ̀" into fragments that could match the wrong memory.
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
 const STOP = new Set(["the", "a", "an", "about", "that", "this", "memory", "rule", "please", "my", "your"]);
+
+// Whole-word match (with simple plural tolerance): substring matching
+// made "forget art" match "Start every video…" ahead of the art memory,
+// so a destructive forget/pin could target the wrong item.
+const wordMatches = (word: string, token: string) =>
+  word === token || word === `${token}s` || word === `${token}es` || token === `${word}s` || token === `${word}es`;
 
 /** Ranked matches: exact phrase first, then token overlap. Number query = list position. */
 export function matchMemory(items: MemoryLike[], query: string): MemoryLike[] {
@@ -61,12 +69,16 @@ export function matchMemory(items: MemoryLike[], query: string): MemoryLike[] {
     return item ? [item] : [];
   }
   const nq = norm(q);
-  const exact = items.filter((i) => norm(i.text) === nq || norm(i.text).includes(nq));
+  if (!nq) return [];
+  const exact = items.filter((i) => ` ${norm(i.text)} `.includes(` ${nq} `));
   if (exact.length) return exact;
   const tokens = nq.split(" ").filter((t) => t.length > 2 && !STOP.has(t));
   if (!tokens.length) return [];
   return items
-    .map((item) => ({ item, score: tokens.filter((t) => norm(item.text).includes(t)).length }))
+    .map((item) => {
+      const words = norm(item.text).split(" ");
+      return { item, score: tokens.filter((t) => words.some((w) => wordMatches(w, t))).length };
+    })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
     .map((x) => x.item);
