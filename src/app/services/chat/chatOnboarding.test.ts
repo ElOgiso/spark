@@ -19,6 +19,20 @@ test("workspace name sheds sentence dressing but keeps quoted punctuation",()=>{
   assert.equal(parseChatSetupRequest("call it ...").kind,"invalid_name");
   assert.equal(parseChatSetupRequest("call it ''").kind,"invalid_name");
 });
+test("natural setup phrasings save inline, negation still blocks purpose",()=>{
+  assert.deepEqual(parseChatSetupRequest("please call it Spark Studios"),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest("Please call my workspace Spark Studios."),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest("can you call it Spark Studios?"),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest("call it Spark Studios, please"),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest("set my workspace name to Spark, please"),{kind:"name",name:"Spark"});
+  assert.equal(parseChatSetupRequest("I'd like to make short films").kind,"purpose");
+  assert.equal(parseChatSetupRequest("I’d like to make short films").kind,"purpose");
+  assert.equal(parseChatSetupRequest("We make short films").kind,"purpose");
+  assert.equal(parseChatSetupRequest("Short Movies.").kind,"purpose");
+  assert.equal(parseChatSetupRequest("Drama Series please").kind,"purpose");
+  assert.equal(parseChatSetupRequest("I want to make short films, not drama").kind,"unknown");
+  assert.equal(parseChatSetupRequest("We don't make short films").kind,"unknown");
+});
 test("first-entry uses existing chat and existing legal screens, with legal receipt before optional completion",()=>{
   const app=readFileSync("src/app/App.tsx","utf8"),chat=readFileSync("src/app/components/AIChatModal.tsx","utf8"),session=readFileSync("src/app/backend/sessionService.ts","utf8");
   assert.match(app,/<AIChatModal[^>]+onboardingEntry/);
