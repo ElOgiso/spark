@@ -13,7 +13,7 @@ export interface SparkMuseMobileHeaderProps {
   callDisabled?:boolean;
   readAloud?:boolean;
   onToggleReadAloud?:()=>void;
-  /** Optional existing, real current-task detail action. Not a preview-pack cycler. */
+  /** Tap opens real task history/workflow. While her setup sign is up, tap opens setup instead. */
   onOpenActivity?:()=>void;
   userTyping?:boolean;
   /** Account setup outstanding: now and then, while idle, she holds up a
@@ -88,7 +88,7 @@ export function SparkMuseMobileHeader(props:SparkMuseMobileHeaderProps){
     <button className="m-round" type="button" onClick={props.onOpenHistory} aria-label="Open history" aria-haspopup="dialog" aria-expanded={props.historyOpen} aria-controls={props.historyDialogId}>
       <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 7h13M4 13h9"/></svg>
     </button>
-    {props.setupHint&&props.onSetupHint ? <button className="agent" data-state={activity.pack} onClick={props.onSetupHint} type="button" aria-label="Super Spark: setup your account">{visual}</button> : props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
+    {props.setupHint&&props.onSetupHint&&signUp ? <button className="agent" data-state={activity.pack} onClick={props.onSetupHint} type="button" aria-label="Super Spark: setup your account">{visual}</button> : props.onOpenActivity ? <button className="agent" data-state={activity.pack} onClick={props.onOpenActivity} type="button" aria-label={`Super Spark: ${activity.label}`}>{visual}</button> : <div className="agent" data-state={activity.pack}>{visual}</div>}
     <span className="spark-muse-sr-only" role="status" aria-live="polite" aria-atomic="true">{activity.label}</span>
     <button ref={voiceRef} className={`m-round${props.onToggleReadAloud?" voice-btn":""}${holding?" holding":""}${props.onToggleReadAloud&&!props.readAloud?" muted":""}`} type="button" onClick={voiceClick}
       onPointerDown={e=>{if(e.pointerType==="mouse"&&e.button!==0)return;startPress(e.clientX,e.clientY);}}

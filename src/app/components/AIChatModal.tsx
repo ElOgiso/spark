@@ -90,7 +90,9 @@ import { shouldSilenceVoiceOnSessionDelete, shouldSilenceVoiceOnSessionSwitch } 
 import { createTurnPresenceTracker, shouldStashTurnResult, takeDeliverableStashedTurnResults } from "../services/chat/turnReturn";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
-import { handlePlanChatMessage } from "../services/chat/planChat";
+import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
+import { SparkActivitySheet } from "./muse/SparkActivitySheet";
+import { buildActivitySheet } from "./muse/sparkActivityData";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
@@ -317,6 +319,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useSparkMuseViewport(museShellRef,isOpen);
   const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
   const [museActions,setMuseActions]=useState(false);
+  const [museActivityOpen,setMuseActivityOpen]=useState(false);
   const [museGallery,setMuseGallery]=useState(initialResume?.surface==="studio");
   const [vision,setVision]=useState<VisionSurface|null>(()=>v16Root?(visionFromPath(typeof window!=="undefined"?window.location.pathname:"")??initialResume?.vision??null):null);
   const [navNotice,setNavNotice]=useState("");
@@ -1544,7 +1547,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   const museActiveProject=museOwnedProjects.find(b=>b.id===auth.brand?.id)||(setupOwner&&auth.brand&&auth.brand.owner_id===setupOwner?{id:auth.brand.id,name:auth.brand.name,subtitle:auth.brand.niche||"Spark"}:undefined);
   const openMuseSettings=(page:"home"|ApprovedSettingsPage)=>{setMuseAdvancedNotice("");setIsMobileDrawerOpen(false);setMuseActions(false);setMuseSettings(page);};
   const navigateExisting=(path:string)=>{if(needsConsent){setSetupVisible(true);setMuseSettings(null);return;}setMuseSettings(null);setIsMobileDrawerOpen(false);handleCloseModal();onNavigate?.(path);};
-  useEffect(()=>{setMuseActions(false);setMuseSettings(null);setIsMobileDrawerOpen(false);},[chatHistoryKey]);
+  useEffect(()=>{setMuseActions(false);setMuseSettings(null);setIsMobileDrawerOpen(false);setMuseActivityOpen(false);},[chatHistoryKey]);
   useEffect(()=>{if(!museCompact){setMuseSettings(null);setIsMobileDrawerOpen(false);setMuseActions(false);}},[museCompact]);
 
   const addActionNotice = (text:string,media?:MessageMedia) => addChatMessage({sender:"spark",text,timestamp:new Date(),media});
@@ -2079,7 +2082,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             )}
           </AnimatePresence>
           <SparkMuseMobileHeader setupHint={setupIsOutstanding} onSetupHint={()=>{setSetupReminderVisible(false);setSetupFlowOpen(true);}} userTyping={inputText.trim().length>0} activity={museActivity} historyOpen={isMobileDrawerOpen} historyDialogId="spark-muse-history"
-            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
+            onOpenHistory={()=>setIsMobileDrawerOpen(true)} onOpenActivity={()=>setMuseActivityOpen(true)} onCall={toggleVoiceMode} callDisabled={needsConsent||!setupReady} readAloud={readRepliesAloud} onToggleReadAloud={v16Root?handleToggleReadRepliesAloud:undefined}/>
           {/* Existing desktop header remains unchanged. */}
           <header
             className={`spark-muse-desktop-only relative flex items-center justify-between px-4 sm:px-6 h-16 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/90 border-b border-white/10 backdrop-blur-md" : "border-b border-border/50 bg-card/40 backdrop-blur-md"}`}
@@ -2104,7 +2107,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                 History
               </button>
 
-              {v16Root?<span className="v16-desktop-brand">✦</span>:<SparkLogo className="w-9 h-9" variant="superspark" />}
+              {v16Root?<button type="button" className="v16-desktop-brand" aria-label="Super Spark activity" onClick={()=>setMuseActivityOpen(true)}>✦</button>:<SparkLogo className="w-9 h-9" variant="superspark" />}
               <div>
                 <h2 className="text-base font-semibold leading-tight flex items-center gap-1.5">
                   Super Spark
@@ -2811,6 +2814,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path={vision==="home"?"/":vision==="studio"||vision==="needs"?"/my-spark":vision==="library"?"/studio":"/chat"} onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
           {v16Root&&vision&&!museGallery&&<div className="vision-overlay" role="dialog" aria-modal="true" aria-label={vision}><SparkVisionScreens surface={vision} onSurface={setVision} onClose={()=>setVision(null)} onOpenStudio={()=>setMuseGallery(true)} onDiscuss={title=>{setVision(null);setInputText(`Let’s revise ${title}: `);}} onReview={()=>{setVision(null);setMuseSettings("production");}} onLibrary={()=>{setVision(null);setMuseSettings("library");}} onOpenMenu={()=>setIsMobileDrawerOpen(true)}/></div>}
           {v16Root&&museGallery&&<div className="v16-gallery-overlay" role="dialog" aria-modal="true" aria-label="Gallery"><SparkV16Studio onNavigate={onNavigate} onClose={()=>setMuseGallery(false)} onDiscuss={(_id,title)=>{setMuseGallery(false);setInputText(`Let’s continue production ${title}.`);}}/></div>}
+          {museActivityOpen&&<SparkActivitySheet onClose={()=>setMuseActivityOpen(false)}
+            onOpenChat={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner)){if(shouldSilenceVoiceOnSessionSwitch(activeSessionId,id))silenceVoiceForScopeChange();switchSession(id);setMuseActivityOpen(false);}}}
+            data={buildActivitySheet({nowLabel:museActivity.label,isSending,thinkingStep:sparkState.thinkingState?.step,
+              productions:productions.flatMap((prod:any)=>{const view=resolveCard({type:"production_status",id:prod.id,productionId:prod.id,title:prod.title,status:prod.status} as MessageMedia);return view?[view]:[];}),
+              plan:loadPlans()[chatHistoryKey.split(":").slice(0,2).join(":")]||null,
+              sessions:sessions.filter((session:ConversationSession)=>session.userId===setupOwner&&session.brandId===setupBrandId),
+              activeSessionId,creditBalance:auth.profile?.id===setupOwner?(auth.profile?.credit_balance??null):null})}/>}
           {museSettings&&<ApprovedChatSettingsOverlay notice={museAdvancedNotice} page={museSettings} onClose={()=>setMuseSettings(null)} onOpenPage={setMuseSettings} onNavigate={navigateExisting}
             onResumeSetup={()=>{setMuseSettings(null);setSetupVisible(true);if(v16Root&&!needsConsent)setInputText("Help me set up my workspace");}}
             onDraftPrompt={prompt=>{setMuseSettings(null);setInputText(prompt);}} onExitChat={handleCloseModal}
