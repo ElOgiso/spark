@@ -518,3 +518,57 @@ test("muted final flush consumes the tail and the Thinking placeholder is never 
     ["Your cut is ready to review"],
   );
 });
+
+test("list lines emit as they complete instead of waiting for a full stop", () => {
+  const reply = [
+    "Here is the plan for today:",
+    "- Open the studio and load the cut",
+    "- Trim the opening scene to twelve seconds",
+    "- Export and send it for review",
+    "That is everything for now",
+  ].join("\n");
+  const extractor = new SentenceExtractor();
+  let accumulated = "";
+  const emitted: string[] = [];
+  for (const line of reply.split("\n")) {
+    accumulated += (accumulated ? "\n" : "") + line;
+    emitted.push(...extractor.push(accumulated));
+  }
+  // Every line except the unterminated tail spoke while the reply was
+  // still streaming; the tail arrives on flush.
+  assert.deepEqual(emitted, [
+    "Here is the plan for today:",
+    "- Open the studio and load the cut",
+    "- Trim the opening scene to twelve seconds",
+    "- Export and send it for review",
+  ]);
+  assert.deepEqual(extractor.flush(reply), ["That is everything for now"]);
+  assert.deepEqual(splitSentences(reply), [...emitted, "That is everything for now"]);
+});
+
+test("short lines merge forward and paragraphs split without punctuation", () => {
+  assert.deepEqual(
+    splitSentences("Steps:\n- Open the studio door\n- Press record now"),
+    ["Steps:\n- Open the studio door", "- Press record now"],
+  );
+  assert.deepEqual(
+    splitSentences("First paragraph has no full stop\n\nSecond paragraph follows here"),
+    ["First paragraph has no full stop", "Second paragraph follows here"],
+  );
+  // A table separator row never becomes an utterance of its own.
+  assert.deepEqual(
+    splitSentences("| Scene | Status |\n|---|---|\n| Opening | Ready |"),
+    ["| Scene | Status |", "|---|---|\n| Opening | Ready |"],
+  );
+});
+
+test("fenced code is never split by line", () => {
+  assert.deepEqual(
+    splitSentences("Use this snippet:\n```js\nconst total = price + tax\nreturn total\n```\nThen save the file."),
+    [
+      "Use this snippet:",
+      "```js\nconst total = price + tax\nreturn total\n```",
+      "Then save the file.",
+    ],
+  );
+});

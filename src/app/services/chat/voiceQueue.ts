@@ -59,12 +59,31 @@ export function firstClauseEnd(text: string): number {
  * quotes/brackets) followed by whitespace or end-of-text, is at least
  * MIN_SENTENCE_CHARS long (or a short sentence with enough letters, see
  * MIN_SHORT_SENTENCE_LETTERS), and is not an abbreviation or decimal point.
+ * A substantive line (list item, heading, paragraph) also ends an
+ * utterance at its newline: structured replies often carry no sentence
+ * punctuation at all, so waiting for a full stop held every line back
+ * until the stream ended and voice then synthesised the whole reply as
+ * one long utterance, far behind the text already on screen. Short
+ * lines ("Steps:") merge into the line after them instead of becoming
+ * a fragment utterance, and a fenced code block is never split by line,
+ * so spoken-text cleanup can still strip it whole.
  * When `flush` is true the whole remaining text counts as one sentence.
  */
 export function firstSentenceEnd(text: string, flush = false): number {
   if (flush) return text.trim() ? text.length : -1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (ch === "\n") {
+      const candidate = text.slice(0, i).trim();
+      if (candidate.length < MIN_SENTENCE_CHARS) continue;
+      if ((candidate.match(/[A-Za-z]/g)?.length ?? 0) < MIN_SHORT_SENTENCE_LETTERS) continue;
+      // Inside a fenced code block (odd fence count) a newline is code,
+      // not speech; the block boundary comes after its closing fence.
+      if ((candidate.match(/```/g)?.length ?? 0) % 2 === 1) continue;
+      // A hyphenated word split across lines continues on the next line.
+      if (/[A-Za-z]-$/.test(candidate) && /^\s*[a-z]/.test(text.slice(i + 1))) continue;
+      return i;
+    }
     if (ch !== "." && ch !== "!" && ch !== "?" && ch !== "…") continue;
     // Decimal point between digits, e.g. 3.5
     if (ch === "." && /\d/.test(text[i - 1] || "") && /\d/.test(text[i + 1] || "")) continue;
