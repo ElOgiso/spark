@@ -18,7 +18,12 @@ export const SETUP_REMINDER_EVERY = 3;
 
 export function setupReminderDue(userMessages: number, lastReminderAt: number | null): boolean {
   if (userMessages < 2) return false;
-  if (lastReminderAt === null) return true;
+  // The message count is per conversation, but the last-reminder mark
+  // survives a conversation switch. A mark ahead of the current count
+  // belongs to the previous conversation: treat it as no mark, or the
+  // reminder stays suppressed until this conversation outgrows the old
+  // one by SETUP_REMINDER_EVERY messages.
+  if (lastReminderAt === null || lastReminderAt > userMessages) return true;
   return userMessages - lastReminderAt >= SETUP_REMINDER_EVERY;
 }
 

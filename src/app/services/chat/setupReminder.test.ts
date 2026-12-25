@@ -20,4 +20,13 @@ describe("setup reminder", () => {
     expect(setupReminderDue(4, 2)).toBe(false);
     expect(setupReminderDue(5, 2)).toBe(true);
   });
+  test("a mark from a longer previous conversation does not suppress the reminder", () => {
+    // Count is per conversation; switching to a short conversation after
+    // a reminder at 8 must restart the cadence, not wait until 11.
+    expect(setupReminderDue(2, 8)).toBe(true);
+    expect(setupReminderDue(5, 8)).toBe(true);
+    // Still not before a couple of user messages in the new conversation.
+    expect(setupReminderDue(1, 8)).toBe(false);
+    expect(setupReminderDue(0, 8)).toBe(false);
+  });
 });
