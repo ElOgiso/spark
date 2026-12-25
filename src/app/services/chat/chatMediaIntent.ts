@@ -13,8 +13,13 @@ const norm=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 export function resolveChatMediaTarget(input:{prompt:string;kind:ChatMediaRead;productions:ChatProductionRecord[];brandId:string;workspaceReady:boolean;recentProductionIds:string[]}):{kind:'match';production:ChatProductionRecord}|{kind:'choices';productions:ChatProductionRecord[]}|{kind:'unavailable'} {
  if(!input.workspaceReady||!input.brandId)return {kind:'unavailable'};
  const valid=input.productions.filter(p=>p.id&&(!p.brandId||p.brandId===input.brandId));
- const q=norm(input.prompt);
- const named=valid.filter(p=>{const title=norm(p.title);return (title.length>=3&&(' '+q+' ').includes(' '+title+' '))||(p.id.length>=8&&input.prompt.split(/\s+/).some(token=>token===p.id))});
+ const q=' '+norm(input.prompt)+' ';
+ // A shorter title inside a longer named title ("River" in "Show River of
+ // Life") is not a second production the user named: it only counts when it
+ // also occurs outside the longer title, or when named by id.
+ const spansOf=(title:string)=>{const spans:Array<[number,number]>=[];for(let at=q.indexOf(' '+title+' ');at>=0;at=q.indexOf(' '+title+' ',at+1))spans.push([at+1,at+1+title.length]);return spans;};
+ const candidates=valid.map(p=>{const title=norm(p.title);return {p,spans:title.length>=3?spansOf(title):[],byId:p.id.length>=8&&input.prompt.split(/\s+/).some(token=>token===p.id)};}).filter(c=>c.spans.length||c.byId);
+ const named=candidates.filter(c=>c.byId||c.spans.some(([start,end])=>!candidates.some(other=>other!==c&&other.spans.some(([oStart,oEnd])=>oStart<=start&&end<=oEnd&&(oEnd-oStart)>(end-start))))).map(c=>c.p);
  if(named.length===1)return {kind:'match',production:named[0]};
  if(named.length>1)return {kind:'choices',productions:named.slice(0,5)};
  const previous=input.recentProductionIds.map(id=>valid.find(p=>p.id===id)).find(Boolean);
