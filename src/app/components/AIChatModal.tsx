@@ -2824,7 +2824,24 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           {museSettings&&<ApprovedChatSettingsOverlay notice={museAdvancedNotice} page={museSettings} onClose={()=>setMuseSettings(null)} onOpenPage={setMuseSettings} onNavigate={navigateExisting}
             onResumeSetup={()=>{setMuseSettings(null);setSetupVisible(true);if(v16Root&&!needsConsent)setInputText("Help me set up my workspace");}}
             onDraftPrompt={prompt=>{setMuseSettings(null);setInputText(prompt);}} onExitChat={handleCloseModal}
-            consentBlocked={needsConsent} brandApproval={auth.brand?.publish_requires_approval}
+            consentBlocked={needsConsent} brandApproval={auth.brand?.automation_mode?auth.brand.automation_mode!=="autonomous":auth.brand?.publish_requires_approval}
+            onBrandApprovalChange={async next=>{
+              // "Ask before posting" is the existing automation authority:
+              // autonomous mode is the only mode that may publish without
+              // asking (sparkService.updateAutomationMode mapping). Persist
+              // all three brand fields, verify the returned row, then sync
+              // local state/engine; receipt only on a verified save.
+              if(needsConsent||!setupReady||!setupBrandId||auth.brand?.id!==setupBrandId||auth.brand?.owner_id!==setupOwner)return false;
+              const mode=next?(auth.brand?.automation_mode==="manual"?"manual":"balanced"):"autonomous";
+              try{
+                const {updateBrand}=await import("../backend/repositories/brandRepository");
+                const res=await updateBrand(setupBrandId,{automation_mode:mode,publish_requires_approval:next,autonomous_publishing_enabled:!next} as any);
+                if(res.error||!res.data||res.data.id!==setupBrandId||res.data.automation_mode!==mode||res.data.publish_requires_approval!==next||res.data.autonomous_publishing_enabled===next)return false;
+                auth.setBrand(res.data);
+                updateAutomationMode(mode as any);
+                return true;
+              }catch{return false;}
+            }}
             historyVerified={sparkState.conversationHistoryStatus==="ready"} readRepliesAloud={readRepliesAloud}
             onReadRepliesAloudChange={enabled=>{if(needsConsent)return;setReadAloud(enabled);}}/>}
         </div>

@@ -5,8 +5,28 @@ export type {ApprovedSettingsPage} from "../chat/approved/ApprovedSettingsHub";
 function LockedSwitch({label,description,value}:{label:string;description:string;value?:boolean}){
  return <div className="set-row"><div className="grow"><b>{label}</b><span>{description}</span></div><button className="switch" type="button" role="switch" aria-label={label} aria-checked={value===undefined?"mixed":value} aria-disabled="true" disabled/></div>
 }
-export function ApprovedChatSettingsOverlay(p:{notice?:string;page:"home"|ApprovedSettingsPage;onClose:()=>void;onOpenPage:(page:"home"|ApprovedSettingsPage)=>void;onNavigate:(path:string)=>void;onResumeSetup:()=>void;onDraftPrompt:(prompt:string)=>void;onExitChat?:()=>void;consentBlocked:boolean;brandApproval?:boolean;historyVerified:boolean;readRepliesAloud?:boolean;onReadRepliesAloudChange?:(enabled:boolean)=>void}){
+// A real settings switch: flips immediately, the caller persists to the
+// existing backend authority and returns a verified receipt; on failure
+// the switch stays where it was and the reason is shown inline.
+function LiveSwitch({label,description,value,busy,onToggle}:{label:string;description:string;value:boolean;busy?:boolean;onToggle:()=>void}){
+ return <div className="set-row"><div className="grow"><b>{label}</b><span>{description}</span></div><button className="switch" type="button" role="switch" aria-label={label} aria-checked={value} aria-busy={busy||undefined} disabled={busy} onClick={onToggle}/></div>
+}
+export function ApprovedChatSettingsOverlay(p:{notice?:string;page:"home"|ApprovedSettingsPage;onClose:()=>void;onOpenPage:(page:"home"|ApprovedSettingsPage)=>void;onNavigate:(path:string)=>void;onResumeSetup:()=>void;onDraftPrompt:(prompt:string)=>void;onExitChat?:()=>void;consentBlocked:boolean;brandApproval?:boolean;onBrandApprovalChange?:(next:boolean)=>Promise<boolean>;historyVerified:boolean;readRepliesAloud?:boolean;onReadRepliesAloudChange?:(enabled:boolean)=>void}){
  const [appearance,setAppearance]=useState(false);
+ const [postingBusy,setPostingBusy]=useState(false);
+ const [postingConfirm,setPostingConfirm]=useState(false);
+ const [postingReceipt,setPostingReceipt]=useState("");
+ const askBeforePosting=p.brandApproval!==false;
+ const setAskBeforePosting=async(next:boolean)=>{
+  if(!p.onBrandApprovalChange||postingBusy)return;
+  setPostingBusy(true);setPostingReceipt("");
+  try{
+   const ok=await p.onBrandApprovalChange(next);
+   setPostingReceipt(ok?(next?"Saved. Spark will ask before posting.":"Saved. Spark can post without asking each time."):"Could not save. Nothing was changed; please retry.");
+   if(ok)setPostingConfirm(false);
+  }catch{setPostingReceipt("Could not save. Nothing was changed; please retry.");}
+  finally{setPostingBusy(false);}
+ };
  const close=useRef<HTMLButtonElement>(null),sheet=useRef<HTMLElement>(null);
  useEffect(()=>{
   const before=document.activeElement as HTMLElement|null;close.current?.focus();
@@ -30,11 +50,15 @@ export function ApprovedChatSettingsOverlay(p:{notice?:string;page:"home"|Approv
    p.page==="home"?<>
     <p className="sub">Simple switches, in plain words. Super Spark only asks when something is about to happen.</p>
     <h3>Approvals</h3>
-    <LockedSwitch label="Ask before generating" description="Existing production and credit gates apply. This preference does not have a verified independent control yet."/>
-    <LockedSwitch label="Ask before posting" description="Existing workspace publishing approval policy (read only here)." value={p.brandApproval}/>
+    <LockedSwitch label="Ask before generating" description="Always on. The existing production and credit gates show the cost and ask before credits are spent; this cannot be turned off here." value={true}/>
+    {p.onBrandApprovalChange?<>
+     <LiveSwitch label="Ask before posting" description={askBeforePosting?"Spark asks for your approval before anything is published.":"Spark can publish without asking each time (autonomous mode)."} value={askBeforePosting} busy={postingBusy} onToggle={()=>{if(askBeforePosting)setPostingConfirm(true);else void setAskBeforePosting(true);}}/>
+     {postingConfirm&&<div className="set-row" role="alertdialog" aria-label="Turn off ask before posting"><div className="grow"><b>Post without asking?</b><span>Autonomous mode lets Spark publish without asking each time. You can turn this back on here anytime.</span></div><button type="button" className="hub-btn" disabled={postingBusy} onClick={()=>setPostingConfirm(false)}>Keep asking</button><button type="button" className="hub-btn" disabled={postingBusy} onClick={()=>void setAskBeforePosting(false)}>Turn off</button></div>}
+     {postingReceipt&&<p role="status" className="sub">{postingReceipt}</p>}
+    </>:<LockedSwitch label="Ask before posting" description="Workspace publishing approval is unavailable until your workspace is verified." value={p.brandApproval}/>}
     <h3>Conversation</h3>
-    <LockedSwitch label="Tell me when a task finishes" description="In-chat task notifications are not configured as a durable preference yet."/>
-    <LockedSwitch label="Save drafts automatically" description={p.historyVerified?"Finalized chat messages are saved when confirmed; draft production uses its existing saved state.":"Remote conversation saves are not verified in this session."}/>
+    <LockedSwitch label="Tell me when a task finishes" description="Finished tasks report back in chat and in Super Spark's activity. Push notifications are not available yet, so there is nothing to switch here."/>
+    <LockedSwitch label="Save drafts automatically" description={p.historyVerified?"Always on. Your message draft is saved on this device as you type, and finished messages are saved to your history.":"Always on for drafts. Your message draft is saved on this device as you type; remote history saves are not verified in this session."} value={true}/>
     <ApprovedSettingsHomeRows onOpenPage={p.onOpenPage} onResumeSetup={p.onResumeSetup}/>
     <button type="button" className="set-theme-row" onClick={()=>setAppearance(true)}><span>Appearance &amp; theme</span><small>{THEME_OPTIONS.find(t=>t.id===getStoredTheme())?.name}</small><span aria-hidden>›</span></button>
    </>:<><ApprovedSettingsPanel key={p.page} page={p.page} onBack={()=>p.onOpenPage("home")} onNavigate={p.onNavigate} onResumeSetup={p.onResumeSetup} onDraftPrompt={p.onDraftPrompt} readRepliesAloud={p.readRepliesAloud} onReadRepliesAloudChange={p.onReadRepliesAloudChange}/>{p.page==="workspace"&&p.onExitChat&&<div className="spark-approved-hub hub-item"><div className="grow"><b>Close Chat</b><span>Return to the existing workspace.</span></div><button type="button" className="hub-btn" onClick={p.onExitChat}>Close Chat</button></div>}</>}
