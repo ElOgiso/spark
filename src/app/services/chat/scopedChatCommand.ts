@@ -38,6 +38,12 @@ export function explicitYoutubeConnection(prompt: string): boolean {
 /** Existing topic planner cadence settings only, not a promise to publish. */
 export function parseChatCadence(prompt: string): { longFormPerWeek?: number; shortsPerDay?: number; timezone?: string } | null {
   if (!/^(?:(?:please|can you|could you)\s+)*(?:set|change|update)\s+(?:the\s+)?(?:production\s+|content\s+)?(?:cadence|schedule)\b/i.test(prompt)) return null;
+  // A count is a whole number as written: the bare \d+ below used to read
+  // "-2 shorts/day" as 2, "1.5 shorts per day" as 5, "1/2 shorts" as 2 and
+  // "1,000 shorts" as 0, silently applying a cadence nobody asked for.
+  // Reject the whole command, like an over-limit count, rather than
+  // applying the remaining fields around a count that cannot be honoured.
+  if (/(?:[-−]\s*\d+|\d+\s*[.,/]\s*\d+|\.\d+)\s*(?:long[- ]?forms?|shorts?)\b/i.test(prompt)) return null;
   const long = prompt.match(/\b(\d+)\s+long[- ]?forms?(?:\s+videos?)?\s*(?:\/|per\s+)\s*week\b/i);
   const shorts = prompt.match(/\b(\d+)\s+shorts?\s*(?:\/|per\s+)\s*day\b/i);
   const tz = prompt.match(/\b(?:time\s*zone)\s*[:=]?\s*([A-Za-z_]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?|UTC)\b/i);

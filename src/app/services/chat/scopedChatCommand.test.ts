@@ -47,3 +47,18 @@ test('cadence is a validated planning setting, not arbitrary post time', () => {
   assert.equal(parseChatCadence('Set schedule: 9 long-form/week'), null);
   assert.equal(parseChatCadence('Set schedule: timezone Mars/Olympus'), null);
 });
+
+test('cadence counts are whole numbers as written, never sign or decimal flips', () => {
+  for (const prompt of [
+    'Set schedule: -2 shorts/day',
+    'Set schedule: 1.5 shorts per day',
+    'Set schedule: .5 shorts per day',
+    'Set schedule: 1/2 shorts per day',
+    'Set schedule: 1,000 shorts per day',
+    'Set schedule: 2-3 shorts per day',
+    // A bad count rejects the whole command; the timezone is not applied
+    // around a cadence that cannot be honoured as written.
+    'Set schedule: -1 long-form/week, timezone Africa/Lagos',
+  ]) assert.equal(parseChatCadence(prompt), null, prompt);
+  assert.deepEqual(parseChatCadence('Set schedule: 0 shorts/day, 2 long-forms per week'), {longFormPerWeek:2,shortsPerDay:0});
+});
