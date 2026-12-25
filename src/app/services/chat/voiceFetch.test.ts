@@ -145,3 +145,17 @@ test("chat spoken text strips markdown structure but not meaning", () => {
   // Numbers, decimals, multiplication and snake_case survive untouched.
   assert.equal(chatSpokenText("It costs 3.5 credits, 2 * 3 renders, file cut_final_v2."), "It costs 3.5 credits, 2 * 3 renders, file cut_final_v2.");
 });
+
+test("chat spoken text drops HTML tags, entities and arrows, keeps comparisons", () => {
+  assert.equal(
+    chatSpokenText("Use <strong>this</strong> ~~old~~ plan &amp; save."),
+    "Use this old plan & save.",
+  );
+  assert.equal(
+    chatSpokenText("Go to Settings -> Voice, then enable it."),
+    "Go to Settings, Voice, then enable it.",
+  );
+  assert.equal(chatSpokenText("First line<br>second line."), "First line, second line.");
+  // A comparison is not a tag: the numbers and their relation survive.
+  assert.equal(chatSpokenText("Keep it under 5 < 10 credits."), "Keep it under 5 < 10 credits.");
+});

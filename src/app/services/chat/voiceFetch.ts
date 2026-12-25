@@ -48,6 +48,22 @@ export function chatSpokenText(text: string): string {
   };
   return text
     .replace(/```[\s\S]*?```/g, " ")
+    // Inline HTML in a reply ("Use <strong>this</strong> plan") was read
+    // out as tag names, and entities ("fish &amp; chips") as symbols,
+    // holding voice behind the text on screen. Keep the words inside
+    // the tags; a comparison ("5 < 10") is not a tag and survives.
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, ", ")
+    .replace(/<\/?[A-Za-z][^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    // Arrows are navigation, not words: "Settings -> Voice" speaks as
+    // a pause between the two places, not "dash greater than".
+    .replace(/\s*(?:->|=>|→|➜|⟶)\s*/g, ", ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, dropUrl)
@@ -59,6 +75,7 @@ export function chatSpokenText(text: string): string {
     .replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/gm, "")
     .replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, " ")
     .replace(/\|/g, " ")
+    .replace(/~~(\S(?:[^~]*\S)?)~~/g, "$1")
     .replace(/\*\*(\S(?:[^*]*\S)?)\*\*/g, "$1")
     .replace(/__(\S(?:[^_]*\S)?)__/g, "$1")
     .replace(/\*(\S(?:[^*\n]*\S)?)\*/g, "$1")
@@ -67,6 +84,7 @@ export function chatSpokenText(text: string): string {
     .replace(/\s+/g, " ")
     .replace(/\s+([,.!?;:])/g, "$1")
     .replace(/[:;,]+([.!?])/g, "$1")
+    .replace(/^[,;:]\s*/, "")
     .trim();
 }
 
