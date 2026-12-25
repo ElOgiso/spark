@@ -1,4 +1,4 @@
-import {loadResume,saveResume} from "../state/resumeState";
+import {loadResume,saveResume,visionFromPath,pathForVision,isVisionPath} from "../state/resumeState";
 import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind} from "./muse/SparkV16InlineCards";
 import {SparkV16Studio} from "./muse/SparkV16Studio";
 import {SparkVisionScreens,type VisionSurface} from "./muse/SparkVisionScreens";
@@ -318,7 +318,8 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
   const [museActions,setMuseActions]=useState(false);
   const [museGallery,setMuseGallery]=useState(initialResume?.surface==="studio");
-  const [vision,setVision]=useState<VisionSurface|null>(null);
+  const [vision,setVision]=useState<VisionSurface|null>(()=>v16Root?(visionFromPath(typeof window!=="undefined"?window.location.pathname:"")??initialResume?.vision??null):null);
+  const [navNotice,setNavNotice]=useState("");
   const [museAdvancedNotice,setMuseAdvancedNotice]=useState("");
   // Maps navigation to the approved chat/sheets and gallery; never mounts a
   // legacy dashboard just because a newer presentation is selected.
@@ -327,7 +328,7 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     setMuseGallery(false);setMuseAdvancedNotice("");
     const base=path.split("?")[0];
     if(base==="/chat"){setMuseSettings(null);setVision(null);return;}
-    if(base==="/"){setMuseSettings(null);setVision("home");return;}
+    if(base==="/"||base==="/home"){setMuseSettings(null);setVision("home");return;}
     if(base==="/my-spark"){setMuseSettings(null);setVision("studio");return;}
     if(base==="/needs-you"||base.startsWith("/review")){setMuseSettings(null);setVision("needs");return;}
     if(base==="/studio"){setMuseSettings(null);setVision("library");return;}
@@ -345,7 +346,11 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useEffect(()=>{attachmentAlive.current=true;return()=>{attachmentAlive.current=false;}},[]);
 
   const museTurnScope=useRef<string|null>(null);
-  useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,activeSessionId]);
+  useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,vision,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,vision,activeSessionId]);
+  // Keep the URL on the visible screen so refresh, share and the back
+  // button land where the user actually is; never rewrite auth/OAuth/admin.
+  useEffect(()=>{if(!v16Root||typeof window==="undefined")return;const cur=window.location.pathname;if(!isVisionPath(cur))return;const next=pathForVision(vision);if(cur.replace(/\/$/,"")!==next&&!(vision===null&&cur==="/"))window.history.replaceState({},"",next);},[v16Root,vision]);
+  useEffect(()=>{if(!v16Root)return;const onPop=()=>{const p=window.location.pathname;if(isVisionPath(p)){setMuseSettings(null);setMuseGallery(false);setVision(visionFromPath(p));}};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);},[v16Root]);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
   const [setupFlowOpen,setSetupFlowOpen] = useState(false);
   const [setupReminderAt,setSetupReminderAt] = useState<number|null>(null);
@@ -1821,7 +1826,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     );
   };
 
-  const navV16=(path:string)=>{if(path==="/chat"){setMuseSettings(null);setMuseGallery(false);setVision(null);return;}if(!needsConsent&&setupReady){setIsMobileDrawerOpen(false);onNavigate(path);}};
+  const navV16=(path:string)=>{setNavNotice("");if(path==="/chat"){setMuseSettings(null);setMuseGallery(false);setVision(null);setIsMobileDrawerOpen(false);return;}if(needsConsent){setIsMobileDrawerOpen(false);setSetupVisible(true);return;}if(!setupReady){setNavNotice("Your workspace is still loading — this screen opens as soon as it is ready. Nothing has been changed.");return;}setIsMobileDrawerOpen(false);onNavigate(path);};
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full space-y-4 p-4">
       {v16Root&&<div className="flex gap-3 items-center"><span className="v16-desktop-brand">✦</span><div><b>Spark</b><p className="text-xs text-muted-foreground">Media OS</p></div></div>}
@@ -2739,6 +2744,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
             </div>
 
             {attachmentNotice&&v16Root&&<p role="status" className="text-xs text-muted-foreground">{attachmentNotice}</p>}
+            {navNotice&&v16Root&&<p role="status" className="text-xs text-muted-foreground">{navNotice}</p>}
             {v16Root&&<input ref={attachmentInput} type="file" hidden aria-label="Choose a private reference" onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void uploadChatReference(file);}}/>}
             {museActions&&<div className={`${v16Root?"flex":"spark-muse-mobile-only"} flex-col gap-2 text-xs text-muted-foreground`}>
               {v16Root?<button type="button" className="text-left text-accent-foreground underline" disabled={attachmentBusy||needsConsent||!setupReady||!activeSessionId||sparkState.conversationHistoryStatus!=="ready"} onClick={()=>attachmentInput.current?.click()}>Upload reference to private Library</button>:<button type="button" className="text-left text-accent-foreground underline" disabled={needsConsent||!setupReady} onClick={()=>openMuseSettings("library")}>Open Library to upload a reference</button>}
