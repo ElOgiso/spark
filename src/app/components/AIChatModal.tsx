@@ -87,7 +87,7 @@ import { createStreamRenderCoalescer } from "../services/chat/streamRenderCoales
 import { chatTurnFailure } from "../services/chat/chatTurnFailure";
 import { invalidateVoiceFallbackToken, isVoiceFallbackCurrent, nextVoiceFallbackToken } from "../services/chat/voiceFallbackGate";
 import { shouldSilenceVoiceOnSessionDelete, shouldSilenceVoiceOnSessionSwitch } from "../services/chat/sessionVoiceScope";
-import { createTurnPresenceTracker, shouldDeliverStashedTurnResult, shouldStashTurnResult } from "../services/chat/turnReturn";
+import { createTurnPresenceTracker, shouldStashTurnResult, takeDeliverableStashedTurnResults } from "../services/chat/turnReturn";
 import { formatChatSpeedReport, isChatSpeedIntent, readChatTimings, spokenChatSpeedSummary } from "../services/chat/chatSpeedReport";
 import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage } from "../services/chat/planChat";
@@ -605,19 +605,32 @@ useEffect(()=>{if(v16Root)saveResume(resumeScope,{draft:inputText});},[v16Root,r
   // stashed here and delivered when they come back, instead of being
   // dropped. Text only on return: speaking a stale reply behind its own
   // text would be worse than silence.
-  const stashedTurnResultRef = useRef<{scope:string;id:string;text:string;media?:MessageMedia;announcement:string}|null>(null);
+  const stashedTurnResultsRef = useRef<{scope:string;id:string;text:string;media?:MessageMedia;announcement:string}[]>([]);
   useEffect(() => {
-    const stashed = stashedTurnResultRef.current;
-    if (!stashed) return;
-    const alreadyPresent = messagesRef.current.some((m) => m.id === stashed.id);
-    if (!shouldDeliverStashedTurnResult(stashed.scope, chatHistoryKey, alreadyPresent)) {
-      if (stashed.scope === chatHistoryKey) stashedTurnResultRef.current = null;
+    if (!stashedTurnResultsRef.current.length) return;
+    const presentIds = new Set(messagesRef.current.map((m) => m.id).filter(Boolean) as string[]);
+    const { deliver, keep } = takeDeliverableStashedTurnResults(stashedTurnResultsRef.current, chatHistoryKey, presentIds);
+    stashedTurnResultsRef.current = keep;
+    for (const stashed of deliver) {
+      addChatMessage({id:stashed.id,sender:"spark",text:stashed.text,timestamp:new Date(),media:stashed.media});
+      setReplyAnnouncement(stashed.announcement);
+    }
+  }, [chatHistoryKey]);
+  // Instant commands (settings, memory, research, credits) await real
+  // work, so their reply can land after the user has moved to another
+  // conversation. Deliver it here only if they are still in the
+  // conversation that asked; otherwise stash it for their return,
+  // text only, instead of posting (and speaking) it in the wrong one.
+  const deliverScopedReply = (scope:string, text:string, spoken?:string) => {
+    if (turnScopeRef.current === scope) {
+      addChatMessage({sender:"spark",text,timestamp:new Date()});
+      setReplyAnnouncement(text);
+      speakInstantReply(spoken || text);
       return;
     }
-    stashedTurnResultRef.current = null;
-    addChatMessage({id:stashed.id,sender:"spark",text:stashed.text,timestamp:new Date(),media:stashed.media});
-    setReplyAnnouncement(stashed.announcement);
-  }, [chatHistoryKey]);
+    stashedTurnResultsRef.current = [...stashedTurnResultsRef.current,
+      {scope,id:globalThis.crypto.randomUUID(),text,announcement:text}];
+  };
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceFallbackTokenRef = useRef(0);
@@ -1011,7 +1024,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if (card?.id) { updateChatMessage(card.id, receipt, false); return true; }
     return false;
   };
-  const settingsReply = (text:string, spoken?:string) => {
+  const settingsReply = (scope:string, text:string, spoken?:string) => {
+    // Away: the settings card lives in the asking conversation, so
+    // collapsing it from here would lose the receipt; stash the text.
+    if (turnScopeRef.current !== scope) { deliverScopedReply(scope, text); return; }
     if (!collapseSettingsCard(text)) addChatMessage({sender:"spark",text,timestamp:new Date()});
     setReplyAnnouncement(text); speakInstantReply(spoken||text);
   };
@@ -1059,22 +1075,22 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if (key==="theme") { applyTheme(value as any); return true; }
     return false;
   };
-  const handleSettingsCommand = async (commandText:string, scope:string): Promise<boolean> => {
+  const handleSettingsCommand = async (commandText:string, scope:string, fullScope:string): Promise<boolean> => {
     const action=parseSettingsCommand(commandText);
     if (!action) return false;
     if (action.type==="confirm"||action.type==="cancel") {
       const pending=readPendingSettingsAction(scope);
       if (!pending) return false; // ordinary yes/no falls through to chat
       clearPendingSettingsAction(scope);
-      if (action.type==="cancel") { settingsReply("Cancelled — nothing was changed."); return true; }
+      if (action.type==="cancel") { settingsReply(fullScope,"Cancelled — nothing was changed."); return true; }
       if (pending.type==="destructive") {
         const ok=await sparkState.wipeWorkspaceLearning?.().catch(()=>false);
-        settingsReply(ok?"Workspace learning wiped. Your brand, productions and credits are untouched.":"Learning could not be wiped. Nothing was changed — please retry.");
+        settingsReply(fullScope,ok?"Workspace learning wiped. Your brand, productions and credits are untouched.":"Learning could not be wiped. Nothing was changed — please retry.");
         return true;
       }
       if (pending.type==="set") {
         const ok=await applySettingsSet(pending).catch(()=>false);
-        settingsReply(ok?`Done — ${pending.label} is now ${pending.display}.`:`${pending.label} could not be saved. Nothing was changed — please retry.`);
+        settingsReply(fullScope,ok?`Done — ${pending.label} is now ${pending.display}.`:`${pending.label} could not be saved. Nothing was changed — please retry.`);
         return true;
       }
       return true;
@@ -1088,7 +1104,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         return true;
       }
       const ok=await applySettingsSet(action).catch(()=>false);
-      settingsReply(ok?`Done — ${action.label} is now ${action.display}.`:`${action.label} could not be saved. Nothing was changed — please retry.`);
+      settingsReply(fullScope,ok?`Done — ${action.label} is now ${action.display}.`:`${action.label} could not be saved. Nothing was changed — please retry.`);
       return true;
     }
     if (action.type==="destructive") {
@@ -1098,12 +1114,12 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     }
     if (action.type==="remember") {
       const saved=await addMemoryItem?.(action.text,"learned").catch(()=>null);
-      settingsReply(saved?`Remembered: ${action.text}`:"That could not be saved to memory. Please retry.");
+      settingsReply(fullScope,saved?`Remembered: ${action.text}`:"That could not be saved to memory. Please retry.");
       return true;
     }
     if (action.type==="open") {
       openMuseSettings(action.page as any);
-      settingsReply(action.note);
+      settingsReply(fullScope,action.note);
       return true;
     }
     if (action.type==="research") {
@@ -1113,13 +1129,10 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         if (!res.ok||!data?.answer) throw new Error(data?.error||"Research is unavailable right now.");
         const sources=(data.sources||[]).map((s:any,i:number)=>`${i+1}. ${s.title} — ${s.url}`).join("\n");
         const text=`Research: ${action.query}\n${data.answer}${sources?`\n\nSources:\n${sources}`:"\n\nNo citable sources were returned, so treat this as unverified."}`;
-        addChatMessage({sender:"spark",text,timestamp:new Date()});
-        setReplyAnnouncement(text);
-        speakInstantReply(String(data.answer).split(/(?<=[.!?])\s/)[0]||"Research complete.");
+        deliverScopedReply(fullScope, text, String(data.answer).split(/(?<=[.!?])\s/)[0]||"Research complete.");
       } catch (err:any) {
         const text=err?.message||"Internet research failed. Nothing was invented — please retry.";
-        addChatMessage({sender:"spark",text,timestamp:new Date()});
-        setReplyAnnouncement(text); speakInstantReply(text);
+        deliverScopedReply(fullScope, text);
       }
       return true;
     }
@@ -1130,8 +1143,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   // workspace state / on-device file build. No provider call, no credits.
   // Forget is destructive, so it confirms first; ambiguous matches list
   // candidates instead of guessing.
-  const handleMemoryExportCommand = async (commandText:string, scope:string, currentUserText:string): Promise<boolean> => {
-    const reply=(text:string,spoken?:string)=>{addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(spoken||text.split("\n")[0]);};
+  const handleMemoryExportCommand = async (commandText:string, scope:string, currentUserText:string, fullScope:string): Promise<boolean> => {
+    const reply=(text:string,spoken?:string)=>deliverScopedReply(fullScope,text,spoken||text.split("\n")[0]);
     const exp=parseExportCommand(commandText);
     if (exp) {
       const built=exp.target==="memory"
@@ -1220,7 +1233,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     setInputText("");
 
     try { if (await handleSetupMessage(commandText)) { finishTurn(); return; } }
-    catch { addChatMessage({sender:"spark",text:"Setup could not be saved. You can retry or continue later.",timestamp:new Date()});finishTurn();return; }
+    catch { deliverScopedReply(requestScope,"Setup could not be saved. You can retry or continue later.");finishTurn();return; }
     // Chat-speed ask: answered instantly from this device's recorded timing
     // ring. No provider call, no credit spend; spoken summary rides the same
     // voice queue, so mute still stops voice only. Read before this turn is
@@ -1262,7 +1275,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
 
     // Memory control + export: explicit commands from real state / on-device
     // file. Forget confirms first; no provider call, no credit spend.
-    if (await handleMemoryExportCommand(commandText, requestScope.split(":").slice(0,2).join(":"), commandText).catch(()=>false)) {
+    if (await handleMemoryExportCommand(commandText, requestScope.split(":").slice(0,2).join(":"), commandText, requestScope).catch(()=>false)) {
       finishTurn();
       return;
     }
@@ -1270,7 +1283,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // Inline settings control + internet research: explicit commands only.
     // Settings apply through the real context actions; gated changes ask
     // first; the inline card collapses to a receipt when done.
-    if (await handleSettingsCommand(commandText, requestScope.split(":").slice(0,2).join(":")).catch(()=>false)) {
+    if (await handleSettingsCommand(commandText, requestScope.split(":").slice(0,2).join(":"), requestScope).catch(()=>false)) {
       finishTurn();
       return;
     }
@@ -1295,16 +1308,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       try {
         const saved = await sparkState.updateCreditSettings(creditMatch.updated);
         const notice = saved === true ? creditMatch.message+" Saved for this brand." : "Credit setting could not be verified as saved. Please retry.";
-        if (turnScopeRef.current === requestScope) {
-          addChatMessage({sender:"spark",text:notice,timestamp:new Date()});
-          setReplyAnnouncement(notice);
-          speakInstantReply(notice);
-        }
+        deliverScopedReply(requestScope, notice);
       } catch {
-        if (turnScopeRef.current === requestScope) {
-          addChatMessage({sender:"spark",text:"Credit setting could not be saved.",timestamp:new Date()});
-          setReplyAnnouncement("Credit setting could not be saved.");
-        }
+        deliverScopedReply(requestScope, "Credit setting could not be saved.");
       } finally { finishTurn(); }
       return;
     }
@@ -1377,7 +1383,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       if (shouldStashTurnResult(turnScopeRef.current === requestScope)) {
         // Completed while the user is elsewhere: keep the reply for
         // their return instead of dropping it, and speak nothing.
-        stashedTurnResultRef.current = {scope:requestScope,id:sparkMessageId,text:finalText,media:media || undefined,announcement:finalText};
+        stashedTurnResultsRef.current = [...stashedTurnResultsRef.current,{scope:requestScope,id:sparkMessageId,text:finalText,media:media || undefined,announcement:finalText}];
         const awayTiming = chatTimingRef.current;
         if (awayTiming) {
           recordChatTiming({
@@ -1511,7 +1517,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       voiceQueueRef.current?.cancel();
       const failure = chatTurnFailure(lastStreamedText, err?.message);
       if (shouldStashTurnResult(turnScopeRef.current === requestScope)) {
-        stashedTurnResultRef.current = {scope:requestScope,id:sparkMessageId,text:failure.text,announcement:failure.announcement};
+        stashedTurnResultsRef.current = [...stashedTurnResultsRef.current,{scope:requestScope,id:sparkMessageId,text:failure.text,announcement:failure.announcement}];
       } else if (turnPresence.wasAway && !messagesRef.current.some((m) => m.id === sparkMessageId)) {
         addChatMessage({id:sparkMessageId,sender:"spark",text:failure.text,timestamp:new Date()});
         setReplyAnnouncement(failure.announcement);

@@ -68,3 +68,27 @@ export function shouldDeliverStashedTurnResult(
 ): boolean {
   return Boolean(stashedScope) && stashedScope === currentScope && !messageAlreadyPresent;
 }
+
+/**
+ * Several replies can complete while the user is away (a streamed turn
+ * plus an instant settings/memory/research command, say). Deliver every
+ * stashed reply that belongs to the conversation just opened, keep the
+ * rest for their own conversations, and drop duplicates: a reply already
+ * present, or stashed twice under one id, must never appear twice.
+ */
+export function takeDeliverableStashedTurnResults<T extends { scope: string; id: string }>(
+  stashed: readonly T[],
+  currentScope: string,
+  presentIds: ReadonlySet<string>,
+): { deliver: T[]; keep: T[] } {
+  const deliver: T[] = [];
+  const keep: T[] = [];
+  const seen = new Set<string>();
+  for (const item of stashed) {
+    if (item.scope !== currentScope) { keep.push(item); continue; }
+    if (presentIds.has(item.id) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    deliver.push(item);
+  }
+  return { deliver, keep };
+}

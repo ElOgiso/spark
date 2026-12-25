@@ -3,6 +3,7 @@ import {
   createTurnPresenceTracker,
   shouldDeliverStashedTurnResult,
   shouldStashTurnResult,
+  takeDeliverableStashedTurnResults,
 } from "./turnReturn";
 
 describe("turn presence", () => {
@@ -43,5 +44,23 @@ describe("stashed turn result", () => {
     expect(shouldDeliverStashedTurnResult("a:b:c", "a:b:c", true)).toBe(false);
     expect(shouldDeliverStashedTurnResult(null, "a:b:c", false)).toBe(false);
     expect(shouldDeliverStashedTurnResult("", "", false)).toBe(false);
+  });
+});
+
+describe("stashed queue", () => {
+  test("delivers only this conversation's replies, keeps the rest", () => {
+    const q=[{scope:"a:b:c",id:"1"},{scope:"a:b:other",id:"2"},{scope:"a:b:c",id:"3"}];
+    const r=takeDeliverableStashedTurnResults(q,"a:b:c",new Set());
+    expect(r.deliver.map(x=>x.id)).toEqual(["1","3"]);
+    expect(r.keep.map(x=>x.id)).toEqual(["2"]);
+  });
+  test("drops already-present and duplicate ids", () => {
+    const q=[{scope:"s",id:"1"},{scope:"s",id:"1"},{scope:"s",id:"2"}];
+    const r=takeDeliverableStashedTurnResults(q,"s",new Set(["2"]));
+    expect(r.deliver.map(x=>x.id)).toEqual(["1"]);
+    expect(r.keep).toEqual([]);
+  });
+  test("empty queue delivers and keeps nothing", () => {
+    expect(takeDeliverableStashedTurnResults([],"s",new Set())).toEqual({deliver:[],keep:[]});
   });
 });
