@@ -14,7 +14,7 @@ export function resolveChatMediaTarget(input:{prompt:string;kind:ChatMediaRead;p
  if(!input.workspaceReady||!input.brandId)return {kind:'unavailable'};
  const valid=input.productions.filter(p=>p.id&&(!p.brandId||p.brandId===input.brandId));
  const q=norm(input.prompt);
- const named=valid.filter(p=>{const title=norm(p.title);return (title.length>=3&&q.includes(title))||(p.id.length>=8&&input.prompt.split(/\s+/).some(token=>token===p.id))});
+ const named=valid.filter(p=>{const title=norm(p.title);return (title.length>=3&&(' '+q+' ').includes(' '+title+' '))||(p.id.length>=8&&input.prompt.split(/\s+/).some(token=>token===p.id))});
  if(named.length===1)return {kind:'match',production:named[0]};
  if(named.length>1)return {kind:'choices',productions:named.slice(0,5)};
  const previous=input.recentProductionIds.map(id=>valid.find(p=>p.id===id)).find(Boolean);
