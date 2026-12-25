@@ -10,6 +10,15 @@ test("workspace setup saves explicit intent not arbitrary questions or negation"
   assert.equal(parseChatSetupRequest("I don't want to make films").kind,"unknown");
   assert.equal(parseChatSetupRequest("call my workspace "+ "a".repeat(101)).kind,"invalid_name");
 });
+test("workspace name sheds sentence dressing but keeps quoted punctuation",()=>{
+  assert.deepEqual(parseChatSetupRequest("Call it Spark Studios."),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest("Name my workspace 'Spark Studios'"),{kind:"name",name:"Spark Studios"});
+  assert.deepEqual(parseChatSetupRequest('call it "Spark!"'),{kind:"name",name:"Spark!"});
+  assert.deepEqual(parseChatSetupRequest("workspace name is Spark."),{kind:"name",name:"Spark"});
+  assert.deepEqual(parseChatSetupRequest("call it Spark Studios please."),{kind:"name",name:"Spark Studios"});
+  assert.equal(parseChatSetupRequest("call it ...").kind,"invalid_name");
+  assert.equal(parseChatSetupRequest("call it ''").kind,"invalid_name");
+});
 test("first-entry uses existing chat and existing legal screens, with legal receipt before optional completion",()=>{
   const app=readFileSync("src/app/App.tsx","utf8"),chat=readFileSync("src/app/components/AIChatModal.tsx","utf8"),session=readFileSync("src/app/backend/sessionService.ts","utf8");
   assert.match(app,/<AIChatModal[^>]+onboardingEntry/);
