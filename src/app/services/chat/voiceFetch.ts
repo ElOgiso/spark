@@ -93,8 +93,25 @@ export function chatSpokenText(text: string): string {
     .replace(/\s*(?:->|=>|→|➜|⟶)\s*/g, ", ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    // Reference-style links ("[the guide][1]" plus its "[1]: https://…"
+    // definition) kept their brackets and label, so voice read them out
+    // behind the words on screen. Keep the link text, drop the rest.
+    .replace(/^\s*\[[^\]]+\]:\s*\S+(?:\s+["'][^"']*["'])?\s*$/gm, " ")
+    .replace(/!\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/https?:\/\/\S+/gi, dropUrl)
     .replace(/\bwww\.\S+/gi, dropUrl)
+    // A bare domain with no scheme or www ("youtube.com/watch?v=…",
+    // "spark-media-os-….vercel.app") was read out in full, query string
+    // and all, lengthening synthesis and audio behind text already on
+    // screen. Drop it like any other address; the link stays visible.
+    // The lookbehind keeps email addresses ("hello@sparkstudios.com")
+    // and path fragments intact, and the TLD list keeps filenames
+    // ("cut_final_v2.mp4"), decimals and abbreviations spoken as before.
+    .replace(
+      /(?<![\w@./-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+(?:com|app|ng|io|ai|co|net|org|dev|site|online|me|tv|xyz|info|biz|store|tech|live|studio|media|link|page|world|today|agency|digital|network|solutions|company|group|global|pro|fm|gg|to|ly|be)(?:[/?#]\S*)?/gi,
+      dropUrl,
+    )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^#{1,6}\s*/gm, "")
     .replace(/#(?=[A-Za-z])/g, "")

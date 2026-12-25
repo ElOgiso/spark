@@ -179,3 +179,29 @@ test("chat spoken text decodes numeric and named entities instead of reading the
   // A decoded emoji is still stripped like a literal one.
   assert.equal(chatSpokenText("Great &#127916; work."), "Great work.");
 });
+
+test("chat spoken text drops bare domains and reference links, keeps emails and filenames", () => {
+  // No scheme and no www: these reached TTS verbatim, query string and
+  // all, so voice ran long behind text already on screen.
+  assert.equal(
+    chatSpokenText("Open youtube.com/watch?v=abc123&t=42s and tap share."),
+    "Open and tap share.",
+  );
+  assert.equal(
+    chatSpokenText("Your link is spark-media-os-v1-test-20260701.vercel.app, sign in there."),
+    "Your link is, sign in there.",
+  );
+  assert.equal(chatSpokenText("Visit example.com. Then sign in."), "Visit. Then sign in.");
+  // Reference-style links speak their text only; the definition line
+  // (address and label) is never read out.
+  assert.equal(
+    chatSpokenText("See [the guide][1] for steps.\n\n[1]: https://example.com/guide"),
+    "See the guide for steps.",
+  );
+  // An email address, a filename, a decimal and an abbreviation are not
+  // bare domains and survive untouched.
+  assert.equal(
+    chatSpokenText("Email hello@sparkstudios.com, file cut_final_v2.mp4, 3.5 credits, e.g. today."),
+    "Email hello@sparkstudios.com, file cut_final_v2.mp4, 3.5 credits, e.g. today.",
+  );
+});
