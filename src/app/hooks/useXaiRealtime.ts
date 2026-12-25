@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { generateSuperSparkVoice, SPARK_EXECUTIVE_VOICE_PROFILE } from '../services/geminiService';
 import { resolveProviderKey } from '../services/runtime/AIProviderOrchestrator';
 import type { AIProviderId } from '../domain/types';
-import { invalidateSpeakToken, isSpeakCurrent, nextSpeakToken } from '../services/chat/speakGate';
+import { createSpeakAbortGate } from '../services/chat/speakGate';
 
 export interface VoiceMessage {
   role: 'user' | 'model';
@@ -19,11 +19,12 @@ export function useXaiRealtime() {
   const recognitionRef = useRef<any>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
-  // Token for in-flight speakText synthesis: stopSpeaking (mute, close,
-  // Stop, leaving the conversation, unmount) invalidates it, so pending
-  // synthesis can never start playing after it was silenced, and a newer
-  // speakText supersedes an older one still synthesising.
-  const speakTokenRef = useRef(0);
+  // Gate for in-flight speakText synthesis: stopSpeaking (mute, close,
+  // Stop, leaving the conversation, unmount) invalidates its token and
+  // aborts the provider chain, so silenced synthesis neither plays nor
+  // keeps spending provider work behind the next reply. A newer
+  // speakText likewise aborts the older one still synthesising.
+  const speakGateRef = useRef(createSpeakAbortGate());
 
   // Pre-fetch and cache available Web Speech voices
   useEffect(() => {
@@ -45,7 +46,7 @@ export function useXaiRealtime() {
    * Stop any ongoing speech or audio immediately
    */
   const stopSpeaking = useCallback(() => {
-    speakTokenRef.current = invalidateSpeakToken(speakTokenRef.current);
+    speakGateRef.current.stop();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -181,11 +182,11 @@ export function useXaiRealtime() {
     }
 
     // Stop any currently playing audio before starting new speech. This
-    // also invalidates any older pending synthesis; capture a fresh
-    // token for this call so a later stop (or newer call) wins.
+    // also aborts any older pending synthesis; begin() then captures a
+    // fresh token and abort signal for this call, so a later stop (or
+    // newer call) wins and cuts this synthesis off at the provider.
     stopSpeaking();
-    const speakToken = nextSpeakToken(speakTokenRef.current);
-    speakTokenRef.current = speakToken;
+    const { token: speakToken, signal: speakSignal } = speakGateRef.current.begin();
 
     // Clean text for speech synthesis (strip markdown headers, bold symbols, bullet dashes)
     const spokenText = text
@@ -199,8 +200,8 @@ export function useXaiRealtime() {
 
     // Provider-Native Premium TTS Execution (OpenAI 'coral' / Gemini 'Aoede')
     try {
-      const audioUri = await generateSuperSparkVoice(spokenText, providerId, { superSparkChat: true });
-      if (audioUri && isSpeakCurrent(speakToken, speakTokenRef.current)) {
+      const audioUri = await generateSuperSparkVoice(spokenText, providerId, { superSparkChat: true, signal: speakSignal });
+      if (audioUri && speakGateRef.current.isCurrent(speakToken)) {
         const audio = new Audio(audioUri);
         audioRef.current = audio;
         await audio.play().catch((playErr) => {
