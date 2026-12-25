@@ -10,8 +10,11 @@ export type ChatCommandResult =
   | { kind: "unbound_confirmation" }
   | { kind: "execute"; prompt: string; confirmed: boolean };
 
-const YES = /^(yes|yeah|sure|go ahead|do it|confirm|proceed|ok|okay|approve it)[\s!.]*$/i;
-const NO = /^(no|cancel|never mind|not now|don't proceed)[\s!.]*$/i;
+// Exact short replies only, with the politeness dressing voice dictation adds
+// ("yes please", "yeah, go ahead", "no thanks"); anything qualified
+// ("yes but wait", "ok cancel it") still does not confirm or cancel.
+const YES = /^(?:(?:yes|yeah|yep|sure|ok|okay)[\s,]+)?(?:please[\s,]+)?(?:go ahead|do it|confirm|proceed|approve it|yes|yeah|yep|sure|ok|okay)(?:[\s,]+please)?[\s!.]*$/i;
+const NO = /^(?:(?:no|nope)[\s,]+)?(?:cancel(?: that| it)?|never mind|not now|don['’]t proceed|don['’]t do it|no|nope)(?:[\s,]+(?:please|thanks|thank you))?[\s!.]*$/i;
 const ACTION = /^(?:(?:please|can you|could you|would you|i want you to|i want to|let's|now)\s+)*(?:change\b|update\b|adjust\b|use\b|cancel\b|stop\b|abort\b|reject\b|request edit\b|show sample\b|preview\b|draft\b|write\b|turn\b|enable\b|disable\b|resume\b|pause\b|generate\b|create\b|make\b|design\b|draw\b|render\b|retry\b|regenerate\b|publish\b|schedule\b|set\b|switch\b|activate\b|approve\b|ship\b|connect\b|log\s*in\b|sign\s*in\b)/i;
 const RESEARCH_ADD = /^(?:(?:please|can you|could you|would you)\s+)*(?:research this|study this|add this channel|add this creator|add this video|add this as research)\b.*https?:\/\//i;
 const WRITE = /\b(?:production|video|film|movie|clip|scene|character|storyboard|screenplay|script|episode|series|short|reel|cut|autonomous mode|full auto|copilot mode|semi auto|publish|schedule|cadence|format|aspect|duration|length|model|workspace|landscape|portrait|16:9|9:16|\d+\s*(?:seconds?|sec|minutes?|min|s|m)\b)\b/i;

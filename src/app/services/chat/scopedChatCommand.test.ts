@@ -24,6 +24,22 @@ test('only explicit login command becomes a YouTube connection action', () => {
   assert.equal(explicitYoutubeConnection('Do not connect YouTube'), false);
 });
 
+test('natural voice confirmations and cancellations still bind to scope', () => {
+  const pending = {scope, prompt:'Generate a film', createdAt:1000};
+  for (const prompt of ['yes please','yeah, go ahead','okay do it','please proceed','yes, please do it','confirm please']) {
+    assert.deepEqual(resolveScopedChatCommand(prompt, scope, pending, 1001), {kind:'execute', prompt:'Generate a film', confirmed:true}, prompt);
+  }
+  for (const prompt of ['no thanks','cancel please','never mind, thanks','no, cancel that','don’t do it']) {
+    assert.equal(resolveScopedChatCommand(prompt, scope, pending, 1001).kind, 'cancelled', prompt);
+  }
+  assert.equal(resolveScopedChatCommand('yes please', 'other', pending, 1001).kind, 'unbound_confirmation');
+  for (const prompt of ['yes but wait','ok cancel it','no yes','thanks','please']) {
+    const result = resolveScopedChatCommand(prompt, scope, pending, 1001);
+    assert.notEqual(result.kind, 'cancelled', prompt);
+    assert.ok(result.kind !== 'execute' || !result.confirmed, prompt);
+  }
+});
+
 import { parseChatCadence } from './scopedChatCommand';
 test('cadence is a validated planning setting, not arbitrary post time', () => {
   assert.deepEqual(parseChatCadence('Set schedule: 1 long-form/week, 2 shorts/day, timezone Africa/Lagos'), {longFormPerWeek:1,shortsPerDay:2,timezone:'Africa/Lagos'});
