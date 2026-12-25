@@ -121,7 +121,10 @@ export interface ExportCommand { target: "chat" | "memory"; format: ExportFormat
 
 export function parseExportCommand(raw: string): ExportCommand | null {
   const text = raw.trim();
-  const m = text.match(/^(?:export|download|save)(?:\s+this)?\s+(chat|conversation|memory)(?:\s+as\s+(markdown|md|text|txt|json))?$/i);
+  // Natural phrasings count too ("Export this chat.", "please export my
+  // memory", "as a markdown file"); anything with extra destination or
+  // purpose words still falls through to the model.
+  const m = text.match(/^(?:(?:can|could|would) you\s+|please\s+)?(?:export|download|save)\s+(?:(?:this|the|my)\s+)?(chat|conversation|memory)(?:\s+as\s+(?:a\s+)?(markdown|md|text|txt|json)(?:\s+file)?)?(?:\s+please)?[.!?]?$/i);
   if (!m) return null;
   const f = (m[2] || "md").toLowerCase();
   return {

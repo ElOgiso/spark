@@ -68,6 +68,17 @@ test("export commands and formats", () => {
   assert.deepEqual(parseExportCommand("download conversation as json"), { target: "chat", format: "json" });
   assert.deepEqual(parseExportCommand("save memory as text"), { target: "memory", format: "txt" });
   assert.equal(parseExportCommand("export the video"), null);
+  // Natural phrasings export inline instead of falling through to the model.
+  assert.deepEqual(parseExportCommand("Export this chat."), { target: "chat", format: "md" });
+  assert.deepEqual(parseExportCommand("please export this chat"), { target: "chat", format: "md" });
+  assert.deepEqual(parseExportCommand("export chat as a markdown file"), { target: "chat", format: "md" });
+  assert.deepEqual(parseExportCommand("can you export this chat?"), { target: "chat", format: "md" });
+  assert.deepEqual(parseExportCommand("export my memory please"), { target: "memory", format: "md" });
+  assert.deepEqual(parseExportCommand("download the conversation as a text file."),
+    { target: "chat", format: "txt" });
+  // Extra destination/purpose words are not a plain export.
+  assert.equal(parseExportCommand("export this chat to YouTube"), null);
+  assert.equal(parseExportCommand("save this chat for later"), null);
   const now = new Date("2026-12-24T20:46:00Z");
   const md = buildChatExport([
     { sender: "user", text: "Hi", timestamp: now },
