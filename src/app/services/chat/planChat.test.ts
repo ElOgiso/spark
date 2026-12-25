@@ -129,6 +129,45 @@ describe("planChat", () => {
     assert.match(handlePlanChatMessage("show my plan", SCOPE, st)?.text ?? "", /\[running\]/);
   });
 
+  it("polite dressing parses like the bare commands, values stay clean", () => {
+    const st = memStorage();
+    // Trailing "please" must not land in the last step label.
+    assert.deepEqual(
+      parsePlanCreate("can you make a plan for Launch: script; render please")?.steps,
+      [
+        { label: "script", estCredits: 0 },
+        { label: "render", estCredits: 0 },
+      ],
+    );
+    handlePlanChatMessage("make a plan for Launch: script; render (20 credits)", SCOPE, st);
+    assert.match(handlePlanChatMessage("show my plan please", SCOPE, st)?.text ?? "", /Launch/);
+    assert.match(handlePlanChatMessage("can you show my plan?", SCOPE, st)?.text ?? "", /Launch/);
+    assert.match(handlePlanChatMessage("plan status please", SCOPE, st)?.text ?? "", /Launch/);
+    assert.match(handlePlanChatMessage("show plan receipt please", SCOPE, st)?.text ?? "", /Launch/);
+    assert.match(
+      handlePlanChatMessage("please start next step", SCOPE, st)?.text ?? "",
+      /marked running/,
+    );
+    assert.match(
+      handlePlanChatMessage("complete step: script done please", SCOPE, st)?.text ?? "",
+      /done/,
+    );
+    // Paid step still gates behind approval when asked politely.
+    assert.match(
+      handlePlanChatMessage("can you start the next step?", SCOPE, st)?.text ?? "",
+      /needs your approval/,
+    );
+    assert.match(handlePlanChatMessage("approve step please", SCOPE, st)?.text ?? "", /Approved/);
+    assert.match(handlePlanChatMessage("pause step please", SCOPE, st)?.text ?? "", /Paused/);
+    assert.match(
+      handlePlanChatMessage("cancel my plan please", SCOPE, st)?.text ?? "",
+      /cleared/,
+    );
+    // Dressing alone never creates a plan from conversation.
+    assert.equal(handlePlanChatMessage("can you make a plan for tomorrow", SCOPE, st), null);
+    assert.equal(handlePlanChatMessage("please make a plan to grow my channel", SCOPE, st), null);
+  });
+
   it("corrupt storage is treated as no plan, never throws", () => {
     const st = memStorage();
     st.setItem(PLAN_STORAGE_KEY, "{broken");

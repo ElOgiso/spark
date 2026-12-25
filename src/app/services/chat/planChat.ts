@@ -80,6 +80,23 @@ const STEP_CMD_RE =
   /^(start|approve|reject|pause|resume|retry|cancel|complete|finish|fail)\s+(?:the\s+)?(?:next\s+)?step\s*(\d+)?\s*(?:[:—-]\s*([\s\S]+))?$/i;
 const START_NEXT_RE = /^start\s+(?:the\s+)?next\s+step\s*$/i;
 
+// Polite dressing ("can you show my plan?", "start next step please") is
+// stripped from both ends before matching, so polite forms parse exactly
+// like the bare commands and a trailing "please" never lands in a step
+// label or completion detail. Conversational mentions still fall through:
+// stripping dressing cannot create the explicit separator a plan needs.
+function stripPlanDressing(text: string): string {
+  let out = text.trim();
+  for (;;) {
+    const next = out.replace(/^(?:please|can you|could you|would you)\s+/i, "");
+    if (next === out) break;
+    out = next;
+  }
+  out = out.replace(/\s+please[.!?]*$/i, "");
+  if (out.endsWith("?")) out = out.slice(0, -1).trimEnd();
+  return out;
+}
+
 const seenByStorage = new WeakMap<object, Set<string>>();
 function seenScopes(storage: StorageLike | null): Set<string> {
   const key: object = storage ?? globalThis;
@@ -143,7 +160,7 @@ function parseStep(raw: string): { label: string; estCredits: number } | null {
 export function parsePlanCreate(
   text: string,
 ): { title: string; steps: { label: string; estCredits: number }[] } | null {
-  const trimmed = text.trim();
+  const trimmed = stripPlanDressing(text);
   let title: string | null = null;
   let body: string;
   const create = trimmed.match(CREATE_RE);
@@ -314,7 +331,7 @@ export function handlePlanChatMessage(
   scope: string,
   storage: StorageLike | null = defaultStorage(),
 ): PlanChatReply | null {
-  const trimmed = text.trim();
+  const trimmed = stripPlanDressing(text);
   const plans = loadPlans(storage);
   const plan = plans[scope] ?? null;
 
