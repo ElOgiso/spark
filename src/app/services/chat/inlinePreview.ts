@@ -14,6 +14,7 @@ const IMAGE_EXT = /\.(?:png|jpe?g|webp|gif|avif|svg)(?:\?.*)?$/i;
 const VIDEO_EXT = /\.(?:mp4|webm|mov|m4v)(?:\?.*)?$/i;
 const AUDIO_EXT = /\.(?:mp3|wav|m4a|ogg|aac|flac)(?:\?.*)?$/i;
 const FILE_EXT = /\.(?:pdf|docx?|xlsx?|pptx?|zip|txt|md|csv|json|srt|vtt)(?:\?.*)?$/i;
+const VIDEO_HOSTS = ["youtube.com", "youtu.be", "vimeo.com", "tiktok.com", "instagram.com"];
 
 export function classifyPreviewUrl(url: string): InlinePreview["kind"] | null {
   if (/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(url)) return "image";
@@ -25,7 +26,11 @@ export function classifyPreviewUrl(url: string): InlinePreview["kind"] | null {
   if (VIDEO_EXT.test(path)) return "video";
   if (AUDIO_EXT.test(path)) return "audio";
   if (FILE_EXT.test(path)) return "file";
-  if (/(?:youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|instagram\.com)/i.test(parsed.hostname)) return "video";
+  // Exact host or a real subdomain only: a substring match also claimed
+  // notyoutube.com and youtube.com.evil.example as video hosts, so an
+  // ordinary (or spoofed) link rendered as a video preview in chat.
+  const host = parsed.hostname.toLowerCase();
+  if (VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return "video";
   return "link";
 }
 
@@ -45,8 +50,14 @@ export function extractInlinePreviews(text: string, exclude: string[] = [], max 
   const push = (url: string, label?: string, forceKind?: InlinePreview["kind"]) => {
     const cleanUrl = url.replace(/[),.;]+$/, "");
     if (!cleanUrl || seen.has(cleanUrl) || previews.length >= max) return;
-    const kind = forceKind || classifyPreviewUrl(cleanUrl);
-    if (!kind) return;
+    // Markdown image syntax is intent, not proof: it used to bypass
+    // classification entirely, so ![cut](…/opening.mp4) previewed as a
+    // broken image and data:image/svg+xml (rejected by classify) still
+    // previewed. Classification decides; the forced kind only upgrades
+    // an extensionless https link, where image CDNs commonly live.
+    const classified = classifyPreviewUrl(cleanUrl);
+    if (!classified) return;
+    const kind = forceKind && classified === "link" ? forceKind : classified;
     seen.add(cleanUrl);
     previews.push({ kind, url: cleanUrl, label: labelFor(cleanUrl, kind, label) });
   };

@@ -29,3 +29,21 @@ test("harvests provider result media fields and lists", () => {
   });
   assert.deepEqual(previews.map((p) => p.kind), ["image", "video", "link"]);
 });
+
+test("markdown image syntax does not override what the url actually is", () => {
+  // A video/file in image syntax previews as itself, not a broken image;
+  // a data type classify rejects never previews; an extensionless https
+  // image (common CDN shape) still previews as the image it claims to be.
+  assert.equal(extractInlinePreviews("![cut](https://cdn.example.com/opening.mp4)")[0]?.kind, "video");
+  assert.equal(extractInlinePreviews("![script](https://cdn.example.com/script.pdf)")[0]?.kind, "file");
+  assert.equal(extractInlinePreviews("![x](data:image/svg+xml;base64,PHN2Zz4=)").length, 0);
+  assert.equal(extractInlinePreviews("![still](https://cdn.example.com/still?id=1)")[0]?.kind, "image");
+  assert.equal(extractInlinePreviews("![still](data:image/png;base64,iVBORw0KGgo=)")[0]?.kind, "image");
+});
+
+test("video hosts match exactly or as subdomains, never as substrings", () => {
+  assert.equal(classifyPreviewUrl("https://www.youtube.com/watch?v=abc"), "video");
+  assert.equal(classifyPreviewUrl("https://youtu.be/abc"), "video");
+  assert.equal(classifyPreviewUrl("https://notyoutube.com/watch?v=abc"), "link");
+  assert.equal(classifyPreviewUrl("https://youtube.com.evil.example/watch"), "link");
+});
