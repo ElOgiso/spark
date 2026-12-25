@@ -159,3 +159,23 @@ test("chat spoken text drops HTML tags, entities and arrows, keeps comparisons",
   // A comparison is not a tag: the numbers and their relation survive.
   assert.equal(chatSpokenText("Keep it under 5 < 10 credits."), "Keep it under 5 < 10 credits.");
 });
+
+test("chat spoken text decodes numeric and named entities instead of reading them out", () => {
+  // These reached TTS verbatim before: voice read hashes and entity
+  // names behind text already on screen.
+  assert.equal(
+    chatSpokenText("It&#8217;s ready &mdash; press play&hellip;"),
+    "It’s ready — press play…",
+  );
+  // A decoded © is stripped by the pictograph pass, like a literal one.
+  assert.equal(chatSpokenText("It&rsquo;s &copy; Spark &ndash; go."), "It’s Spark – go.");
+  assert.equal(chatSpokenText("Fish &amp; chips &#x2014; &#163;5 &euro;5"), "Fish & chips — £5 €5");
+  assert.equal(chatSpokenText("5 &times; 3, 30&deg;C"), "5 × 3, 30°C");
+  // Encoded markup stays literal text, an unknown name stays as written,
+  // and an invalid code point becomes a pause, never spoken noise.
+  assert.equal(chatSpokenText("Write &lt;strong&gt; here."), "Write <strong> here.");
+  assert.equal(chatSpokenText("Unknown &foobar; stays."), "Unknown &foobar; stays.");
+  assert.equal(chatSpokenText("Bad &#0; entity."), "Bad entity.");
+  // A decoded emoji is still stripped like a literal one.
+  assert.equal(chatSpokenText("Great &#127916; work."), "Great work.");
+});

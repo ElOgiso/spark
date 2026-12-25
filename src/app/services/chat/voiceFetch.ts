@@ -29,6 +29,38 @@ export function chatVoiceAttemptMs(textLength: number): number {
   return Math.min(CHAT_TTS_ATTEMPT_MS, Math.round(4_000 + chars * 12));
 }
 
+// Only a handful of entities were decoded, so a reply carrying
+// "It&#8217;s ready &mdash; press play&hellip;" reached TTS verbatim and
+// voice read out hashes and entity names behind text already on screen.
+// Decode numeric (decimal/hex) entities and the named ones replies
+// actually carry; an unknown name stays as written, and an invalid or
+// control code point becomes a pause instead of spoken noise. Decoding
+// runs where the old replaces ran, after tag stripping, so an encoded
+// "&lt;strong&gt;" still speaks as literal text, never as markup, and a
+// decoded emoji is still stripped by the pictograph pass below.
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">",
+  rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", sbquo: "‚", bdquo: "„",
+  mdash: "—", ndash: "–", hellip: "…", middot: "·", bull: "•",
+  copy: "©", reg: "®", trade: "™", deg: "°", plusmn: "±",
+  times: "×", divide: "÷", frac12: "½", frac14: "¼", frac34: "¾",
+  euro: "€", pound: "£", yen: "¥", cent: "¢",
+  laquo: "«", raquo: "»", iexcl: "¡", iquest: "¿",
+  eacute: "é", egrave: "è", agrave: "à", ccedil: "ç", ntilde: "ñ",
+  ouml: "ö", uuml: "ü", auml: "ä", szlig: "ß",
+};
+
+function decodeChatEntity(entity: string, body: string): string {
+  if (body.startsWith("#")) {
+    const hex = body[1] === "x" || body[1] === "X";
+    const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+    if (!Number.isFinite(code) || code < 0x20 || code > 0x10ffff
+      || (code >= 0xd800 && code <= 0xdfff) || code === 0x7f) return " ";
+    return String.fromCodePoint(code);
+  }
+  return NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+}
+
 /**
  * Spoken form of a chat sentence. Replies are written for the screen:
  * Markdown links, bare URLs (including harvested preview links flushed
@@ -55,12 +87,7 @@ export function chatSpokenText(text: string): string {
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<br\s*\/?>/gi, ", ")
     .replace(/<\/?[A-Za-z][^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0?39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
+    .replace(/&(#(?:x|X)?[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/g, decodeChatEntity)
     // Arrows are navigation, not words: "Settings -> Voice" speaks as
     // a pause between the two places, not "dash greater than".
     .replace(/\s*(?:->|=>|→|➜|⟶)\s*/g, ", ")
