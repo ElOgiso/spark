@@ -25,7 +25,7 @@ test("v16 welcome uses cache-only source and existing legal gate remains ahead o
  assert.match(voice,/getExistingWelcomeAudio\(\)[\s\S]*?return this\.getCachedStorageAudio\("welcome_super_spark"\)/);
 });
 
-test("Muse v16 explicitly excludes a separate review tab and legacy UI",()=>{const n=readFileSync("src/app/components/muse/SparkV16Navigation.tsx","utf8"),a=readFileSync("src/app/App.tsx","utf8");assert.doesNotMatch(n,/label:"Review"/);assert.match(n,/V16_ROUTES = \["\/","\/my-spark","\/chat","\/studio"\]/);const block=a.slice(a.indexOf("New default presentation"),a.indexOf("E. Returning user"));assert.doesNotMatch(block,/MobileHome|MobileMySpark|renderDesktopPage|SparkV16Settings/);});
+test("Muse v16 explicitly excludes a separate review tab and legacy UI",()=>{const n=readFileSync("src/app/components/muse/SparkV16Navigation.tsx","utf8"),a=readFileSync("src/app/App.tsx","utf8");assert.doesNotMatch(n,/label:"Review"/);assert.match(n,/V16_ROUTES = \["\/home","\/studio","\/chat","\/library"\]/);const block=a.slice(a.indexOf("New default presentation"),a.indexOf("E. Returning user"));assert.doesNotMatch(block,/MobileHome|MobileMySpark|renderDesktopPage|SparkV16Settings/);});
 
 test("approved first question retains its inline choices after greeting persistence, without legacy setup panel",()=>{
  const src=readFileSync("src/app/components/AIChatModal.tsx","utf8");

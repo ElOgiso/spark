@@ -332,9 +332,9 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
     const base=path.split("?")[0];
     if(base==="/chat"){setMuseSettings(null);setVision(null);return;}
     if(base==="/"||base==="/home"){setMuseSettings(null);setVision("home");return;}
-    if(base==="/my-spark"){setMuseSettings(null);setVision("studio");return;}
+    if(base==="/studio"||base==="/my-spark"){setMuseSettings(null);setVision("studio");return;}
     if(base==="/needs-you"||base.startsWith("/review")){setMuseSettings(null);setVision("needs");return;}
-    if(base==="/studio"){setMuseSettings(null);setVision("library");return;}
+    if(base==="/library"){setMuseSettings(null);setVision("library");return;}
         if(base==="/analytics"||base==="/viral-sparks"){setMuseSettings(null);setInputText(base==="/analytics"?"Show my actual analytics":"What is trending for my project?");return;}
     if(base==="/more/accounts"||base==="/calendar"){setMuseSettings("channels");return;}
     if(base==="/more/assets"||base==="/more/memory"){setMuseSettings("library");return;}
@@ -1850,7 +1850,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         New Chat
       </button>
 
-      {v16Root&&<SparkV16Navigation path={vision==="home"?"/":vision==="studio"||vision==="needs"?"/my-spark":vision==="library"?"/studio":"/chat"} onNavigate={navV16} blocked={needsConsent||!setupReady}/>}
+      {v16Root&&<SparkV16Navigation path={pathForVision(vision)} onNavigate={navV16} blocked={needsConsent||!setupReady}/>}
       {/* Search Input */}
       <div className="relative flex items-center bg-input-background/60 border border-border/60 rounded-xl overflow-hidden shrink-0">
         <Search className="w-3.5 h-3.5 text-muted-foreground ml-3 shrink-0" />
@@ -2719,7 +2719,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           {/* Input Bar Area with Quick Actions */}
           <footer data-actions-open={museActions}
             className={`spark-muse-composer px-4 sm:px-6 pt-3 space-y-3 shrink-0 z-30 ${isSparkMediaTheme ? "bg-[#0B0F17]/95 border-t border-white/10 backdrop-blur-md" : "border-t border-border/50 bg-card/95 backdrop-blur-md"}`}
-            style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 16px))" }}
+            style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 16px))", display: v16Root&&vision&&!museGallery ? "none" : undefined }} aria-hidden={v16Root&&vision&&!museGallery||undefined}
           >
                         {/* Quick Actions Pills */}
             <div className="spark-muse-quick-actions max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -2814,8 +2814,8 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
               </button>
             </div>
           </footer>
-          <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path={vision==="home"?"/":vision==="studio"||vision==="needs"?"/my-spark":vision==="library"?"/studio":"/chat"} onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
-          {v16Root&&vision&&!museGallery&&<div className="vision-overlay" role="dialog" aria-modal="true" aria-label={vision}><SparkVisionScreens surface={vision} onSurface={setVision} onClose={()=>setVision(null)} onOpenStudio={()=>setMuseGallery(true)} onDiscuss={title=>{setVision(null);setInputText(`Let’s revise ${title}: `);}} onReview={()=>{setVision(null);setMuseSettings("production");}} onLibrary={()=>{setVision(null);setMuseSettings("library");}} onOpenMenu={()=>setIsMobileDrawerOpen(true)}/></div>}
+          <div className="spark-muse-nav spark-muse-mobile-only">{v16Root?<SparkV16Navigation path={pathForVision(vision)} onNavigate={navV16} blocked={needsConsent||!setupReady}/>:<ApprovedMobileChatNav disabled={needsConsent} onOpenPage={openMuseSettings} onChat={()=>setMuseSettings(null)}/>}</div>
+          {v16Root&&vision&&!museGallery&&<div className="vision-overlay" role="region" aria-label={vision}><SparkVisionScreens surface={vision} onSurface={setVision} onClose={()=>setVision(null)} onOpenStudio={()=>setMuseGallery(true)} onDiscuss={title=>{setVision(null);setInputText(`Let’s revise ${title}: `);}} onReview={()=>{setVision(null);setMuseSettings("production");}} onLibrary={()=>{setVision(null);setMuseSettings("library");}} onOpenMenu={()=>setIsMobileDrawerOpen(true)}/></div>}
           {v16Root&&museGallery&&<div className="v16-gallery-overlay" role="dialog" aria-modal="true" aria-label="Gallery"><SparkV16Studio onNavigate={onNavigate} onClose={()=>setMuseGallery(false)} onDiscuss={(_id,title)=>{setMuseGallery(false);setInputText(`Let’s continue production ${title}.`);}}/></div>}
           {museActivityOpen&&<SparkActivitySheet onClose={()=>setMuseActivityOpen(false)}
             onOpenChat={id=>{if(!needsConsent&&setupReady&&sessions.some((session:ConversationSession)=>session.id===id&&session.brandId===setupBrandId&&session.userId===setupOwner)){if(shouldSilenceVoiceOnSessionSwitch(activeSessionId,id))silenceVoiceForScopeChange();switchSession(id);setMuseActivityOpen(false);}}}
