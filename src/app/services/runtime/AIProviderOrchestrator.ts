@@ -128,6 +128,53 @@ export async function readChatCompletion(
 }
 
 /**
+ * GPT-5 / o-series reasoning models reject a custom temperature on Chat
+ * Completions unless reasoning effort is "none" (OpenAI GPT-5 guide:
+ * temperature/top_p/logprobs only supported at effort none; other efforts
+ * raise an error). Spark chat sends reasoning_effort "low" for speed, so
+ * temperature must be omitted for those models or every request 400s and
+ * general chat falls through to the "reasoning service" fallback.
+ */
+export function isOpenAiReasoningModel(model: string): boolean {
+  return /^(gpt-5|o[134])/.test(model);
+}
+
+export function buildOpenAiChatPayload(
+  model: string,
+  messages: unknown[],
+  opts: { stream?: boolean; chatFastPath?: boolean; maxTokens?: number } = {},
+): Record<string, unknown> {
+  return {
+    model,
+    messages,
+    ...(isOpenAiReasoningModel(model) ? {} : { temperature: 0.7 }),
+    stream: Boolean(opts.stream),
+    ...(opts.chatFastPath
+      ? {
+          max_completion_tokens: opts.maxTokens ?? 800,
+          ...(isOpenAiReasoningModel(model) ? { reasoning_effort: "low" } : {}),
+        }
+      : {}),
+  };
+}
+
+/** Catalog-recommended Gemini chat model; used when routing resolved a
+ * non-Gemini model and Gemini is the fallback provider. The previous
+ * gemini-2.0-flash default is no longer the recommended chat model. */
+export const GEMINI_CHAT_FALLBACK_MODEL = "gemini-2.5-flash";
+
+/**
+ * Interactive chat tries each chat provider once. Capping at 2 meant that
+ * when the first two providers errored (bad parameter, quota, retired
+ * model), Claude/Grok were never tried even with server keys configured,
+ * and the user got the dead-end fallback. Errors return fast; a hang is
+ * still bounded by the caller's first-chunk/total abort timers.
+ */
+export function chatCandidateLimit(candidateCount: number): number {
+  return Math.min(candidateCount, 4);
+}
+
+/**
  * Phase 19A: AI Provider Orchestrator
  * SPARK is the AI Operating System — AI Providers are interchangeable execution engines.
  */
@@ -814,7 +861,7 @@ export class AIProviderOrchestrator {
           throw new Error("Gemini image generation failed across native and Imagen models.");
         }
 
-        const chatModel = (options.model && options.model.startsWith("gemini")) ? options.model : "gemini-2.0-flash";
+        const chatModel = (options.model && options.model.startsWith("gemini")) ? options.model : GEMINI_CHAT_FALLBACK_MODEL;
 
         const userParts: any[] = [];
         if (options.youtubeUrl) {
@@ -1047,18 +1094,12 @@ export class AIProviderOrchestrator {
         // first token and first spoken sentence arrive quickly. Reasoning
         // effort is only sent to models that accept it (gpt-5 / o-series);
         // the user-selected model itself is never overridden.
-        const chatPayload = (model: string) => ({
-          model,
-          messages,
-          temperature: 0.7,
-          stream: Boolean(options.onChunk),
-          ...(options.chatFastPath
-            ? {
-                max_completion_tokens: options.maxTokens ?? 800,
-                ...(/^(gpt-5|o[134])/.test(model) ? { reasoning_effort: "low" } : {}),
-              }
-            : {}),
-        });
+        const chatPayload = (model: string) =>
+          buildOpenAiChatPayload(model, messages, {
+            stream: Boolean(options.onChunk),
+            chatFastPath: options.chatFastPath,
+            maxTokens: options.maxTokens,
+          });
         // Once partial text has been shown/spoken, never restart the reply
         // on another route: fail instead of duplicating or replacing it.
         let sawChunk = false;
@@ -1113,6 +1154,25 @@ export class AIProviderOrchestrator {
           }),
           signal: options.signal,
         });
+
+        if (!proxyRes.ok && chatModel !== "gpt-4o" && !sawChunk) {
+          // Mirror the direct-call failover on the proxy route: when the
+          // resolved flagship model is rejected server-side (parameter,
+          // alias or quota), retry once with gpt-4o before giving up.
+          const failoverRes = await runtimeFetch("/api/runtime/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              provider: "openai",
+              endpoint: "https://api.openai.com/v1/chat/completions",
+              payload: chatPayload("gpt-4o"),
+            }),
+            signal: options.signal,
+          }).catch(() => null);
+          if (failoverRes && failoverRes.ok) {
+            return await readChatCompletion(failoverRes, onChunk);
+          }
+        }
 
         if (!proxyRes.ok) {
           const errData = await proxyRes.json().catch(() => ({}));
@@ -1780,13 +1840,14 @@ export class AIProviderOrchestrator {
     }
 
     // Execute with automatic retry & seamless failover across candidate providers.
-    // Interactive chat (chatFastPath) tries at most 2 providers once each so a
-    // slow/dead provider cannot multiply latency; every other capability —
+    // Interactive chat (chatFastPath) tries each chat provider once (no
+    // retries) so a slow/dead provider cannot multiply latency, but a fast
+    // error on the first providers still reaches Claude/Grok; every other capability —
     // including production text on the Chat capability — keeps full budgets.
     let lastError: Error | null = null;
     const leanChat = options.chatFastPath === true && capability === "Chat";
     const maxCandidates = leanChat
-      ? Math.min(candidates.length, 2)
+      ? chatCandidateLimit(candidates.length)
       : capability === "Image Generation" ? 3 : Math.min(candidates.length, 4);
     const candidatesToTry = candidates.slice(0, maxCandidates);
     const maxAttempts = leanChat ? 1 : 2;

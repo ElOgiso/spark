@@ -352,8 +352,9 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useEffect(()=>{if(v16Root)saveResume(resumeScope,{surface:museGallery?"studio":museSettings?"settings":"chat",settingsPage:museSettings,vision,sessionId:activeSessionId||initialResume?.sessionId||null});},[v16Root,resumeScope,museGallery,museSettings,vision,activeSessionId]);
   // Keep the URL on the visible screen so refresh, share and the back
   // button land where the user actually is; never rewrite auth/OAuth/admin.
-  useEffect(()=>{if(!v16Root||typeof window==="undefined")return;const cur=window.location.pathname;if(!isVisionPath(cur))return;const next=pathForVision(vision);if(cur.replace(/\/$/,"")!==next&&!(vision===null&&cur==="/"))window.history.replaceState({},"",next);},[v16Root,vision]);
-  useEffect(()=>{if(!v16Root)return;const onPop=()=>{const p=window.location.pathname;if(isVisionPath(p)){setMuseSettings(null);setMuseGallery(false);setVision(visionFromPath(p));}};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);},[v16Root]);
+  const urlSyncRef=useRef<{init:boolean;pop:boolean}>({init:false,pop:false});
+  useEffect(()=>{if(!v16Root||typeof window==="undefined")return;const cur=window.location.pathname;if(!isVisionPath(cur))return;const next=pathForVision(vision);const first=!urlSyncRef.current.init;urlSyncRef.current.init=true;const fromPop=urlSyncRef.current.pop;urlSyncRef.current.pop=false;if(cur.replace(/\/$/,"")!==next&&!(vision===null&&cur==="/")){if(first||fromPop)window.history.replaceState({},"",next);else window.history.pushState({},"",next);}},[v16Root,vision]);
+  useEffect(()=>{if(!v16Root)return;const onPop=()=>{const p=window.location.pathname;if(isVisionPath(p)){urlSyncRef.current.pop=true;setTimeout(()=>{urlSyncRef.current.pop=false;},0);setMuseSettings(null);setMuseGallery(false);setVision(visionFromPath(p));}};window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);},[v16Root]);
   const [setupVisible,setSetupVisible] = useState(onboardingEntry);
   const [setupFlowOpen,setSetupFlowOpen] = useState(false);
   const [setupReminderAt,setSetupReminderAt] = useState<number|null>(null);
