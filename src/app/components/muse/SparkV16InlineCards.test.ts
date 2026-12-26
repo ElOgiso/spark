@@ -83,3 +83,20 @@ test("checkout asks open the honest card, never a fake purchase",()=>{
  const refill=makeV16CardText("refill",{ready:true,balance:50,selection:"+500 credits"});
  assert.match(refill,/You asked for \+500 credits · Balance 50 credits/);
 });
+
+test("scheduled-task asks open the honest card, never a fake schedule",()=>{
+ assert.equal(v16ReadOnlyIntent("Schedule a task to check trends every morning at 9"),"scheduled_create");
+ assert.equal(v16ReadOnlyIntent("Remind me to review analytics tomorrow"),"scheduled_create");
+ assert.equal(v16ReadOnlyIntent("Show my scheduled tasks"),"scheduled_list");
+ assert.equal(v16ReadOnlyIntent("Pause my scheduled tasks"),"scheduled_pause");
+ assert.equal(v16ReadOnlyIntent("Cancel my reminders"),"scheduled_pause");
+ assert.equal(v16ReadOnlyIntent("Don't schedule a task"),undefined);
+ assert.equal(v16ReadOnlyIntent("Schedule a film premiere scene"),undefined);
+ assert.equal(v16SnapshotKind(makeV16CardText("scheduled_create",{ready:true})),"scheduled_create");
+ assert.equal(v16SnapshotKind(makeV16CardText("scheduled_list",{ready:true})),"scheduled_list");
+ assert.equal(v16SnapshotKind(makeV16CardText("scheduled_pause",{ready:true})),"scheduled_pause");
+ const card=makeV16CardText("scheduled_create",{ready:true});
+ assert.match(card,/Scheduler not connected yet · nothing has been created/);
+ assert.match(card,/nothing will fire on a schedule/);
+ assert.doesNotMatch(card,/scheduled for|will run every|task created/i);
+});

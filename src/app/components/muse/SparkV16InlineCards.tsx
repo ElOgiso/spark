@@ -1,7 +1,7 @@
 import React from "react";
-import {BarChart3,TrendingUp,Wallet,Film,AlertTriangle,Sparkles} from "lucide-react";
+import {BarChart3,TrendingUp,Wallet,Film,AlertTriangle,Sparkles,Clock} from "lucide-react";
 import type {AnalyticsInsight,ViralSpark} from "../../domain/types";
-export type V16CardKind="trend"|"analytics"|"credits"|"plans"|"refill"|"first_clip";
+export type V16CardKind="trend"|"analytics"|"credits"|"plans"|"refill"|"first_clip"|"scheduled_create"|"scheduled_list"|"scheduled_pause";
 /**
  * Approved v16 plan structure. Connected-account limits are the approved
  * limits (any platform mix); prices and monthly credits are the prototype's
@@ -20,7 +20,7 @@ export const V16_PLANS=[
 export const V16_REFILL_PACKS=[[100,8.5],[500,39],[1500,105],[5000,325]] as const;
 /** Demo estimate only: credits for one 15-30s clip. */
 export const V16_CLIP_CREDIT_ESTIMATE=15;
-const headers:Record<V16CardKind,string>={trend:"Trending, and right for Spark",analytics:"Your analytics",credits:"Your credits",plans:"Plans and access",refill:"Credit refill",first_clip:"Your first clip"};
+const headers:Record<V16CardKind,string>={trend:"Trending, and right for Spark",analytics:"Your analytics",credits:"Your credits",plans:"Plans and access",refill:"Credit refill",first_clip:"Your first clip",scheduled_create:"Schedule a task",scheduled_list:"Your scheduled tasks",scheduled_pause:"Pause or cancel a schedule"};
 const clean=(v:unknown,max=280)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,max):"";
 const money=(n:number)=>"$"+(Number.isInteger(n)?String(n):n.toFixed(2));
 const clipsFor=(credits:number)=>Math.floor(credits/V16_CLIP_CREDIT_ESTIMATE);
@@ -47,6 +47,21 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
   if(/^(?:i (?:want|need) to )?cancel (?:my )?(?:subscription|plan|membership)(?: now| please)?$/.test(p))return "plans";
   if(/^(?:checkout|check out|pay|subscribe)(?: now| please)?$/.test(p))return "plans";
   if(/^(?:how much (?:is|does) (?:the )?(?:pro|premium|super|ultra)(?: plan)?(?: cost)?|what(?:'s| is) (?:the )?(?:price|cost) of (?:the )?(?:pro|premium|super|ultra)(?: plan)?)$/.test(p))return "plans";
+ }
+ // Scheduled-task asks open the honest scheduled card: Spark has no
+ // scheduler backend yet (no scheduled-tasks table or worker), so nothing
+ // can be created, listed from a scheduler, paused or cancelled here and
+ // nothing will fire. Before this, a create ask fell through to a bare
+ // "Want me to proceed?" and list/pause were improvised by the LLM.
+ // Conservative: explicit schedule/reminder wording, never negations,
+ // publishing a post (the publishing gate runs earlier), or story/film.
+ if(!/^(?:don'?t|do not|never|no)\b/.test(p)&&!/\b(?:film|movie|story|script|character)\b/.test(p)){
+  if(/^(?:show|list|view|see)(?: me)? (?:my |the |all )?(?:scheduled tasks?|schedules?|reminders?)(?: please)?$/.test(p))return "scheduled_list";
+  if(/^(?:what(?:'s| is) scheduled|any scheduled tasks?|do i have (?:any )?scheduled tasks?)$/.test(p))return "scheduled_list";
+  if(/^(?:pause|cancel|delete|remove|stop|resume|restart)(?: my| the| all)? (?:scheduled tasks?|schedules?|reminders?)(?: please)?$/.test(p))return "scheduled_pause";
+  if(/^(?:schedule|set up|create|add)(?: me)? (?:a |an |the )?(?:recurring |daily |weekly |scheduled )?(?:task|reminder|schedule)\b/.test(p))return "scheduled_create";
+  if(/^remind me\b/.test(p))return "scheduled_create";
+  if(/^(?:every (?:morning|day|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly)\b.*\b(?:check|report|send|remind|post|publish|research|scan)\b/.test(p))return "scheduled_create";
  }
  if(/^(?:show(?: me)? (?:my |the )?(?:first|free) clip|free clip|my first clip)$/.test(p))return "first_clip";
 }
@@ -96,6 +111,16 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   ...V16_REFILL_PACKS.map(([credits,price])=>"+"+credits.toLocaleString()+" credits · "+money(price)+" demo estimate · about "+clipsFor(credits)+" clips demo estimate"),
   "Your existing credits remain available under the current production safeguards, and your plan's connected-account limit still applies. Plan period and credit expiry are not connected, so a refill cannot be shown to extend them. "+CHECKOUT_UNAVAILABLE,
  ].join("\n");
+ if(kind==="scheduled_create"||kind==="scheduled_list"||kind==="scheduled_pause"){
+  const action=kind==="scheduled_create"?"created":kind==="scheduled_list"?"listed from a scheduler":"paused, cancelled or resumed";
+  return [
+   lead,
+   "Scheduler not connected yet · nothing has been "+action,
+   "Spark cannot run recurring tasks yet: there is no scheduler backend behind this card, so no task was "+action+", nothing will fire on a schedule, and no scheduled results will arrive in this chat.",
+   "When the scheduler is connected, this card is where you will confirm the task and its timing, see every schedule, pause or cancel it, and get each run's receipt here — with any credit cost shown before a run spends.",
+   "For now, ask Super Spark in chat whenever you want the work done, and it runs straight away.",
+  ].join("\n");
+ }
  return [
   lead,
   data.firstClip?"Saved cut: "+clean(data.firstClip):"No playable first clip verified yet.",
@@ -106,12 +131,13 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
 export function v16SnapshotKind(text:string):V16CardKind|undefined{return (Object.keys(headers) as V16CardKind[]).find(k=>text.startsWith(headers[k]+"\n"));}
 export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardKind;text:string;onPrompt:(q:string)=>void;onGallery:()=>void}){
  const [title,subtitle,...rows]=text.split("\n");
- const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:Wallet;
- const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":"Demo estimates · checkout unavailable";
+ const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:Wallet;
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Scheduler not connected yet":"Demo estimates · checkout unavailable";
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
   kind==="plans"||kind==="refill"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Demo estimate · not final pricing</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Checkout unavailable — no payment will be taken and no receipt issued.</div><button className="v16-primary-card" disabled>{kind==="plans"?"Choose plan · checkout unavailable":"Refill · checkout unavailable"}</button>{kind==="refill"&&<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>Or view plans</button></div>}</>:
+  kind.startsWith("scheduled")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Scheduler unavailable — nothing was scheduled and nothing will fire.</div><button className="v16-primary-card" disabled>{kind==="scheduled_create"?"Create schedule · scheduler unavailable":kind==="scheduled_list"?"Scheduled tasks · scheduler unavailable":"Pause or cancel · scheduler unavailable"}</button></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
   <><small>{subtitle}</small>{rows.map((r,i)=>{const [heading,...parts]=r.split(" · ");return <article className="v16-insight-row" key={i}><b>{heading}</b>{parts.length>0&&<p>{parts.join(" · ")}</p>}</article>})}{kind==="trend"&&<button className="v16-primary-card" onClick={()=>onPrompt("Help me develop an original idea from my saved research")}>Discuss ideas</button>}</>}
  </section>;
