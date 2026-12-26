@@ -138,7 +138,7 @@ test("production list and review queue show real records, never invented status"
  assert.match(list,/Viewing this card approves, rejects and changes nothing/);
  const review=makeV16CardText("production_review",data);
  assert.equal(v16SnapshotKind(review),"production_review");
- assert.match(review,/1 item awaiting review · real workspace records/);
+ assert.match(review,/1 item awaiting review · nothing is decided by viewing/);
  assert.match(review,/Hooks film · Pending Review/);
  assert.doesNotMatch(review,/approved|published/i);
  const empty=makeV16CardText("production_review",{ready:true,productions:[],pendingReviews:[]});

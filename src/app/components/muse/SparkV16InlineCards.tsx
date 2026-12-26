@@ -161,9 +161,9 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   const more=kind==="production_review"&&pending.length>5?"\nAnd "+(pending.length-5)+" more awaiting review.":kind==="production_list"&&prods.length>5?"\nAnd "+(prods.length-5)+" earlier production"+(prods.length-5===1?"":"s")+" in Spark Studio.":"";
   return [
    lead,
-   kind==="production_review"?pendingNote+" · real workspace records":prods.length+" production"+(prods.length===1?"":"s")+" in this workspace · "+pendingNote,
+   kind==="production_review"?pendingNote+" · nothing is decided by viewing":prods.length+" production"+(prods.length===1?"":"s")+" in this workspace · "+pendingNote,
    ...rows,
-  ].join("\n")+more+"\nViewing this card approves, rejects and changes nothing. Ask \u201cShow me the latest cut\u201d to watch the saved cut and its real status; approve or request changes happens on that exact cut's card, where the verified master is shown.";
+  ].join("\n")+more+"\nViewing this card approves, rejects and changes nothing. Ask \u201cShow me the latest cut\u201d to watch the saved cut and its real status; approving or requesting changes happens on that exact cut's card, where the verified master is shown.";
  }
  if(kind.startsWith("settings_")){
   const copy:Record<string,[string,string,string]> = {
