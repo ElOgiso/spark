@@ -1,46 +1,84 @@
 import React, { useRef, useState } from "react";
-import { Image as ImageIcon, Check, X, RotateCcw } from "lucide-react";
+import { Image as ImageIcon, Video as VideoIcon, Check, X, RotateCcw } from "lucide-react";
 import {
   generationReceipt, GENERATION_CANCELLED_RECEIPT,
   type GenerationCardPayload,
 } from "../../services/chat/generationChat";
 
 /**
- * Inline image generation cost gate. Shows the exact credit quote from the
- * metered pipeline before anything is reserved; Confirm runs that same
- * pipeline (reserve -> provider -> settle, release on failure) with real
- * stage progress, then the viewable result and a receipt. Cancel at the
- * gate spends nothing. Done collapses to the receipt line via onCollapse.
+ * Inline generation cost gate (image, and still-first video). Shows the
+ * exact credit quote from the metered pipeline before anything is
+ * reserved; Confirm runs that same pipeline (reserve -> provider ->
+ * settle, release on failure) with real stage progress, then the
+ * viewable/playable result and a receipt. Video quotes its first-frame
+ * still and the motion step separately and as one total; a retry after
+ * the still exists reuses that still instead of charging for it again.
+ * Cancel at the gate spends nothing. Done collapses to the receipt line
+ * via onCollapse.
  */
 export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
   payload: GenerationCardPayload;
   userId?: string | null;
   onCollapse: (receipt: string) => void;
 }) {
-  const [stage, setStage] = useState<"gate" | "reserved" | "generating" | "done" | "failed">("gate");
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const isVideo = payload.kind === "video";
+  const [stage, setStage] = useState<
+    "gate" | "still" | "reserved" | "generating" | "done" | "failed"
+  >("gate");
+  const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
+  const stillUrl = useRef<string | null>(null);
   const insufficient = payload.balance !== null && payload.balance < payload.credits;
 
   const run = async () => {
     if (running.current) return;
     running.current = true;
     setError(null);
-    setStage("reserved");
     try {
-      const { submitMeteredStoryboardImage } = await import(
-        "../../services/production/studioImageSubmit");
-      const url = await submitMeteredStoryboardImage({
+      if (!isVideo) {
+        setStage("reserved");
+        const { submitMeteredStoryboardImage } = await import(
+          "../../services/production/studioImageSubmit");
+        const url = await submitMeteredStoryboardImage({
+          prompt: payload.prompt,
+          userId,
+          tag: "chat_image",
+          onStage: (s) => setStage(s),
+        });
+        setResultUrl(url);
+        setStage("done");
+        return;
+      }
+      if (!stillUrl.current) {
+        setStage("still");
+        const { submitMeteredStoryboardImage } = await import(
+          "../../services/production/studioImageSubmit");
+        stillUrl.current = await submitMeteredStoryboardImage({
+          prompt: payload.prompt,
+          userId,
+          tag: "chat_video_still",
+          aspectRatio: "9:16",
+          onStage: () => setStage("still"),
+        });
+      }
+      setStage("reserved");
+      const { submitMeteredVideo } = await import(
+        "../../services/production/studioVideoSubmit");
+      const url = await submitMeteredVideo({
         prompt: payload.prompt,
+        firstFrameUrl: stillUrl.current,
         userId,
-        tag: "chat_image",
+        tag: "chat_video",
+        durationSec: payload.durationSec,
+        providerId: payload.providerId,
+        modelId: payload.modelId,
         onStage: (s) => setStage(s),
       });
-      setImageUrl(url);
+      setResultUrl(url);
       setStage("done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Image generation failed.");
+      setError(err instanceof Error ? err.message : `${isVideo ? "Video" : "Image"} generation failed.`);
       setStage("failed");
     } finally {
       running.current = false;
@@ -48,11 +86,14 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
   };
 
   return (
-    <section className="v16-inline-insight spark-generation-card" aria-label="Generate image">
+    <section className="v16-inline-insight spark-generation-card"
+      aria-label={isVideo ? "Generate video" : "Generate image"}>
       <header>
-        <span className="v16-inline-icon"><ImageIcon size={18} /></span>
+        <span className="v16-inline-icon">
+          {isVideo ? <VideoIcon size={18} /> : <ImageIcon size={18} />}
+        </span>
         <div>
-          <b>Generate image</b>
+          <b>{isVideo ? "Generate video" : "Generate image"}</b>
           <small>{payload.prompt}</small>
         </div>
       </header>
@@ -61,7 +102,9 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
         <div className="spark-settings-confirm" role="alert">
           <p>
             This will cost {payload.credits} credit{payload.credits === 1 ? "" : "s"}
-            {" "}({payload.providerId} · {payload.modelId})
+            {isVideo && payload.stillCredits !== undefined && payload.videoCredits !== undefined
+              ? ` in total: ${payload.stillCredits} for the first-frame still (${payload.stillProviderId} · ${payload.stillModelId}) and ${payload.videoCredits} for ${payload.durationSec ?? 5} seconds of motion (${payload.providerId} · ${payload.modelId})`
+              : ` (${payload.providerId} · ${payload.modelId})`}
             {payload.balance !== null
               ? ` — you have ${payload.balance.toLocaleString()} credits.`
               : "."}
@@ -82,22 +125,29 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
         </div>
       )}
 
-      {(stage === "reserved" || stage === "generating") && (
+      {(stage === "still" || stage === "reserved" || stage === "generating") && (
         <p role="status">
-          {stage === "reserved"
-            ? `Reserving ${payload.credits} credits…`
-            : `Generating your image (${payload.providerId} · ${payload.modelId})…`}
+          {stage === "still"
+            ? `Generating the first-frame still (${payload.stillProviderId} · ${payload.stillModelId})…`
+            : stage === "reserved"
+              ? `Reserving ${isVideo ? payload.videoCredits ?? payload.credits : payload.credits} credits…`
+              : `Generating your ${isVideo ? "video" : "image"} (${payload.providerId} · ${payload.modelId})…`}
         </p>
       )}
 
-      {stage === "done" && imageUrl && (
+      {stage === "done" && resultUrl && (
         <div>
-          <img src={imageUrl} alt={payload.prompt}
-            style={{ width: "100%", borderRadius: 12, display: "block" }} />
+          {isVideo ? (
+            <video src={resultUrl} controls playsInline
+              style={{ width: "100%", borderRadius: 12, display: "block" }} />
+          ) : (
+            <img src={resultUrl} alt={payload.prompt}
+              style={{ width: "100%", borderRadius: 12, display: "block" }} />
+          )}
           <p>{generationReceipt(payload, "")}</p>
           <div className="v16-inline-actions">
             <button className="v16-primary-card"
-              onClick={() => onCollapse(generationReceipt(payload, imageUrl))}>
+              onClick={() => onCollapse(generationReceipt(payload, resultUrl))}>
               <Check size={14} /> Done
             </button>
           </div>
@@ -106,10 +156,17 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
 
       {stage === "failed" && (
         <div role="alert">
-          <p>That did not finish: {error} Any reserved credits were released.</p>
+          <p>
+            That did not finish: {error}{" "}
+            {isVideo && stillUrl.current
+              ? `The first-frame still was generated (${payload.stillCredits} credits); any reserved video credits were released, and Retry reuses that still.`
+              : "Any reserved credits were released."}
+          </p>
           <div className="v16-inline-actions">
             <button className="v16-primary-card" onClick={() => void run()}>
-              <RotateCcw size={14} /> Retry — {payload.credits} credits
+              <RotateCcw size={14} /> Retry — {isVideo && stillUrl.current
+                ? payload.videoCredits ?? payload.credits
+                : payload.credits} credits
             </button>
             <button onClick={() => onCollapse(GENERATION_CANCELLED_RECEIPT)}>
               <X size={14} /> Cancel

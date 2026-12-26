@@ -95,7 +95,7 @@ import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
-import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest } from "../services/chat/generationChat";
+import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
@@ -1326,25 +1326,43 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       finishTurn();
       return;
     }
-    // Inline generation cost gate (image first): an explicit image request
-    // with generation on used to fall through to the LLM with no exact
-    // price, confirmation, progress or receipt. Quote the same metered
-    // pipeline that will run (router + CostEngine + CreditService, nothing
+    // Inline generation cost gate: an explicit image or video request with
+    // generation on used to fall through to the LLM with no exact price,
+    // confirmation, progress or receipt. Quote the same metered pipeline
+    // that will run (router + CostEngine + CreditService, nothing
     // reserved) and open the gate card; Confirm runs it, Cancel spends
-    // nothing. Video/voice keep the existing path until their gates land.
-    if (mediaKind === "image" && sparkState.productionGenerationEnabled !== false) {
+    // nothing. Video is still-first in Spark, so its quote is the
+    // first-frame still plus the motion step, shown as one total with the
+    // breakdown. Voice keeps the existing path until its gate lands.
+    if ((mediaKind === "image" || mediaKind === "video") && sparkState.productionGenerationEnabled !== false) {
       try {
         const { quoteMeteredStoryboardImage } = await import("../services/production/studioImageSubmit");
-        const prompt = imagePromptFromRequest(commandText);
-        const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
-        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
-          kind: "image", prompt, credits: quote.credits,
-          providerId: quote.providerId, modelId: quote.modelId,
-          balance: auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null,
-        }) });
-        setReplyAnnouncement(`Generate image for ${quote.credits} credits? Confirm or cancel.`);
+        const balance = auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null;
+        if (mediaKind === "image") {
+          const prompt = imagePromptFromRequest(commandText);
+          const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
+          addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
+            kind: "image", prompt, credits: quote.credits,
+            providerId: quote.providerId, modelId: quote.modelId, balance,
+          }) });
+          setReplyAnnouncement(`Generate image for ${quote.credits} credits? Confirm or cancel.`);
+        } else {
+          const prompt = videoPromptFromRequest(commandText);
+          const still = quoteMeteredStoryboardImage({ prompt, tag: "chat_video_still", aspectRatio: "9:16" });
+          const { quoteMeteredVideo } = await import("../services/production/studioVideoSubmit");
+          const video = quoteMeteredVideo({ prompt, tag: "chat_video" });
+          const credits = still.credits + video.credits;
+          addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
+            kind: "video", prompt, credits,
+            providerId: video.providerId, modelId: video.modelId, balance,
+            stillCredits: still.credits, stillProviderId: still.providerId,
+            stillModelId: still.modelId, videoCredits: video.credits,
+            durationSec: video.durationSec,
+          }) });
+          setReplyAnnouncement(`Generate video for ${credits} credits? Confirm or cancel.`);
+        }
       } catch (err) {
-        const text = `I can't price that image right now: ${err instanceof Error ? err.message : "no compatible image provider."} Nothing was generated or charged.`;
+        const text = `I can't price that ${mediaKind} right now: ${err instanceof Error ? err.message : `no compatible ${mediaKind} provider.`} Nothing was generated or charged.`;
         addChatMessage({ sender: "spark", text, timestamp: new Date() });
         setReplyAnnouncement(text);
       }

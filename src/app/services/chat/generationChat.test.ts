@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest,
-  generationReceipt, GENERATION_CANCELLED_RECEIPT,
+  videoPromptFromRequest, generationReceipt, GENERATION_CANCELLED_RECEIPT,
 } from "./generationChat";
 
 const payload = {
@@ -16,7 +16,7 @@ describe("generation card codec", () => {
   test("rejects plain text and malformed payloads", () => {
     expect(decodeGenerationCard("hello")).toBeNull();
     expect(decodeGenerationCard("[Spark generation card]\nnot json")).toBeNull();
-    expect(decodeGenerationCard('[Spark generation card]\n{"kind":"video"}')).toBeNull();
+    expect(decodeGenerationCard('[Spark generation card]\n{"kind":"audio"}')).toBeNull();
   });
 });
 
@@ -30,6 +30,30 @@ describe("imagePromptFromRequest", () => {
   });
   test("falls back to the full request when stripping leaves too little", () => {
     expect(imagePromptFromRequest("Make an image")).toBe("Make an image");
+  });
+});
+
+const videoPayload = {
+  kind: "video" as const, prompt: "a Lagos market at sunrise",
+  credits: 39, providerId: "kling", modelId: "kling-v2-6", balance: 50,
+  stillCredits: 4, stillProviderId: "openai", stillModelId: "dall-e-3",
+  videoCredits: 35, durationSec: 5,
+};
+
+describe("video generation card", () => {
+  test("round-trips a video payload with still + motion breakdown", () => {
+    expect(decodeGenerationCard(encodeGenerationCard(videoPayload))).toEqual(videoPayload);
+    expect(videoPayload.stillCredits + videoPayload.videoCredits).toBe(videoPayload.credits);
+  });
+  test("videoPromptFromRequest strips verb and video noun", () => {
+    expect(videoPromptFromRequest("Generate a video of a Lagos market at sunrise"))
+      .toBe("a Lagos market at sunrise");
+    expect(videoPromptFromRequest("Make a 5 second clip showing a river")).toBe("a river");
+    expect(videoPromptFromRequest("Make a video")).toBe("Make a video");
+  });
+  test("video receipt names exact total credits, provider, model and result", () => {
+    expect(generationReceipt(videoPayload, "https://example.com/v.mp4"))
+      .toBe("Done — video generated for 39 credits (kling · kling-v2-6). https://example.com/v.mp4");
   });
 });
 
