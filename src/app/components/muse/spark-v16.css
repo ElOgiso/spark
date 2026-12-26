@@ -212,7 +212,7 @@ body{overscroll-behavior:none}
 .spark-v16-chat .spark-muse-native-image{border:0!important;border-radius:20px;max-height:none!important;aspect-ratio:auto;background:#201631}
 .spark-v16-chat .spark-muse-native-image img{width:100%;height:auto;object-fit:contain;display:block}
 @media(max-width:860px){.spark-v16-chat .spark-muse-native-image{border-radius:24px}.spark-v16-chat .spark-muse-inline-card audio{width:100%}}
-.vision-overlay{position:absolute;inset:0 0 calc(56px + env(safe-area-inset-bottom,0px));z-index:20;overflow-y:auto;background:radial-gradient(120% 60% at 80% 0%,#2a1545,#0d0918 60%);padding:calc(14px + env(safe-area-inset-top)) 18px 32px;color:#f4f0ff}
+.vision-overlay{position:absolute;inset:0 0 calc(56px + max(8px,env(safe-area-inset-bottom,0px)));z-index:20;overflow-y:auto;background:radial-gradient(120% 60% at 80% 0%,#2a1545,#0d0918 60%);padding:calc(14px + env(safe-area-inset-top)) 18px 32px;color:#f4f0ff}
 .vision-top{display:flex;align-items:center;gap:14px;font-size:19px}.vision-top b{flex:1}.vision-disc{width:44px;height:44px;border-radius:50%;background:#1d1730;border:1px solid #ffffff14;display:grid;place-items:center;color:#cfc6e8;font-size:18px}
 .vision-h1{font-size:30px;font-weight:750;margin:26px 0 6px;letter-spacing:-.02em}.vision-sub{color:#a99fc4;font-size:15px;margin:0 0 8px}
 .vision-section{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px;color:#8d82ad;font-size:12px;font-weight:700;letter-spacing:.14em}.vision-section button{color:#c9b8f5;font-size:13px;letter-spacing:0}
@@ -271,3 +271,20 @@ body{overscroll-behavior:none}
 .spark-inline-preview figcaption{font-size:11px;color:#aaa0c5;overflow-wrap:anywhere}
 .spark-inline-preview-link{display:flex;align-items:center;gap:8px;color:#ded8ee;font-size:12.5px;text-decoration:none;overflow-wrap:anywhere}
 .spark-inline-preview-link span{flex:1}
+
+/* Footer placement (Sparkly 2026-12-26, real phone: icons went up):
+   copy the OLD theme BottomNavigation placement exactly — nav fixed to
+   bottom:0, padding-bottom max(8px, safe-area), 8px top row padding —
+   instead of sitting in flow at the bottom of a shell whose measured
+   innerHeight stops short of the screen bottom and lifts the icons.
+   v16 look (transparent blur, icon-only, single selected pill) kept.
+   Shell/workspace reserve the nav height so composer and page content
+   are never covered; keyboard-open hides the nav and drops the reserve. */
+@media(max-width:860px){
+ .spark-v16-chat .spark-muse-shell{box-sizing:border-box;padding-bottom:calc(56px + max(8px,var(--sab)))}
+ .spark-v16-chat .spark-muse-shell[data-keyboard-open=true]{padding-bottom:0}
+ .spark-v16-chat .spark-muse-nav{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px max(18px,var(--sar)) max(8px,var(--sab)) max(18px,var(--sal))!important}
+ .spark-v16-chat .spark-muse-shell[data-device-os=android] .spark-muse-nav{padding-bottom:max(8px,var(--sab))!important}
+ .spark-v16-workspace{box-sizing:border-box;padding-bottom:calc(56px + max(8px,env(safe-area-inset-bottom)))}
+ .spark-v16-workspace .spark-v16-nav{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:8px max(18px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+}
