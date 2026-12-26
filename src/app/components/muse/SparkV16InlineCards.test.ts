@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
+import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection,parseScheduledCreate,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
 test("approved cards read snapshots, never imply model generation or payment",()=>{
  assert.equal(v16ReadOnlyIntent("Show my actual analytics"),"analytics");
  assert.equal(v16ReadOnlyIntent("What is trending for my project?"),"trend");
@@ -96,9 +96,24 @@ test("scheduled-task asks open the honest card, never a fake schedule",()=>{
  assert.equal(v16SnapshotKind(makeV16CardText("scheduled_list",{ready:true})),"scheduled_list");
  assert.equal(v16SnapshotKind(makeV16CardText("scheduled_pause",{ready:true})),"scheduled_pause");
  const card=makeV16CardText("scheduled_create",{ready:true});
- assert.match(card,/Scheduler not connected yet · nothing has been created/);
- assert.match(card,/nothing will fire on a schedule/);
- assert.doesNotMatch(card,/scheduled for|will run every|task created/i);
+ assert.match(card,/Nothing scheduled yet/);
+ assert.match(card,/firing worker is not connected yet/);
+ assert.doesNotMatch(card,/will run every|task created/i);
+ // Real backend rows list with status; worker honesty stays.
+ const row={id:"t1",prompt:"Check trends",kind:"daily",time_of_day:"09:00",weekday:null,timezone:"Africa/Lagos",status:"active",next_run_at:"2026-12-27T08:00:00.000Z"};
+ const list=makeV16CardText("scheduled_list",{ready:true,scheduledTasks:[row]});
+ assert.match(list,/1 saved schedule · 1 active/);
+ assert.match(list,/Check trends · Daily 09:00 Africa\/Lagos · Active/);
+ assert.match(list,/will not run or deliver results/);
+ assert.match(makeV16CardText("scheduled_list",{ready:true,scheduledTasks:[]}),/No schedules saved yet/);
+ const saved=makeV16CardText("scheduled_create",{ready:true,scheduledCreated:row});
+ assert.match(saved,/Saved · Check trends/);
+ // Parser: explicit time required, never invented.
+ assert.deepEqual(parseScheduledCreate("Schedule a task to check trends every morning at 9"),{prompt:"Check trends",kind:"daily",timeOfDay:"09:00",weekday:null});
+ assert.deepEqual(parseScheduledCreate("Schedule a task to review analytics every Monday at 8pm"),{prompt:"Review analytics",kind:"weekly",timeOfDay:"20:00",weekday:1});
+ assert.deepEqual(parseScheduledCreate("Remind me to review analytics tomorrow at 10"),{prompt:"Review analytics",kind:"once",timeOfDay:"10:00",weekday:null});
+ assert.match((parseScheduledCreate("Schedule a task to check trends") as {error:string}).error,/What time/);
+ assert.match((parseScheduledCreate("Schedule a task every day at 9am") as {error:string}).error,/what the scheduled task should do/);
 });
 
 test("settings keys with no backend open the honest card, never a fake toggle",()=>{

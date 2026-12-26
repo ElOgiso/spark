@@ -48,10 +48,10 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
   if(/^(?:checkout|check out|pay|subscribe)(?: now| please)?$/.test(p))return "plans";
   if(/^(?:how much (?:is|does) (?:the )?(?:pro|premium|super|ultra)(?: plan)?(?: cost)?|what(?:'s| is) (?:the )?(?:price|cost) of (?:the )?(?:pro|premium|super|ultra)(?: plan)?)$/.test(p))return "plans";
  }
- // Scheduled-task asks open the honest scheduled card: Spark has no
- // scheduler backend yet (no scheduled-tasks table or worker), so nothing
- // can be created, listed from a scheduler, paused or cancelled here and
- // nothing will fire. Before this, a create ask fell through to a bare
+ // Scheduled-task asks open the scheduled card wired to the real
+ // scheduled_tasks backend (create/list/pause/cancel); the firing worker
+ // is not connected yet and the card says so. Before this, a create ask
+ // fell through to a bare
  // "Want me to proceed?" and list/pause were improvised by the LLM.
  // Conservative: explicit schedule/reminder wording, never negations,
  // publishing a post (the publishing gate runs earlier), or story/film.
@@ -104,7 +104,56 @@ export function checkoutSelection(prompt:string):string|undefined{
  if(/\b(?:upgrade|downgrade)\b/.test(p))return p.includes("downgrade")?"a lower plan":"a higher plan";
  return undefined;
 }
-export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string;selection?:string;productions?:{title?:string;status?:string}[];pendingReviews?:{title?:string}[]}):string {
+
+export interface ScheduledTaskRow{id:string;prompt:string;kind:string;time_of_day:string;weekday:number|null;timezone:string;status:string;next_run_at:string}
+const WEEKDAYS=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+export function scheduledTaskLine(t:ScheduledTaskRow):string{
+ const when=t.kind==="weekly"&&t.weekday!=null?"Weekly "+WEEKDAYS[t.weekday][0].toUpperCase()+WEEKDAYS[t.weekday].slice(1):t.kind==="daily"?"Daily":"Once";
+ const next=t.next_run_at?new Date(t.next_run_at):null;
+ const nextText=next&&!Number.isNaN(next.getTime())?" · next "+next.toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:t.timezone||undefined}):"";
+ return clean(t.prompt,120)+" · "+when+" "+clean(t.time_of_day,5)+" "+clean(t.timezone,40)+" · "+(t.status==="active"?"Active":t.status==="paused"?"Paused":clean(t.status,20))+nextText;
+}
+/**
+ * Parse a create ask into the scheduled_tasks service input. Requires an
+ * explicit time (or morning/noon/evening, stated in the receipt) so Spark
+ * never invents a schedule: "Schedule a task to check trends every
+ * morning at 9", "every Monday at 8pm review analytics", "remind me to
+ * review analytics tomorrow at 10". Returns an error string to show in
+ * the card when the ask is missing the task or the time.
+ */
+export function parseScheduledCreate(prompt:string):{prompt:string;kind:"once"|"daily"|"weekly";timeOfDay:string;weekday:number|null}|{error:string}{
+ const raw=prompt.trim().replace(/[?!\.]+$/,"");
+ const lower=raw.toLowerCase();
+ let kind:"once"|"daily"|"weekly"="once"; let weekday:number|null=null;
+ const dayMatch=lower.match(/\b(?:every|each|on)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/)||lower.match(/\bweekly\s+on\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+ if(dayMatch){kind="weekly";weekday=WEEKDAYS.indexOf(dayMatch[1]);}
+ else if(/\b(?:every\s+(?:day|morning|evening|night)|daily|each\s+day)\b/.test(lower))kind="daily";
+ else if(/\bweekly\b/.test(lower))return{error:"Which day each week? Say it like: schedule a task to check trends every Monday at 9am."};
+ let timeOfDay="";
+ const timeMatch=lower.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/)||lower.match(/\b(\d{1,2}):(\d{2})\s*(am|pm)?\b/)||lower.match(/\b(\d{1,2})\s*(am|pm)\b/);
+ if(timeMatch){
+  let hh=Number(timeMatch[1]); const mm=timeMatch[2]&&/^\d{2}$/.test(timeMatch[2])?Number(timeMatch[2]):0;
+  const meridiem=timeMatch[3]||(timeMatch[2]==="am"||timeMatch[2]==="pm"?timeMatch[2]:undefined);
+  if(meridiem==="pm"&&hh<12)hh+=12; if(meridiem==="am"&&hh===12)hh=0;
+  if(hh>23||mm>59)return{error:"That time does not look right. Give a time like 9am or 17:30."};
+  timeOfDay=String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");
+ } else if(/\bmorning\b/.test(lower))timeOfDay="09:00";
+ else if(/\bnoon\b/.test(lower))timeOfDay="12:00";
+ else if(/\bevening\b/.test(lower))timeOfDay="18:00";
+ if(!timeOfDay)return{error:"What time should it run? Say it like: schedule a task to check trends every day at 9am. Nothing was scheduled yet."};
+ let task=raw
+  .replace(/^(?:please\s+)?(?:schedule|set up|create|add)(?:\s+me)?\s+(?:a\s+|an\s+|the\s+)?(?:recurring\s+|daily\s+|weekly\s+|scheduled\s+)?(?:task|reminder|schedule)\s*(?:to\s+|:)?\s*/i,"")
+  .replace(/^remind me\s+(?:to\s+)?/i,"")
+  .replace(/\b(?:every|each)\s+(?:day|morning|evening|night|sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/gi,"")
+  .replace(/\bweekly\s+on\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi,"")
+  .replace(/\b(?:daily|weekly|tomorrow|today)\b/gi,"")
+  .replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi,"")
+  .replace(/\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,"")
+  .replace(/\s+/g," ").replace(/^[\s,;:.-]+|[\s,;:.-]+$/g,"").trim();
+ if(task.length<3)return{error:"Tell me what the scheduled task should do, like: schedule a task to check trends every day at 9am. Nothing was scheduled yet."};
+ return{prompt:task[0].toUpperCase()+task.slice(1),kind,timeOfDay,weekday};
+}
+export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string;selection?:string;productions?:{title?:string;status?:string}[];pendingReviews?:{title?:string}[];scheduledTasks?:ScheduledTaskRow[];scheduledCreated?:ScheduledTaskRow|null;scheduledError?:string}):string {
  const lead=headers[kind];
  if(!data.ready)return lead+"\nWorkspace information is not verified. Please reopen the workspace.";
  if(kind==="trend"){
@@ -141,16 +190,21 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   "Your existing credits remain available under the current production safeguards, and your plan's connected-account limit still applies. Plan period and credit expiry are not connected, so a refill cannot be shown to extend them. "+CHECKOUT_UNAVAILABLE,
  ].join("\n");
  if(kind==="scheduled_create"||kind==="scheduled_list"||kind==="scheduled_pause"){
-  const action=kind==="scheduled_create"?"created":kind==="scheduled_list"?"listed from a scheduler":"paused, cancelled or resumed";
+  const tasks=(data.scheduledTasks||[]).filter(t=>t&&clean(t.prompt));
+  const workerNote="Saved schedules are real and kept on your account. The firing worker is not connected yet, so a due task will not run or deliver results in this chat until that lands \u2014 nothing here claims a run happened.";
+  if(kind==="scheduled_create"){
+   if(data.scheduledCreated)return [lead,"Saved \u00b7 "+scheduledTaskLine(data.scheduledCreated),workerNote,"Ask \u201cShow my scheduled tasks\u201d to pause or cancel it."].join("\n");
+   return [lead,"Nothing scheduled yet",data.scheduledError||"Tell me the task and its time, like: schedule a task to check trends every day at 9am.",workerNote].join("\n");
+  }
+  const active=tasks.filter(t=>t.status==="active").length;
   return [
    lead,
-   "Scheduler not connected yet · nothing has been "+action,
-   "Spark cannot run recurring tasks yet: there is no scheduler backend behind this card, so no task was "+action+", nothing will fire on a schedule, and no scheduled results will arrive in this chat.",
-   "When the scheduler is connected, this card is where you will confirm the task and its timing, see every schedule, pause or cancel it, and get each run's receipt here — with any credit cost shown before a run spends.",
-   "For now, ask Super Spark in chat whenever you want the work done, and it runs straight away.",
+   tasks.length?tasks.length+" saved schedule"+(tasks.length===1?"":"s")+" \u00b7 "+active+" active":"No schedules saved yet",
+   ...(tasks.length?tasks.slice(0,6).map(scheduledTaskLine):["Say: schedule a task to check trends every day at 9am."]),
+   ...(tasks.length>6?["And "+(tasks.length-6)+" more."]:[]),
+   workerNote,
   ].join("\n");
  }
-
  if(kind==="production_list"||kind==="production_review"){
   const prods=(data.productions||[]).filter(x=>x&&clean(x.title));
   const pending=(data.pendingReviews||[]).filter(x=>x&&clean(x.title));
@@ -185,13 +239,32 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
 export function v16SnapshotKind(text:string):V16CardKind|undefined{return (Object.keys(headers) as V16CardKind[]).find(k=>text.startsWith(headers[k]+"\n"));}
 export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardKind;text:string;onPrompt:(q:string)=>void;onGallery:()=>void}){
  const [title,subtitle,...rows]=text.split("\n");
+ const [liveTasks,setLiveTasks]=React.useState<ScheduledTaskRow[]|null>(null);
+ const [schedReceipt,setSchedReceipt]=React.useState("");
+ const [schedBusy,setSchedBusy]=React.useState("");
+ React.useEffect(()=>{
+  if(!kind.startsWith("scheduled"))return;
+  let alive=true;
+  import("../../services/scheduledTasks").then(m=>m.listScheduledTasks()).then(list=>{if(alive)setLiveTasks(list as ScheduledTaskRow[]);}).catch(()=>{});
+  return ()=>{alive=false;};
+ },[kind]);
+ const schedAction=async(t:ScheduledTaskRow,status:"active"|"paused"|"cancelled")=>{
+  setSchedBusy(t.id);
+  try{
+   const m=await import("../../services/scheduledTasks");
+   const updated=await m.setScheduledTaskStatus(t.id,status);
+   if(updated){setLiveTasks(await m.listScheduledTasks() as ScheduledTaskRow[]);setSchedReceipt("Done \u2014 \u201c"+clean(t.prompt,80)+"\u201d is now "+(status==="active"?"active again":status)+".");}
+   else setSchedReceipt("That change could not be saved. Please retry.");
+  }catch{setSchedReceipt("That change could not be saved. Please retry.");}
+  setSchedBusy("");
+ };
  const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:kind.startsWith("production_")?Film:Wallet;
- const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Scheduler not connected yet":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · firing worker not connected yet":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
   kind==="plans"||kind==="refill"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Demo estimate · not final pricing</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Checkout unavailable — no payment will be taken and no receipt issued.</div><button className="v16-primary-card" disabled>{kind==="plans"?"Choose plan · checkout unavailable":"Refill · checkout unavailable"}</button>{kind==="refill"&&<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>Or view plans</button></div>}</>:
-  kind.startsWith("scheduled")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Scheduler unavailable — nothing was scheduled and nothing will fire.</div><button className="v16-primary-card" disabled>{kind==="scheduled_create"?"Create schedule · scheduler unavailable":kind==="scheduled_list"?"Scheduled tasks · scheduler unavailable":"Pause or cancel · scheduler unavailable"}</button></>:
+  kind.startsWith("scheduled")?<><p>{subtitle}</p>{liveTasks&&liveTasks.length?liveTasks.slice(0,6).map(t=><div key={t.id}><p>{scheduledTaskLine(t)}</p><div className="v16-inline-actions">{t.status==="active"?<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"paused")}>Pause</button>:<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"active")}>Resume</button>}<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"cancelled")}>Cancel schedule</button></div></div>):rows.map((r,i)=><p key={i}>{r}</p>)}{schedReceipt&&<p role="status">{schedReceipt}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Firing worker not connected yet — saved schedules will not run until it lands.</div><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>onPrompt("Show my scheduled tasks")}>Show my scheduled tasks</button></div></>:
   kind.startsWith("settings_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Not connected yet — nothing was changed and no receipt was issued.</div><button className="v16-primary-card" disabled>{kind==="settings_redeem"?"Redeem code · redemption unavailable":kind==="settings_invite"?"Send invite · invites unavailable":kind==="settings_captions"?"Captions · no global switch yet":"Enable push · notifications unavailable"}</button></>:
   kind.startsWith("production_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={()=>onPrompt("Show me the latest cut")}>Show latest cut</button><button onClick={onGallery}>Open Spark Studio</button></div></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
