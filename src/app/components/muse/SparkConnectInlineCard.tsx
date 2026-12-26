@@ -155,7 +155,7 @@ export function SparkConnectInlineCard({ payload, brandId, userId, onCollapse }:
       <header>
         <span className="v16-inline-icon"><Link2 size={18} /></span>
         <div>
-          <b>{payload.action === "disconnect" ? "Disconnect" : "Connect"} {label}</b>
+          <b>{`${payload.action === "disconnect" ? "Disconnect" : "Connect"} ${label}`}</b>
           <small>{payload.ask}</small>
         </div>
       </header>
@@ -179,7 +179,7 @@ export function SparkConnectInlineCard({ payload, brandId, userId, onCollapse }:
 
       {stage === "gate" && payload.action === "connect" && platform && !isConnectable(platform) && (
         <div className="spark-settings-confirm" role="alert">
-          <p>{label} connection is not available in Spark yet, so there is nothing to authorise. YouTube and X can be connected now.</p>
+          <p>{`${label} connection is not available in Spark yet, so there is nothing to authorise. YouTube and X can be connected now.`}</p>
           <div className="v16-inline-actions">
             <button className="v16-primary-card"
               onClick={() => onCollapse(connectUnavailableReceipt(platform))}>
@@ -224,7 +224,7 @@ export function SparkConnectInlineCard({ payload, brandId, userId, onCollapse }:
 
       {stage === "gate" && payload.action === "disconnect" && !existing && (
         <div className="spark-settings-confirm" role="alert">
-          <p>No {label} account is connected in this workspace, so there is nothing to disconnect. Nothing changed.</p>
+          <p>{`No ${label} account is connected in this workspace, so there is nothing to disconnect. Nothing changed.`}</p>
           <div className="v16-inline-actions">
             <button className="v16-primary-card"
               onClick={() => onCollapse(notConnectedReceipt(platform))}>
@@ -272,7 +272,7 @@ export function SparkConnectInlineCard({ payload, brandId, userId, onCollapse }:
       )}
 
       {stage === "disconnecting" && (
-        <p role="status">Disconnecting {label}…</p>
+        <p role="status">{`Disconnecting ${label}…`}</p>
       )}
 
       {stage === "failed" && (

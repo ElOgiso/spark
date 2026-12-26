@@ -95,7 +95,7 @@ import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
-import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest } from "../services/chat/generationChat";
+import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
@@ -1300,6 +1300,37 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       return;
     }
 
+    // Connect runs before settings: the settings router used to claim
+    // "Connect my YouTube" and open Settings > Channels instead of the
+    // inline card (signed-in QC 2026-12-26).
+    // Inline connect gate: "Connect my YouTube" used to fall through to
+    // the LLM, which could only talk about connecting. Open the connect
+    // card with the real stored accounts; Connect opens the platform's
+    // own secure OAuth authorisation in a new tab (same authority as the
+    // settings screens) and the card verifies the stored account before
+    // claiming connected. Disconnect confirms, runs the real disconnect
+    // and verifies removal. Nothing is faked.
+    const connectAsk = connectRequest(commandText);
+    if (connectAsk) {
+      try {
+        const { getStoredAccountTokens, normalizePlatformKey } = await import("../services/socialIntegrationService");
+        const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
+          .map((t: any) => ({ platform: normalizePlatformKey(String(t.platform || "")), handle: t.handle || "", displayName: t.displayName || "", status: String(t.status || "") }));
+        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeConnectCard({
+          kind: "connect", action: connectAsk.action, platform: connectAsk.platform,
+          ask: commandText, accounts,
+        }) });
+        setReplyAnnouncement(connectAsk.action === "disconnect"
+          ? "Disconnect card open in chat."
+          : "Connect account card open in chat.");
+      } catch (err) {
+        const text = `I can't check connected accounts right now: ${err instanceof Error ? err.message : "unknown error."} Nothing was connected or disconnected.`;
+        addChatMessage({ sender: "spark", text, timestamp: new Date() });
+        setReplyAnnouncement(text);
+      }
+      finishTurn();
+      return;
+    }
     // Inline settings control + internet research: explicit commands only.
     // Settings apply through the real context actions; gated changes ask
     // first; the inline card collapses to a receipt when done.
@@ -1326,43 +1357,25 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       finishTurn();
       return;
     }
-    // Inline generation cost gate: an explicit image or video request with
-    // generation on used to fall through to the LLM with no exact price,
-    // confirmation, progress or receipt. Quote the same metered pipeline
-    // that will run (router + CostEngine + CreditService, nothing
+    // Inline generation cost gate (image first): an explicit image request
+    // with generation on used to fall through to the LLM with no exact
+    // price, confirmation, progress or receipt. Quote the same metered
+    // pipeline that will run (router + CostEngine + CreditService, nothing
     // reserved) and open the gate card; Confirm runs it, Cancel spends
-    // nothing. Video is still-first in Spark, so its quote is the
-    // first-frame still plus the motion step, shown as one total with the
-    // breakdown. Voice keeps the existing path until its gate lands.
-    if ((mediaKind === "image" || mediaKind === "video") && sparkState.productionGenerationEnabled !== false) {
+    // nothing. Video/voice keep the existing path until their gates land.
+    if (mediaKind === "image" && sparkState.productionGenerationEnabled !== false) {
       try {
         const { quoteMeteredStoryboardImage } = await import("../services/production/studioImageSubmit");
-        const balance = auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null;
-        if (mediaKind === "image") {
-          const prompt = imagePromptFromRequest(commandText);
-          const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
-          addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
-            kind: "image", prompt, credits: quote.credits,
-            providerId: quote.providerId, modelId: quote.modelId, balance,
-          }) });
-          setReplyAnnouncement(`Generate image for ${quote.credits} credits? Confirm or cancel.`);
-        } else {
-          const prompt = videoPromptFromRequest(commandText);
-          const still = quoteMeteredStoryboardImage({ prompt, tag: "chat_video_still", aspectRatio: "9:16" });
-          const { quoteMeteredVideo } = await import("../services/production/studioVideoSubmit");
-          const video = quoteMeteredVideo({ prompt, tag: "chat_video" });
-          const credits = still.credits + video.credits;
-          addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
-            kind: "video", prompt, credits,
-            providerId: video.providerId, modelId: video.modelId, balance,
-            stillCredits: still.credits, stillProviderId: still.providerId,
-            stillModelId: still.modelId, videoCredits: video.credits,
-            durationSec: video.durationSec,
-          }) });
-          setReplyAnnouncement(`Generate video for ${credits} credits? Confirm or cancel.`);
-        }
+        const prompt = imagePromptFromRequest(commandText);
+        const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
+        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
+          kind: "image", prompt, credits: quote.credits,
+          providerId: quote.providerId, modelId: quote.modelId,
+          balance: auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null,
+        }) });
+        setReplyAnnouncement(`Generate image for ${quote.credits} credits? Confirm or cancel.`);
       } catch (err) {
-        const text = `I can't price that ${mediaKind} right now: ${err instanceof Error ? err.message : `no compatible ${mediaKind} provider.`} Nothing was generated or charged.`;
+        const text = `I can't price that image right now: ${err instanceof Error ? err.message : "no compatible image provider."} Nothing was generated or charged.`;
         addChatMessage({ sender: "spark", text, timestamp: new Date() });
         setReplyAnnouncement(text);
       }
@@ -1375,34 +1388,6 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // the publishing card with the real connected accounts and latest
     // production; Confirm runs the real publisher, Cancel uploads nothing,
     // and no connected account is stated plainly instead of faked.
-    // Inline connect gate: "Connect my YouTube" used to fall through to
-    // the LLM, which could only talk about connecting. Open the connect
-    // card with the real stored accounts; Connect opens the platform's
-    // own secure OAuth authorisation in a new tab (same authority as the
-    // settings screens) and the card verifies the stored account before
-    // claiming connected. Disconnect confirms, runs the real disconnect
-    // and verifies removal. Nothing is faked.
-    const connectAsk = connectRequest(commandText);
-    if (connectAsk) {
-      try {
-        const { getStoredAccountTokens, normalizePlatformKey } = await import("../services/socialIntegrationService");
-        const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
-          .map((t: any) => ({ platform: normalizePlatformKey(String(t.platform || "")), handle: t.handle || "", displayName: t.displayName || "", status: String(t.status || "") }));
-        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeConnectCard({
-          kind: "connect", action: connectAsk.action, platform: connectAsk.platform,
-          ask: commandText, accounts,
-        }) });
-        setReplyAnnouncement(connectAsk.action === "disconnect"
-          ? "Disconnect? Confirm or cancel in the card."
-          : "Connect account? Confirm or cancel in the card.");
-      } catch (err) {
-        const text = `I can't check connected accounts right now: ${err instanceof Error ? err.message : "unknown error."} Nothing was connected or disconnected.`;
-        addChatMessage({ sender: "spark", text, timestamp: new Date() });
-        setReplyAnnouncement(text);
-      }
-      finishTurn();
-      return;
-    }
     const publishAsk = publishingRequest(commandText);
     if (publishAsk) {
       try {
