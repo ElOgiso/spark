@@ -1,0 +1,84 @@
+import { describe, expect, test } from "bun:test";
+import {
+  encodeConnectCard, decodeConnectCard, connectRequest, isConnectable,
+  storedAccountFor, isConnectedStatus, connectReceipt, disconnectReceipt,
+  notConnectedReceipt, connectUnavailableReceipt,
+  type ConnectCardPayload,
+} from "./connectChat";
+
+const payload: ConnectCardPayload = {
+  kind: "connect", action: "connect", platform: "youtube",
+  ask: "Connect my YouTube account",
+  accounts: [
+    { platform: "x", handle: "@draftbrand", displayName: "Draft Brand", status: "Connected" },
+  ],
+};
+
+describe("connect card codec", () => {
+  test("round-trips a valid payload", () => {
+    expect(decodeConnectCard(encodeConnectCard(payload))).toEqual(payload);
+  });
+  test("rejects plain text and malformed payloads", () => {
+    expect(decodeConnectCard("hello")).toBeNull();
+    expect(decodeConnectCard("[Spark connect card]\nnot json")).toBeNull();
+    expect(decodeConnectCard('[Spark connect card]\n{"kind":"publish"}')).toBeNull();
+  });
+});
+
+describe("connectRequest", () => {
+  test("detects explicit connect asks with platform", () => {
+    expect(connectRequest("Connect my YouTube account"))
+      .toEqual({ action: "connect", platform: "youtube" });
+    expect(connectRequest("please reconnect X"))
+      .toEqual({ action: "connect", platform: "x" });
+    expect(connectRequest("Link my Twitter account"))
+      .toEqual({ action: "connect", platform: "x" });
+    expect(connectRequest("Connect TikTok"))
+      .toEqual({ action: "connect", platform: "tiktok" });
+  });
+  test("detects disconnect asks", () => {
+    expect(connectRequest("Disconnect my YouTube channel"))
+      .toEqual({ action: "disconnect", platform: "youtube" });
+    expect(connectRequest("Unlink X account"))
+      .toEqual({ action: "disconnect", platform: "x" });
+  });
+  test("detects platform-free account asks for the chooser", () => {
+    expect(connectRequest("Connect my account"))
+      .toEqual({ action: "connect", platform: null });
+  });
+  test("ignores questions and prose", () => {
+    expect(connectRequest("How do I connect YouTube?")).toBeNull();
+    expect(connectRequest("Connect with your audience through story")).toBeNull();
+    expect(connectRequest("Remove this research source")).toBeNull();
+    expect(connectRequest("Publish my latest video to YouTube")).toBeNull();
+  });
+});
+
+describe("accounts and receipts", () => {
+  test("only YouTube and X are connectable today", () => {
+    expect(isConnectable("youtube")).toBe(true);
+    expect(isConnectable("x")).toBe(true);
+    expect(isConnectable("tiktok")).toBe(false);
+    expect(isConnectable(null)).toBe(false);
+  });
+  test("stored account lookup matches platform only", () => {
+    expect(storedAccountFor(payload.accounts, "x")?.handle).toBe("@draftbrand");
+    expect(storedAccountFor(payload.accounts, "youtube")).toBeNull();
+    expect(storedAccountFor(payload.accounts, null)).toBeNull();
+  });
+  test("connected status is strict", () => {
+    expect(isConnectedStatus("Connected")).toBe(true);
+    expect(isConnectedStatus("Needs Reauthorization")).toBe(false);
+    expect(isConnectedStatus("Disconnected")).toBe(false);
+    expect(isConnectedStatus("")).toBe(false);
+  });
+  test("receipts name the real outcome", () => {
+    expect(connectReceipt(payload.accounts[0]))
+      .toBe("Done — X connected (@draftbrand).");
+    expect(disconnectReceipt("youtube"))
+      .toBe("Done — YouTube disconnected from this workspace.");
+    expect(notConnectedReceipt("youtube")).toContain("Nothing changed");
+    expect(connectUnavailableReceipt("tiktok"))
+      .toContain("YouTube and X can be connected now");
+  });
+});

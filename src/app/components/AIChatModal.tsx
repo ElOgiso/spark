@@ -99,6 +99,8 @@ import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest } fr
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
+import { encodeConnectCard, decodeConnectCard, connectRequest } from "../services/chat/connectChat";
+import { SparkConnectInlineCard } from "./muse/SparkConnectInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
 import { runtimeFetch } from "../backend/runtimeFetch";
@@ -1355,6 +1357,34 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // the publishing card with the real connected accounts and latest
     // production; Confirm runs the real publisher, Cancel uploads nothing,
     // and no connected account is stated plainly instead of faked.
+    // Inline connect gate: "Connect my YouTube" used to fall through to
+    // the LLM, which could only talk about connecting. Open the connect
+    // card with the real stored accounts; Connect opens the platform's
+    // own secure OAuth authorisation in a new tab (same authority as the
+    // settings screens) and the card verifies the stored account before
+    // claiming connected. Disconnect confirms, runs the real disconnect
+    // and verifies removal. Nothing is faked.
+    const connectAsk = connectRequest(commandText);
+    if (connectAsk) {
+      try {
+        const { getStoredAccountTokens, normalizePlatformKey } = await import("../services/socialIntegrationService");
+        const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
+          .map((t: any) => ({ platform: normalizePlatformKey(String(t.platform || "")), handle: t.handle || "", displayName: t.displayName || "", status: String(t.status || "") }));
+        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeConnectCard({
+          kind: "connect", action: connectAsk.action, platform: connectAsk.platform,
+          ask: commandText, accounts,
+        }) });
+        setReplyAnnouncement(connectAsk.action === "disconnect"
+          ? "Disconnect? Confirm or cancel in the card."
+          : "Connect account? Confirm or cancel in the card.");
+      } catch (err) {
+        const text = `I can't check connected accounts right now: ${err instanceof Error ? err.message : "unknown error."} Nothing was connected or disconnected.`;
+        addChatMessage({ sender: "spark", text, timestamp: new Date() });
+        setReplyAnnouncement(text);
+      }
+      finishTurn();
+      return;
+    }
     const publishAsk = publishingRequest(commandText);
     if (publishAsk) {
       try {
@@ -2273,9 +2303,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodeConnectCard(msg.text)?<SparkConnectInlineCard payload={decodeConnectCard(msg.text)!} brandId={sparkState.brand?.id} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
-                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&!decodePublishingCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
+                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&!decodePublishingCard(msg.text)&&!decodeConnectCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
                       {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">
                         {msg.persistenceStatus === "pending" ? "Saving…" : msg.persistenceStatus === "legacy" ? "Legacy local history" : "Only on this device · not confirmed saved"}
