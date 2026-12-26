@@ -93,7 +93,7 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
@@ -1298,6 +1298,25 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // Settings apply through the real context actions; gated changes ask
     // first; the inline card collapses to a receipt when done.
     if (await handleSettingsCommand(commandText, requestScope.split(":").slice(0,2).join(":"), requestScope).catch(()=>false)) {
+      finishTurn();
+      return;
+    }
+    // Production-off gate: an explicit media generation request while
+    // Production generation is off used to dead-end in a chat reply with
+    // no control. Offer the real setting inline instead, through the same
+    // confirmation the settings card uses (turning generation on can spend
+    // credits, so it always confirms first). Nothing is generated or
+    // charged here; after confirming, the user asks again and the normal
+    // production pipeline with its own cost controls takes over.
+    const mediaKind = mediaGenerationRequestKind(commandText);
+    if (mediaKind && sparkState.productionGenerationEnabled === false) {
+      savePendingSettingsAction(requestScope.split(":").slice(0,2).join(":"), {
+        type: "set", key: "productionGeneration", value: "on",
+        label: "Production generation", display: "On", needsConfirm: true,
+        reason: "Turning generation on lets productions spend credits when they run.",
+      });
+      showSettingsCard("Automation", "productionGeneration",
+        `Production generation is off, so I can't generate that ${mediaKind} yet. Nothing was generated or charged. Confirm to turn Production generation on, then ask again.`);
       finishTurn();
       return;
     }

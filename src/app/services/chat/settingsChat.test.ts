@@ -80,3 +80,14 @@ test("card payload round-trips and registry covers every section", () => {
   }
   assert.ok(SETTING_DEFS.length >= 35);
 });
+
+test("media generation requests are detected for the production-off gate", async () => {
+  const { mediaGenerationRequestKind } = await import("./settingsChat");
+  assert.equal(mediaGenerationRequestKind("Generate an image of a Lagos market"), "image");
+  assert.equal(mediaGenerationRequestKind("make a video about my brand"), "video");
+  assert.equal(mediaGenerationRequestKind("create a voiceover for the intro"), "voice");
+  assert.equal(mediaGenerationRequestKind("how do I generate an image?"), null);
+  assert.equal(mediaGenerationRequestKind("show my credits"), null);
+  assert.equal(mediaGenerationRequestKind("make a film about a village chief"), "video");
+  assert.equal(mediaGenerationRequestKind("hello"), null);
+});

@@ -288,3 +288,23 @@ export function readPendingSettingsAction(scope: string): SettingsAction | null 
 export function clearPendingSettingsAction(scope: string): void {
   try { localStorage.removeItem(pendingKey(scope)); } catch {}
 }
+
+/* ---------- Media generation request (production-off gate) ---------- */
+
+/**
+ * Explicit request to generate media now, e.g. "generate an image of a
+ * Lagos market". Conservative: a generation verb plus a media noun, and
+ * never a question about how generation works. Used only to offer the
+ * real Production generation control when generation is off, instead of
+ * a dead-end reply; when generation is on the request falls through to
+ * the normal production pipeline untouched.
+ */
+export function mediaGenerationRequestKind(text: string): "image" | "video" | "voice" | null {
+  const lower = clean(text);
+  if (!lower || /^(how|what|why|when|where|which|who|can you explain|explain)\b/.test(lower)) return null;
+  if (!/\b(generate|create|make|draw|render|produce|design)\b/.test(lower)) return null;
+  if (/\b(video|clip|film|movie|reel|short)\b/.test(lower)) return "video";
+  if (/\b(voice ?over|narration|voice note|audio)\b/.test(lower)) return "voice";
+  if (/\b(image|picture|photo|thumbnail|poster|illustration|artwork)\b/.test(lower)) return "image";
+  return null;
+}
