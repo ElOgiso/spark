@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from "react";
+import React,{useEffect,useMemo,useState} from "react";
 import {useAuth} from "../../state/AuthContext";
 import {useSpark} from "../../state/SparkContext";
 import {hubWorkspaceReady,projectHubProduction} from "../chat/approved/approvedSettingsProjection";
@@ -16,6 +16,23 @@ export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDis
  const ready=hubWorkspaceReady({ownerId:auth.currentUser?.id,brandId,brandOwnerId:auth.brand?.owner_id,loadedBrandId:spark.workspaceLoad.brandId,status:spark.workspaceLoad.status,access:auth.accessStatus,authenticated:auth.isAuthenticated})&&spark.brand?.id===brandId;
  const {cards}=projectHubProduction(brandId,ready,spark.productions||[],spark.reviewItems||[],spark.publishJobs||[]);
  const [brandFilter,setBrandFilter]=useState("All brands"),[libFilter,setLibFilter]=useState("All"),[query,setQuery]=useState("");
+ const [savedVoices,setSavedVoices]=useState<{name:string;note:string;audioUrl?:string}[]>([]);
+ useEffect(()=>{ if(surface!=="library"||!brandId) return; let live=true;
+  (async()=>{ try{
+   const {listMediaAssetsByBrandId}=await import("../../backend/repositories/productionAssetRepository");
+   const rows=(await listMediaAssetsByBrandId(brandId)).filter((r:any)=>/audio|voice/i.test(r.file_type||r.mime_type||"")&&r.is_active!==false);
+   const {getSupabaseClient}=await import("../../backend/supabaseClient");
+   const supabase=getSupabaseClient();
+   const items=await Promise.all(rows.map(async(r:any)=>{
+    let audioUrl:string|undefined;
+    if(supabase&&r.storage_path){ const {data}=await supabase.storage.from(r.storage_bucket||"Spark").createSignedUrl(r.storage_path,60*60); audioUrl=data?.signedUrl||undefined; }
+    const script=String(r.source_prompt||"").trim();
+    return {name:script?script.slice(0,60):"Voiceover",note:r.source_tool||"Saved voiceover",audioUrl};
+   }));
+   if(live) setSavedVoices(items.reverse());
+  }catch{ if(live) setSavedVoices([]); } })();
+  return ()=>{live=false;};
+ },[surface,brandId]);
  const brands=auth.brands?.length?auth.brands:(auth.brand?[auth.brand]:[]);
  const needs=cards.filter(isReview),running=cards.filter(c=>c.active||c.production.status==="Generating");
  const name=(auth.profile?.display_name||"").split(" ")[0];
@@ -36,8 +53,9 @@ export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDis
   const cast=(spark.characters||[]).filter((c:any)=>c?.name).map((c:any)=>({kind:"Cast",name:c.name,note:c.role||c.description||"Character",img:safeChatMediaUrl(c.characterSheetUrl||c.imageUrl||c.avatarUrl,"image")}));
   const assets=(spark.assets||[]).map((a:any)=>({kind:/voice|audio/i.test(a.type||a.kind||"")?"Voices":/brand|logo/i.test(a.type||a.name||"")?"Brand kits":"Sets",name:a.name||a.title||"Asset",note:a.type||a.kind||"Saved asset",img:safeChatMediaUrl(a.url||a.imageUrl||a.thumbnailUrl,"image")}));
   const kits=brands.map((b:any)=>({kind:"Brand kits",name:b.name||"Brand",note:b.niche||"Brand workspace",img:undefined as string|undefined}));
-  return [...cast,...assets,...kits].filter(i=>(libFilter==="All"||i.kind===libFilter)&&i.name.toLowerCase().includes(query.toLowerCase()));
- },[spark.characters,spark.assets,brands,libFilter,query]);
+  const voices=savedVoices.map(v=>({kind:"Voices",name:v.name,note:v.note,img:undefined as string|undefined,audioUrl:v.audioUrl}));
+  return [...cast,...voices,...assets,...kits].filter(i=>(libFilter==="All"||i.kind===libFilter)&&i.name.toLowerCase().includes(query.toLowerCase()));
+ },[spark.characters,spark.assets,brands,libFilter,query,savedVoices]);
 
  return <section className="vision-screen" aria-label={surface}>
   {surface==="home"&&<>{head("Home",`${brands.length} brand${brands.length===1?"":"s"} · ${running.length} production${running.length===1?"":"s"} running · ${needs.length} need${needs.length===1?"s":""} you.`)}
@@ -55,7 +73,7 @@ export function SparkVisionScreens({surface,onSurface,onClose,onOpenStudio,onDis
   {surface==="library"&&<>{head("Library","Cast, sets, voices and brand kits — shared across every production.")}
    <label className="vision-search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search cast, sets, voices…" aria-label="Search library"/></label>
    <div className="vision-chips">{["All","Cast","Sets","Voices","Brand kits"].map(f=><button key={f} aria-pressed={libFilter===f} onClick={()=>setLibFilter(f)}>{f}</button>)}</div>
-   <div className="vision-grid">{libraryItems.map((i,x)=><button key={i.kind+i.name+x} className="vision-card" onClick={onLibrary}>{i.img?<img src={i.img} alt="" loading="lazy"/>:<span className="vision-card-blank"><Film size={28}/></span>}<b>{i.name}</b><small>{i.kind} · {i.note}</small></button>)}</div>
+   <div className="vision-grid">{libraryItems.map((i,x)=>(i as any).audioUrl?<article key={i.kind+i.name+x} className="vision-card"><b>{i.name}</b><small>{i.kind} · {i.note}</small><audio src={(i as any).audioUrl} controls style={{width:"100%"}}/></article>:<button key={i.kind+i.name+x} className="vision-card" onClick={onLibrary}>{i.img?<img src={i.img} alt="" loading="lazy"/>:<span className="vision-card-blank"><Film size={28}/></span>}<b>{i.name}</b><small>{i.kind} · {i.note}</small></button>)}</div>
    {!libraryItems.length&&empty("Nothing saved here yet — cast, sets and voices Spark creates will live in your Library.")}</>}
   {surface==="needs"&&<>{head("Needs you",needs.length?`${needs.length} decision${needs.length===1?"":"s"}, then the studio runs itself.`:"Nothing needs you. The studio is running itself.")}
    {needs.map(c=><article className="vision-need" key={c.production.id}>

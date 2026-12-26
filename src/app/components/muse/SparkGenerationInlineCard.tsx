@@ -4,6 +4,7 @@ import {
   generationReceipt, GENERATION_CANCELLED_RECEIPT,
   type GenerationCardPayload,
 } from "../../services/chat/generationChat";
+import { useAuth } from "../../state/AuthContext";
 
 /**
  * Inline generation cost gate (image, still-first video, voice). Shows the
@@ -27,6 +28,8 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
     "gate" | "still" | "reserved" | "generating" | "done" | "failed"
   >("gate");
   const [resultUrl, setResultUrl] = useState<string | null>(null);
+  const [librarySaved, setLibrarySaved] = useState<boolean | null>(null);
+  const auth = useAuth();
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
   const stillUrl = useRef<string | null>(null);
@@ -51,6 +54,18 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
         });
         setResultUrl(url);
         setStage("done");
+        // Persist to Library (Voices): the data URL dies with this card.
+        // Save failure never fails the paid result; the receipt says so.
+        const { persistStudioVoiceToLibrary } = await import(
+          "../../services/production/studioVoiceLibrary");
+        const saved = await persistStudioVoiceToLibrary({
+          audioUrl: url,
+          brandId: auth.brand?.id,
+          script: payload.prompt,
+          providerId: payload.providerId,
+          modelId: payload.modelId,
+        });
+        setLibrarySaved(Boolean(saved));
         return;
       }
       if (!isVideo) {
@@ -166,10 +181,15 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
             <img src={resultUrl} alt={payload.prompt}
               style={{ width: "100%", borderRadius: 12, display: "block" }} />
           )}
-          <p>{generationReceipt(payload, "")}</p>
+          <p>{generationReceipt(payload, "")}
+            {isVoice && librarySaved === true && " Saved to your Library under Voices."}
+            {isVoice && librarySaved === false && " It could not be saved to your Library, so keep this card open to listen."}
+          </p>
           <div className="v16-inline-actions">
             <button className="v16-primary-card"
-              onClick={() => onCollapse(generationReceipt(payload, resultUrl))}>
+              onClick={() => onCollapse(
+                generationReceipt(payload, isVoice ? "" : resultUrl)
+                + (isVoice && librarySaved ? " Saved to your Library under Voices." : ""))}>
               <Check size={14} /> Done
             </button>
           </div>
