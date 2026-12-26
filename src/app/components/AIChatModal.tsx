@@ -1,5 +1,5 @@
 import {loadResume,saveResume,visionFromPath,pathForVision,isVisionPath,hasExplicitScreenPath,initialVisionForPath} from "../state/resumeState";
-import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind} from "./muse/SparkV16InlineCards";
+import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection} from "./muse/SparkV16InlineCards";
 import {SparkV16Studio} from "./muse/SparkV16Studio";
 import {SparkVisionScreens,type VisionSurface} from "./muse/SparkVisionScreens";
 import {SparkV16Navigation} from "./muse/SparkV16Navigation";
@@ -1432,7 +1432,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if(v16Insight){
       const ready=setupReady&&sparkState.brand?.id===setupBrandId;
       const firstClip=ready?productions.map((p:any)=>resolveCard({type:"production_status",id:p.id,productionId:p.id,title:p.title,status:p.status})).find((v:any)=>v?.videoUrl)?.production?.title:undefined;
-      const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip});
+      const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip,selection:checkoutSelection(commandText)});
       addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(text);finishTurn();return;
     }
     const sparkMessageId = globalThis.crypto.randomUUID();

@@ -32,9 +32,35 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
  if(/^(?:show(?: me)? (?:my |the )?credits|credit balance|how many credits (?:do i have|are left)|credits|check (?:my )?credits)$/.test(p))return "credits";
  if(/^(?:show(?: me)? (?:the |my )?plans|plans|upgrade plan|subscription plans|billing plans)$/.test(p))return "plans";
  if(/^(?:credit refill|refill credits|show(?: me)? (?:credit )?refill(?: packs)?|top up credits)$/.test(p))return "refill";
+ // Checkout asks (buy/upgrade/downgrade/cancel) open the same honest
+ // plans/refill card: checkout is not connected, so the card states
+ // plainly that nothing can be bought, changed or cancelled here and
+ // no receipt is issued, instead of the LLM improvising a purchase.
+ // Conservative: a buying verb plus credits/a plan name/subscription,
+ // never negations or story/film requests.
+ if(!/^(?:don'?t|do not|never|no)\b/.test(p)&&!/\b(?:film|movie|story|video|clip|script|character)\b/.test(p)){
+  if(/^(?:buy|purchase|get|add|top up|refill)(?: me)?(?: another| more)? [\d,]+ credits?(?: now| please)?$/.test(p))return "refill";
+  if(/^(?:buy|purchase|get|add)(?: me)?(?: more| some)? credits?(?: now| please)?$/.test(p))return "refill";
+  if(/^(?:i (?:want|need) to )?(?:buy|purchase|get)(?: me)? (?:the )?(?:pro|premium|super|ultra)(?: plan)?(?: now| please)?$/.test(p))return "plans";
+  if(/^(?:i (?:want|need) to )?(?:upgrade|downgrade|switch|change)(?: me| my plan| my subscription)?(?: to| onto)? (?:the )?(?:free|pro|premium|super|ultra)(?: plan)?(?: now| please)?$/.test(p))return "plans";
+  if(/^(?:i (?:want|need) to )?(?:upgrade|downgrade)(?: me| my plan| my subscription)?(?: now| please)?$/.test(p))return "plans";
+  if(/^(?:i (?:want|need) to )?cancel (?:my )?(?:subscription|plan|membership)(?: now| please)?$/.test(p))return "plans";
+  if(/^(?:checkout|check out|pay|subscribe)(?: now| please)?$/.test(p))return "plans";
+  if(/^(?:how much (?:is|does) (?:the )?(?:pro|premium|super|ultra)(?: plan)?(?: cost)?|what(?:'s| is) (?:the )?(?:price|cost) of (?:the )?(?:pro|premium|super|ultra)(?: plan)?)$/.test(p))return "plans";
+ }
  if(/^(?:show(?: me)? (?:my |the )?(?:first|free) clip|free clip|my first clip)$/.test(p))return "first_clip";
 }
-export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string}):string {
+export function checkoutSelection(prompt:string):string|undefined{
+ const p=prompt.trim().toLowerCase().replace(/[!\.]+$/,"");
+ const pack=p.match(/([\d,]+) credits?\b/);
+ if(/\b(?:buy|purchase|get|add|top up|refill)\b/.test(p)&&pack)return "+"+Number(pack[1].replace(/,/g,"")).toLocaleString()+" credits";
+ if(/\bcancel\b/.test(p))return "cancel your subscription";
+ const plan=p.match(/\b(free|pro|premium|super|ultra)\b/);
+ if(plan&&/\b(?:buy|purchase|get|upgrade|downgrade|switch|change|how much|price|cost)\b/.test(p))return plan[1][0].toUpperCase()+plan[1].slice(1)+" plan";
+ if(/\b(?:upgrade|downgrade)\b/.test(p))return p.includes("downgrade")?"a lower plan":"a higher plan";
+ return undefined;
+}
+export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string;selection?:string}):string {
  const lead=headers[kind];
  if(!data.ready)return lead+"\nWorkspace information is not verified. Please reopen the workspace.";
  if(kind==="trend"){
@@ -54,9 +80,11 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   lines.push(CHECKOUT_UNAVAILABLE);
   return lines.join("\n");
  }
+ const balanceNote=typeof data.balance==="number"&&Number.isFinite(data.balance)&&data.balance>=0?"Balance "+data.balance.toLocaleString()+" credits · ":"";
+ const selectionNote=data.selection?"You asked for "+data.selection+" · ":"";
  if(kind==="plans")return [
   lead,
-  "Demo estimates, not final pricing · connected accounts can be any platform mix",
+  selectionNote+balanceNote+"Demo estimates, not final pricing · connected accounts can be any platform mix",
   ...V16_PLANS.map(([name,accounts,price,credits])=>name==="Free"
    ?"Free · No ongoing connected accounts · $0 · Setup creation + one 15-30s clip to watch and review"
    :name+" · "+accounts+" connected accounts · "+money(price)+"/month demo estimate · "+credits.toLocaleString()+" credits/month demo estimate · about "+clipsFor(credits)+" clips/month demo estimate"),
@@ -64,7 +92,7 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
  ].join("\n");
  if(kind==="refill")return [
   lead,
-  "Demo estimates, not final pricing · refill packs sit on top of an active plan",
+  selectionNote+balanceNote+"Demo estimates, not final pricing · refill packs sit on top of an active plan",
   ...V16_REFILL_PACKS.map(([credits,price])=>"+"+credits.toLocaleString()+" credits · "+money(price)+" demo estimate · about "+clipsFor(credits)+" clips demo estimate"),
   "Your existing credits remain available under the current production safeguards, and your plan's connected-account limit still applies. Plan period and credit expiry are not connected, so a refill cannot be shown to extend them. "+CHECKOUT_UNAVAILABLE,
  ].join("\n");

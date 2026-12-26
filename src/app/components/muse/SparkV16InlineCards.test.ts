@@ -1,12 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
+import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
 test("approved cards read snapshots, never imply model generation or payment",()=>{
  assert.equal(v16ReadOnlyIntent("Show my actual analytics"),"analytics");
  assert.equal(v16ReadOnlyIntent("What is trending for my project?"),"trend");
  assert.equal(v16ReadOnlyIntent("Show my credits"),"credits");
  assert.equal(v16ReadOnlyIntent("Credit refill"),"refill");
- assert.equal(v16ReadOnlyIntent("Buy 500 credits now"),undefined);
+ assert.equal(v16ReadOnlyIntent("Buy 500 credits now"),"refill");
  assert.equal(v16ReadOnlyIntent("Make me a film about trends"),undefined);
  assert.equal(v16ReadOnlyIntent("Don't show my analytics"),undefined);
  assert.equal(v16SnapshotKind(makeV16CardText("analytics",{ready:false})),"analytics");
@@ -61,4 +61,25 @@ test("free first clip is the 15-30s blocker, inline and never a wall",()=>{
  assert.match(saved,/Saved cut: Opening cut/);
  assert.match(saved,/yours to keep/);
  assert.doesNotMatch(saved,/gallery/i);
+});
+
+test("checkout asks open the honest card, never a fake purchase",()=>{
+ assert.equal(v16ReadOnlyIntent("Buy credits"),"refill");
+ assert.equal(v16ReadOnlyIntent("Top up 1,500 credits please"),"refill");
+ assert.equal(v16ReadOnlyIntent("Upgrade me to the Pro plan"),"plans");
+ assert.equal(v16ReadOnlyIntent("I want to downgrade to Free"),"plans");
+ assert.equal(v16ReadOnlyIntent("Cancel my subscription"),"plans");
+ assert.equal(v16ReadOnlyIntent("How much is Premium?"),"plans");
+ assert.equal(v16ReadOnlyIntent("Don't buy credits"),undefined);
+ assert.equal(v16ReadOnlyIntent("Make a film about buying credits"),undefined);
+ assert.equal(v16ReadOnlyIntent("Upgrade my video quality"),undefined);
+ assert.equal(checkoutSelection("Buy 500 credits"),"+500 credits");
+ assert.equal(checkoutSelection("Upgrade me to the Pro plan"),"Pro plan");
+ assert.equal(checkoutSelection("Cancel my subscription"),"cancel your subscription");
+ const card=makeV16CardText("plans",{ready:true,balance:50,selection:"Pro plan"});
+ assert.match(card,/You asked for Pro plan · Balance 50 credits/);
+ assert.match(card,/Checkout is unavailable/);
+ assert.doesNotMatch(card,/payment successful|you are now|subscribed/i);
+ const refill=makeV16CardText("refill",{ready:true,balance:50,selection:"+500 credits"});
+ assert.match(refill,/You asked for \+500 credits · Balance 50 credits/);
 });
