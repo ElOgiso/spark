@@ -97,6 +97,8 @@ import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendi
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
+import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
+import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
 import { runtimeFetch } from "../backend/runtimeFetch";
@@ -1347,6 +1349,32 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       finishTurn();
       return;
     }
+    // Inline publishing gate: an explicit publish/schedule request used to
+    // fall through to the LLM, which replied "Want me to proceed?" with no
+    // account choice, no confirmation and no real upload behind it. Open
+    // the publishing card with the real connected accounts and latest
+    // production; Confirm runs the real publisher, Cancel uploads nothing,
+    // and no connected account is stated plainly instead of faked.
+    const publishAsk = publishingRequest(commandText);
+    if (publishAsk) {
+      try {
+        const { getStoredAccountTokens } = await import("../services/socialIntegrationService");
+        const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
+          .map((t: any) => ({ platform: t.platform, handle: t.handle || "", displayName: t.displayName || "" }));
+        const latest = productions.length ? productions[productions.length - 1] : null;
+        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodePublishingCard({
+          kind: "publish", platform: publishAsk.platform, ask: commandText, accounts,
+          latestProduction: latest ? { title: latest.title || "Untitled production", status: latest.status || "" } : null,
+        }) });
+        setReplyAnnouncement("Publish? Confirm or cancel in the card.");
+      } catch (err) {
+        const text = `I can't check connected accounts right now: ${err instanceof Error ? err.message : "unknown error."} Nothing was published or uploaded.`;
+        addChatMessage({ sender: "spark", text, timestamp: new Date() });
+        setReplyAnnouncement(text);
+      }
+      finishTurn();
+      return;
+    }
     // Read-only V16 cards use this verified workspace's existing data. No provider call,
     // generation, publication, subscription or payment is implied by an insight request.
     const v16Insight = v16Root ? v16ReadOnlyIntent(commandText) : undefined;
@@ -2245,9 +2273,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
-                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
+                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&!decodePublishingCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
                       {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">
                         {msg.persistenceStatus === "pending" ? "Saving…" : msg.persistenceStatus === "legacy" ? "Legacy local history" : "Only on this device · not confirmed saved"}
