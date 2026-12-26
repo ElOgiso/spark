@@ -64,6 +64,33 @@ test("polite dressing parses like the bare command, never into the value", () =>
     { type: "research", query: "trending formats" });
 });
 
+test("real phone phrases 2026-12-26: provider settings, typo change, provider query, verb-first toggles", () => {
+  assert.deepEqual(parseSettingsCommand("Open the provider settings"),
+    { type: "show", section: "AI models" });
+  assert.deepEqual(parseSettingsCommand("open provider settings"),
+    { type: "show", section: "AI models" });
+  const change = parseSettingsCommand("I want to chnage the provider to Gpt for chat") as any;
+  assert.equal(change.type, "set"); assert.equal(change.key, "ai.routing.superSpark");
+  assert.equal(change.value, "openai"); assert.equal(change.display, "OpenAI");
+  assert.deepEqual(parseSettingsCommand("Which provider is now doing the chats?"),
+    { type: "query", key: "ai.routing.superSpark", label: "Chat model" });
+  assert.equal((parseSettingsCommand("what provider am i using for video") as any).key,
+    "ai.routing.videoGeneration");
+  assert.equal((parseSettingsCommand("is production generation on?") as any).type, "query");
+  const on = parseSettingsCommand("Turn on production generation") as any;
+  assert.equal(on.key, "productionGeneration"); assert.equal(on.value, "on");
+  assert.equal(on.needsConfirm, true);
+  assert.equal((parseSettingsCommand("turn off production generation") as any).value, "off");
+  assert.equal((parseSettingsCommand("I want to turn on production generation") as any).value, "on");
+  assert.equal((parseSettingsCommand("enable production generation") as any).value, "on");
+  assert.equal((parseSettingsCommand("disable production generation") as any).value, "off");
+  assert.equal((parseSettingsCommand("production generation on") as any).value, "on");
+  assert.equal((parseSettingsCommand("use Gemini for images") as any).key,
+    "ai.routing.storyboardImages");
+  assert.equal((parseSettingsCommand("change the provider") as any).focusKey,
+    "ai.routing.superSpark");
+});
+
 test("ordinary chat and production requests fall through", () => {
   assert.equal(parseSettingsCommand("make a film about a village chief"), null);
   assert.equal(parseSettingsCommand("what is trending?"), null);

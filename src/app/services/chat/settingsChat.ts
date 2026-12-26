@@ -36,7 +36,7 @@ export const PROVIDER_OPTIONS: SettingOption[] = [
 ];
 
 const ROUTING: Array<[string, string, string[]]> = [
-  ["superSpark", "Chat model", ["chat model", "chat provider", "super spark model", "conversation model"]],
+  ["superSpark", "Chat model", ["chat model", "chat provider", "super spark model", "conversation model", "provider", "ai provider", "model"]],
   ["research", "Research model", ["research model", "research provider"]],
   ["videoUnderstanding", "Video understanding model", ["video understanding model", "video watching model"]],
   ["production", "Production model", ["production model", "production compiler model"]],
@@ -122,6 +122,7 @@ export const settingDef = (key: string) => SETTING_DEFS.find((d) => d.key === ke
 
 export type SettingsAction =
   | { type: "show"; section?: string; focusKey?: string }
+  | { type: "query"; key: string; label: string }
   | { type: "set"; key: string; value: string; label: string; display: string; needsConfirm: boolean; reason?: string }
   | { type: "confirm" }
   | { type: "cancel" }
@@ -150,6 +151,7 @@ const SECTION_ALIASES: Record<string, string> = {
   brand: "Brand", character: "Character & voice", voice: "Character & voice",
   automation: "Automation", format: "Format", credit: "Credit controls",
   credits: "Credit controls", ai: "AI models", models: "AI models", model: "AI models",
+  provider: "AI models", providers: "AI models",
   appearance: "Appearance", theme: "Appearance",
 };
 
@@ -159,10 +161,21 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // settings please", "can you set automation to balanced?" and "set brand
   // name to Discover Africa please" must parse exactly like the bare forms,
   // never fall through to the model or save "please" into a free-text value.
-  const p = clean(text).replace(/^(?:please |can you |could you |would you |spark,? )+/, "")
-    .replace(/,? please$/, "");
+  // Phone typing is messy: "I want to chnage the provider to Gpt for chat"
+  // (real user report 2026-12-26) must parse like "change chat provider to
+  // GPT", not fall through to the model saying it cannot switch providers.
+  // Intent prefixes and common command-word typos are normalised for
+  // matching only; free-text values keep the user's own words via `dressed`.
+  const fixTypos = (s: string) => s
+    .replace(/\b(?:chnage|chagne|chnage|chnge)\b/g, "change")
+    .replace(/\bswtich\b/g, "switch").replace(/\bsetttings?\b/g, "settings")
+    .replace(/\bprovder\b/g, "provider").replace(/\bgenration\b/g, "generation")
+    .replace(/\bprodution\b/g, "production");
+  const p = fixTypos(clean(text)
+    .replace(/^(?:please |can you |could you |would you |spark,? |i want to |i need to |i would like to |i'd like to |help me )+/, "")
+    .replace(/,? please$/, ""));
   if (!p) return null;
-  const dressed = text.replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|spark,?\s*)+/i, "")
+  const dressed = text.replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|spark,?\s*|i want to\s+|i need to\s+|i would like to\s+|i'd like to\s+|help me\s+)+/i, "")
     .replace(/,?\s+please[.!?]*$/i, "");
 
   // Internet research — explicit only, never hijacks ordinary chat.
@@ -199,35 +212,83 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
     return { type: "destructive", kind: "wipe-learning", label: "Wipe workspace learning" };
   }
 
-  // Show the inline setting tab.
-  const show = p.match(/^(?:show|open|list|view|see)?\s*(?:my |our |the )?(settings|controls|preferences|setting tab)(?:\s+for\s+(.+))?$/);
-  if (show) {
-    const section = show[2] ? SECTION_ALIASES[clean(show[2]).split(" ")[0]] : undefined;
+  // Show the inline setting tab, including a section named before the
+  // word settings: "open the provider settings" used to fall through to
+  // the model, which replied it cannot open settings (2026-12-26).
+  const show = p.match(/^(?:show|open|list|view|see|go to)?\s*(?:my |our |the )?(?:(\w+(?: \w+)?) )?(settings|controls|preferences|setting tab)(?:\s+for\s+(.+))?$/);
+  if (show && (!show[1] || SECTION_ALIASES[show[1].split(" ")[0]] || SECTION_ALIASES[show[1]])) {
+    const section = SECTION_ALIASES[(show[3] ? clean(show[3]).split(" ")[0] : show[1]?.split(" ")[0]) || ""];
     return { type: "show", section };
   }
 
-  // turn X on/off
-  const toggle = p.match(/^turn\s+(.+?)\s+(on|off)$/);
+  // Which provider/model is doing X? Answered from the real routing
+  // preference, never by the model claiming it has no visibility.
+  const taskKey = (task?: string): string =>
+    !task || /chat|conversation/.test(task) ? "ai.routing.superSpark"
+    : /image|picture|storyboard/.test(task) ? "ai.routing.storyboardImages"
+    : /video|clip/.test(task) ? "ai.routing.videoGeneration"
+    : /voice|tts|narration/.test(task) ? "ai.routing.voice"
+    : /research/.test(task) ? "ai.routing.research" : "ai.routing.superSpark";
+  const providerQuery = p.match(/^(?:which|what|who)(?:'s| is| s)?\s+(?:the\s+)?(?:current\s+)?(?:provider|model)(?:\s+is)?(?:\s+(?:now|currently))?(?:\s+(?:doing|handling|running|powering|used for|for))?\s*(?:the\s+|my\s+)?(chats?|conversation|images?|pictures?|storyboard|videos?|clips?|voice|narration|research)?$/)
+    || p.match(/^(?:which|what)\s+(?:provider|model)\s+am i using(?:\s+for\s+(?:the\s+)?(chats?|conversation|images?|videos?|voice|research))?$/)
+    || p.match(/^(?:current|my)\s+(chat|image|video|voice|research)?\s*(?:provider|model)$/);
+  if (providerQuery) {
+    const key = taskKey(providerQuery[1]);
+    return { type: "query", key, label: settingDef(key)?.label || "Chat model" };
+  }
+  const toggleQuery = p.match(/^is\s+(.+?)\s+(on|off)$/);
+  if (toggleQuery) {
+    const def = findDef(toggleQuery[1]);
+    if (def?.options?.some((o) => o.value === "on")) {
+      return { type: "query", key: def.key, label: def.label };
+    }
+  }
+
+  // Toggles in every natural word order. "Turn on production generation"
+  // and "turn off production generation" (verb first) used to miss the
+  // old turn-X-on pattern, so on the phone nothing could be switched.
+  const toggle = p.match(/^(?:turn|switch)\s+(.+?)\s+(on|off)$/)
+    || (() => { const m = p.match(/^(?:turn|switch)\s+(on|off)\s+(.+)$/); return m ? [m[0], m[2], m[1]] : null; })()
+    || (() => { const m = p.match(/^(enable|activate|disable|deactivate)\s+(.+)$/); return m ? [m[0], m[2], /^(enable|activate)$/.test(m[1]) ? "on" : "off"] : null; })()
+    || p.match(/^(.+?)\s+(on|off)$/);
   if (toggle) {
     const def = findDef(toggle[1]);
     const option = def && matchOption(def, toggle[2]);
-    if (def && option) return setAction(def, option.value, option.label);
+    if (def && option && (option.value === "on" || option.value === "off")) {
+      return setAction(def, option.value, option.label);
+    }
   }
 
-  // set/change/switch/update X to Y
-  const set = dressed.match(/^(?:set|change|switch|update|make)\s+(.+?)\s+(?:to|as|=)\s+(.+)$/i);
+  // set/change/switch/update X to Y, with an optional task suffix:
+  // "change the provider to GPT for chat" names the chat routing slot.
+  const set = dressed.match(/^(?:set|change|chnage|chagne|switch|swtich|update|make)\s+(.+?)\s+(?:to|as|=)\s+(.+)$/i)
+    || p.match(/^(?:set|change|switch|update|make)\s+(.+?)\s+(?:to|as|=)\s+(.+)$/);
   if (set) {
-    const def = findDef(set[1]);
+    let def = findDef(set[1]);
+    let rawValue = set[2].trim();
+    const forTask = rawValue.match(/^(.+?)\s+for\s+(?:the\s+)?(chats?|chatting|conversation|images?|pictures?|videos?|clips?|voice|narration|research)$/i);
+    if (forTask && def && def.key.startsWith("ai.routing.")) {
+      rawValue = forTask[1].trim();
+      def = settingDef(taskKey(forTask[2].toLowerCase())) || def;
+    }
     if (def) {
       if (def.freeText) {
-        const value = set[2].trim().replace(/[.!]+$/, "");
+        const value = rawValue.replace(/[.!]+$/, "");
         if (value) return setAction(def, value, value);
       } else {
-        const option = matchOption(def, set[2]);
+        const option = matchOption(def, rawValue);
         if (option) return setAction(def, option.value, option.label);
         return { type: "show", section: def.section, focusKey: def.key };
       }
     }
+  }
+  // "use GPT for chat" / "use Gemini for images"
+  const useFor = p.match(/^use\s+(.+?)\s+for\s+(?:the\s+)?(chats?|chatting|conversation|images?|pictures?|videos?|clips?|voice|narration|research)$/);
+  if (useFor) {
+    const def = settingDef(taskKey(useFor[2]));
+    const option = def && matchOption(def, useFor[1]);
+    if (def && option) return setAction(def, option.value, option.label);
+    if (def) return { type: "show", section: def.section, focusKey: def.key };
   }
 
   // change X (no value) -> inline options card for that setting

@@ -1116,6 +1116,23 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       return true;
     }
     if (action.type==="show") { showSettingsCard(action.section, action.focusKey); return true; }
+    if (action.type==="query") {
+      // Answer from the same routing/settings authority the card shows.
+      // "Which provider is now doing the chats?" used to reach the model,
+      // which claimed it had no visibility into provider routing.
+      const current=settingsSnapshotValues()[action.key]||"Not set";
+      let text=`${action.label} is set to ${current}.`;
+      if (action.key.startsWith("ai.routing.")) {
+        const lastId=AIProviderOrchestrator.getLastUsedProviderId();
+        const lastLabel=settingDef(action.key)?.options?.find(o=>o.value===lastId)?.label||lastId;
+        text+=current==="Auto"
+          ? ` Auto lets Spark pick the provider per reply; the most recent provider recorded is ${lastLabel}.`
+          : ` New requests in this category go to ${current} first.`;
+        text+=` Say "change the provider to GPT for chat" to switch, or "open the provider settings" to see every provider.`;
+      }
+      settingsReply(fullScope,text);
+      return true;
+    }
     if (action.type==="set") {
       if (action.needsConfirm) {
         savePendingSettingsAction(scope, action);
