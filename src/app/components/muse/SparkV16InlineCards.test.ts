@@ -120,3 +120,28 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.match(makeV16CardText("settings_invite",{ready:true}),/nobody has been invited/);
  assert.match(makeV16CardText("settings_push",{ready:true}),/no notification permission was requested/);
 });
+
+test("production list and review queue show real records, never invented status",()=>{
+ assert.equal(v16ReadOnlyIntent("Show my productions"),"production_list");
+ assert.equal(v16ReadOnlyIntent("List my productions please"),"production_list");
+ assert.equal(v16ReadOnlyIntent("Production status"),"production_list");
+ assert.equal(v16ReadOnlyIntent("What is awaiting my review?"),"production_review");
+ assert.equal(v16ReadOnlyIntent("Show my review queue"),"production_review");
+ assert.equal(v16ReadOnlyIntent("Don't show my productions"),undefined);
+ assert.equal(v16ReadOnlyIntent("Create a production about Lagos"),undefined);
+ assert.equal(v16ReadOnlyIntent("Generate a production"),undefined);
+ const data={ready:true,productions:[{title:"Old cut",status:"Approved"},{title:"Hooks film",status:"Generating"}],pendingReviews:[{title:"Hooks film"}]};
+ const list=makeV16CardText("production_list",data);
+ assert.equal(v16SnapshotKind(list),"production_list");
+ assert.match(list,/2 productions in this workspace · 1 item awaiting review/);
+ assert.match(list,/Hooks film · Generating/);
+ assert.match(list,/Viewing this card approves, rejects and changes nothing/);
+ const review=makeV16CardText("production_review",data);
+ assert.equal(v16SnapshotKind(review),"production_review");
+ assert.match(review,/1 item awaiting review · real workspace records/);
+ assert.match(review,/Hooks film · Pending Review/);
+ assert.doesNotMatch(review,/approved|published/i);
+ const empty=makeV16CardText("production_review",{ready:true,productions:[],pendingReviews:[]});
+ assert.match(empty,/Nothing is awaiting your review right now/);
+ assert.match(makeV16CardText("production_list",{ready:true}),/No productions saved in this workspace yet/);
+});

@@ -1451,7 +1451,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     if(v16Insight){
       const ready=setupReady&&sparkState.brand?.id===setupBrandId;
       const firstClip=ready?productions.map((p:any)=>resolveCard({type:"production_status",id:p.id,productionId:p.id,title:p.title,status:p.status})).find((v:any)=>v?.videoUrl)?.production?.title:undefined;
-      const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip,selection:checkoutSelection(commandText)});
+      const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip,selection:checkoutSelection(commandText),productions:ready?productions.filter((p:any)=>!p.brandId||p.brandId===sparkState.brand?.id).map((p:any)=>({title:p.title,status:p.status})):[],pendingReviews:ready?reviewItems.filter((r:any)=>r.status==="Pending Review").map((r:any)=>({title:r.title||productions.find((p:any)=>p.id===r.productionId)?.title||"Untitled production"})):[]});
       addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(text);finishTurn();return;
     }
     const sparkMessageId = globalThis.crypto.randomUUID();

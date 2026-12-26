@@ -1,7 +1,7 @@
 import React from "react";
 import {BarChart3,TrendingUp,Wallet,Film,AlertTriangle,Sparkles,Clock} from "lucide-react";
 import type {AnalyticsInsight,ViralSpark} from "../../domain/types";
-export type V16CardKind="trend"|"analytics"|"credits"|"plans"|"refill"|"first_clip"|"scheduled_create"|"scheduled_list"|"scheduled_pause"|"settings_redeem"|"settings_invite"|"settings_captions"|"settings_push";
+export type V16CardKind="trend"|"analytics"|"credits"|"plans"|"refill"|"first_clip"|"scheduled_create"|"scheduled_list"|"scheduled_pause"|"settings_redeem"|"settings_invite"|"settings_captions"|"settings_push"|"production_list"|"production_review";
 /**
  * Approved v16 plan structure. Connected-account limits are the approved
  * limits (any platform mix); prices and monthly credits are the prototype's
@@ -20,7 +20,7 @@ export const V16_PLANS=[
 export const V16_REFILL_PACKS=[[100,8.5],[500,39],[1500,105],[5000,325]] as const;
 /** Demo estimate only: credits for one 15-30s clip. */
 export const V16_CLIP_CREDIT_ESTIMATE=15;
-const headers:Record<V16CardKind,string>={trend:"Trending, and right for Spark",analytics:"Your analytics",credits:"Your credits",plans:"Plans and access",refill:"Credit refill",first_clip:"Your first clip",scheduled_create:"Schedule a task",scheduled_list:"Your scheduled tasks",scheduled_pause:"Pause or cancel a schedule",settings_redeem:"Redeem a code",settings_invite:"Invite your team",settings_captions:"Captions",settings_push:"Task notifications"};
+const headers:Record<V16CardKind,string>={trend:"Trending, and right for Spark",analytics:"Your analytics",credits:"Your credits",plans:"Plans and access",refill:"Credit refill",first_clip:"Your first clip",scheduled_create:"Schedule a task",scheduled_list:"Your scheduled tasks",scheduled_pause:"Pause or cancel a schedule",settings_redeem:"Redeem a code",settings_invite:"Invite your team",settings_captions:"Captions",settings_push:"Task notifications",production_list:"Your productions",production_review:"Awaiting your review"};
 const clean=(v:unknown,max=280)=>typeof v==="string"?v.replace(/\s+/g," ").trim().slice(0,max):"";
 const money=(n:number)=>"$"+(Number.isInteger(n)?String(n):n.toFixed(2));
 const clipsFor=(credits:number)=>Math.floor(credits/V16_CLIP_CREDIT_ESTIMATE);
@@ -78,6 +78,20 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
   if(/^(?:turn|switch|enable|disable|toggle)(?: my| the)? (?:captions|subtitles)(?: on| off)?$/.test(p)||/^(?:captions|subtitles) (?:on|off)$/.test(p))return "settings_captions";
   if(/^(?:enable|turn on|switch on|activate)(?: my| the)? push notifications\b/.test(p)||/^push notifications (?:on|off)$/.test(p)||/^(?:notify|tell) me when (?:a |the |my )?task finishes$/.test(p))return "settings_push";
  }
+ // Production list / review queue asks open the real-data production
+ // card: signed-in QC showed "Show my productions" and "What is
+ // awaiting my review?" fell through to the LLM, which answered in
+ // plain text and contradicted the greeting's review count (1 vs
+ // zero). The card reads the same productions/reviewItems the
+ // greeting counts, so the numbers cannot disagree. Viewing changes
+ // nothing: approve/request-changes stay on the exact cut's card,
+ // where the verified master and its evidence are shown. Conservative:
+ // explicit list/review wording, never negations or create/generate.
+ if(!/^(?:don'?t|do not|never|no)\b/.test(p)){
+  if(/^(?:show|list|view|see)(?: me)? (?:my |the |all )?(?:productions?|production list)(?: please)?$/.test(p))return "production_list";
+  if(/^(?:what(?:'s| is) (?:the )?status of (?:my |the )?(?:latest )?production|production status|how is (?:my |the )?(?:latest )?production (?:doing|going)|(?:latest|current) production status)$/.test(p))return "production_list";
+  if(/^(?:what(?:'s| is) awaiting (?:my )?review|what needs (?:my )?review|show(?: me)? (?:my |the )?(?:review queue|items? awaiting review|pending reviews?)|(?:review queue|pending review|awaiting review|needs you))$/.test(p))return "production_review";
+ }
  if(/^(?:show(?: me)? (?:my |the )?(?:first|free) clip|free clip|my first clip)$/.test(p))return "first_clip";
 }
 export function checkoutSelection(prompt:string):string|undefined{
@@ -90,7 +104,7 @@ export function checkoutSelection(prompt:string):string|undefined{
  if(/\b(?:upgrade|downgrade)\b/.test(p))return p.includes("downgrade")?"a lower plan":"a higher plan";
  return undefined;
 }
-export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string;selection?:string}):string {
+export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:ViralSpark[];insights?:AnalyticsInsight[];balance?:number|null;firstClip?:string;selection?:string;productions?:{title?:string;status?:string}[];pendingReviews?:{title?:string}[]}):string {
  const lead=headers[kind];
  if(!data.ready)return lead+"\nWorkspace information is not verified. Please reopen the workspace.";
  if(kind==="trend"){
@@ -137,6 +151,20 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
   ].join("\n");
  }
 
+ if(kind==="production_list"||kind==="production_review"){
+  const prods=(data.productions||[]).filter(x=>x&&clean(x.title));
+  const pending=(data.pendingReviews||[]).filter(x=>x&&clean(x.title));
+  const pendingNote=pending.length===1?"1 item awaiting review":pending.length+" items awaiting review";
+  const rows=kind==="production_review"
+   ?(pending.length?pending.slice(0,5).map(x=>clean(x.title)+" · Pending Review"):["Nothing is awaiting your review right now."])
+   :(prods.length?prods.slice(-5).reverse().map(x=>clean(x.title)+" · "+(clean(x.status,60)||"Status not saved")):["No productions saved in this workspace yet."]);
+  const more=kind==="production_review"&&pending.length>5?"\nAnd "+(pending.length-5)+" more awaiting review.":kind==="production_list"&&prods.length>5?"\nAnd "+(prods.length-5)+" earlier production"+(prods.length-5===1?"":"s")+" in Spark Studio.":"";
+  return [
+   lead,
+   kind==="production_review"?pendingNote+" · real workspace records":prods.length+" production"+(prods.length===1?"":"s")+" in this workspace · "+pendingNote,
+   ...rows,
+  ].join("\n")+more+"\nViewing this card approves, rejects and changes nothing. Ask \u201cShow me the latest cut\u201d to watch the saved cut and its real status; approve or request changes happens on that exact cut's card, where the verified master is shown.";
+ }
  if(kind.startsWith("settings_")){
   const copy:Record<string,[string,string,string]> = {
    settings_redeem:["Redemption not connected yet · no code has been redeemed","Spark has no code-redemption service yet, so no promo, coupon or voucher code was checked or applied here, and your credit balance is unchanged. Never paste a payment card in chat.","When redemption is connected, this card is where you will enter the code, see exactly what it adds before confirming, and get the receipt here."],
@@ -157,14 +185,15 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
 export function v16SnapshotKind(text:string):V16CardKind|undefined{return (Object.keys(headers) as V16CardKind[]).find(k=>text.startsWith(headers[k]+"\n"));}
 export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardKind;text:string;onPrompt:(q:string)=>void;onGallery:()=>void}){
  const [title,subtitle,...rows]=text.split("\n");
- const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:Wallet;
- const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Scheduler not connected yet":kind.startsWith("settings_")?"Not connected yet · nothing changed":"Demo estimates · checkout unavailable";
+ const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:kind.startsWith("production_")?Film:Wallet;
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Scheduler not connected yet":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
   kind==="plans"||kind==="refill"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Demo estimate · not final pricing</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Checkout unavailable — no payment will be taken and no receipt issued.</div><button className="v16-primary-card" disabled>{kind==="plans"?"Choose plan · checkout unavailable":"Refill · checkout unavailable"}</button>{kind==="refill"&&<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>Or view plans</button></div>}</>:
   kind.startsWith("scheduled")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Scheduler unavailable — nothing was scheduled and nothing will fire.</div><button className="v16-primary-card" disabled>{kind==="scheduled_create"?"Create schedule · scheduler unavailable":kind==="scheduled_list"?"Scheduled tasks · scheduler unavailable":"Pause or cancel · scheduler unavailable"}</button></>:
   kind.startsWith("settings_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Not connected yet — nothing was changed and no receipt was issued.</div><button className="v16-primary-card" disabled>{kind==="settings_redeem"?"Redeem code · redemption unavailable":kind==="settings_invite"?"Send invite · invites unavailable":kind==="settings_captions"?"Captions · no global switch yet":"Enable push · notifications unavailable"}</button></>:
+  kind.startsWith("production_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={()=>onPrompt("Show me the latest cut")}>Show latest cut</button><button onClick={onGallery}>Open Spark Studio</button></div></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
   <><small>{subtitle}</small>{rows.map((r,i)=>{const [heading,...parts]=r.split(" · ");return <article className="v16-insight-row" key={i}><b>{heading}</b>{parts.length>0&&<p>{parts.join(" · ")}</p>}</article>})}{kind==="trend"&&<button className="v16-primary-card" onClick={()=>onPrompt("Help me develop an original idea from my saved research")}>Discuss ideas</button>}</>}
  </section>;
