@@ -81,18 +81,33 @@ function resolveMeteredImage(params: {
   if (!decision.selected) {
     throw new Error("No compatible image provider from the canonical router. No provider submit.");
   }
-  const providerId = decision.selected.providerId;
-  const modelId = params.model || decision.selected.modelId;
-  const est = CostEngine.estimateCost({
-    providerId,
-    modelId,
-    modality: "image",
-    aspectRatio: params.aspectRatio,
-  });
-  if (est.status === "UNKNOWN" || !(typeof est.amount === "number" && est.amount > 0)) {
-    throw new Error("Unknown studio image cost — refusing to reserve zero or submit.");
+  // The router's top pick can be a model with no pricing rule (signed-in QC
+  // 2026-12-26: default image routing selected an unpriced model, so every
+  // quote/submit refused with "Unknown studio image cost"). Walk the
+  // router's own ranked fallback plan to the first candidate with a known
+  // positive price; a manual model choice is respected exactly and never
+  // silently swapped.
+  const candidates = params.model
+    ? [{ providerId: decision.selected.providerId, modelId: params.model }]
+    : [decision.selected, ...(decision.fallbackPlan || []).map((f) => f.candidate)];
+  for (const candidate of candidates) {
+    const est = CostEngine.estimateCost({
+      providerId: candidate.providerId,
+      modelId: candidate.modelId,
+      modality: "image",
+      aspectRatio: params.aspectRatio,
+    });
+    if (est.status !== "UNKNOWN" && typeof est.amount === "number" && est.amount > 0) {
+      return {
+        providerId: candidate.providerId,
+        modelId: candidate.modelId,
+        estimatedCostUsd: est.amount,
+      };
+    }
   }
-  return { providerId, modelId, estimatedCostUsd: est.amount };
+  throw new Error(
+    `Unknown studio image cost for ${decision.selected.providerId} · ${params.model || decision.selected.modelId} and every routed fallback — refusing to reserve zero or submit.`);
+
 }
 
 export async function submitMeteredStoryboardImage(params: {
