@@ -1,4 +1,4 @@
-import {loadResume,saveResume,visionFromPath,pathForVision,isVisionPath} from "../state/resumeState";
+import {loadResume,saveResume,visionFromPath,pathForVision,isVisionPath,hasExplicitScreenPath,initialVisionForPath} from "../state/resumeState";
 import {SparkV16InlineCard,makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind} from "./muse/SparkV16InlineCards";
 import {SparkV16Studio} from "./muse/SparkV16Studio";
 import {SparkVisionScreens,type VisionSurface} from "./muse/SparkVisionScreens";
@@ -317,11 +317,13 @@ export function AIChatModal({ isOpen, onClose, onNavigate: externalNavigate, ini
   useEffect(()=>{if(typeof matchMedia==="undefined")return;const q=matchMedia("(max-width:860px)");const change=()=>setMuseCompact(q.matches);q.addEventListener?.("change",change);return()=>q.removeEventListener?.("change",change);},[]);
   const museShellRef=useRef<HTMLDivElement>(null);
   useSparkMuseViewport(museShellRef,isOpen);
-  const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
+  const [initialPath]=useState(()=>typeof window!=="undefined"?window.location.pathname:"/");
+  const explicitScreen=v16Root&&hasExplicitScreenPath(initialPath);
+  const [museSettings,setMuseSettings]=useState<"home"|ApprovedSettingsPage|null>(!explicitScreen&&initialResume?.surface==="settings"?(initialResume.settingsPage as any)||"home":null);
   const [museActions,setMuseActions]=useState(false);
   const [museActivityOpen,setMuseActivityOpen]=useState(false);
-  const [museGallery,setMuseGallery]=useState(initialResume?.surface==="studio");
-  const [vision,setVision]=useState<VisionSurface|null>(()=>v16Root?(visionFromPath(typeof window!=="undefined"?window.location.pathname:"")??initialResume?.vision??null):null);
+  const [museGallery,setMuseGallery]=useState(!explicitScreen&&initialResume?.surface==="studio");
+  const [vision,setVision]=useState<VisionSurface|null>(()=>v16Root?initialVisionForPath(initialPath,initialResume?.vision):null);
   const [navNotice,setNavNotice]=useState("");
   const [museAdvancedNotice,setMuseAdvancedNotice]=useState("");
   // Maps navigation to the approved chat/sheets and gallery; never mounts a
