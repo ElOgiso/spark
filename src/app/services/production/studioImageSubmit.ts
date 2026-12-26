@@ -17,21 +17,47 @@ function promptKey(prompt: string): string {
   return h.toString(16);
 }
 
-export async function submitMeteredStoryboardImage(params: {
+export interface MeteredImageQuote {
+  /** Exact Spark credits reserve/settle will use for this submit. */
+  credits: number;
+  providerId: string;
+  modelId: string;
+  estimatedCostUsd: number;
+}
+
+/**
+ * Exact pre-spend quote for the inline generation cost gate. Runs the same
+ * canonical router, CostEngine estimate and CreditService conversion the
+ * submit below uses, but reserves nothing and calls no provider, so the
+ * gate can show the real price before the user confirms.
+ */
+export function quoteMeteredStoryboardImage(params: {
   prompt: string;
-  userId?: string | null;
   tag: string;
   aspectRatio?: string;
-  referenceImageUrl?: string;
-  referenceImageUrls?: string[];
   preferredProvider?: string;
   model?: string;
-  capability?: string;
   creditService?: CreditService;
-}): Promise<string> {
-  if (!params.userId) {
-    throw new Error(STUDIO_AUTH_REQUIRED);
-  }
+}): MeteredImageQuote {
+  const resolved = resolveMeteredImage(params);
+  const creditService = params.creditService || CreditService.getInstance();
+  const quote = creditService.quote({
+    estimatedCostUsd: resolved.estimatedCostUsd,
+    generationId: `studio_${params.tag}_${promptKey(params.prompt)}`,
+  });
+  return {
+    credits: quote.sparkCredits,
+    providerId: resolved.providerId,
+    modelId: resolved.modelId,
+    estimatedCostUsd: resolved.estimatedCostUsd,
+  };
+}
+
+function resolveMeteredImage(params: {
+  aspectRatio?: string;
+  preferredProvider?: string;
+  model?: string;
+}): { providerId: string; modelId: string; estimatedCostUsd: number } {
   const preferred =
     params.preferredProvider && params.preferredProvider !== "auto" ? params.preferredProvider : undefined;
   let decision = routeMediaCapability({
@@ -66,9 +92,30 @@ export async function submitMeteredStoryboardImage(params: {
   if (est.status === "UNKNOWN" || !(typeof est.amount === "number" && est.amount > 0)) {
     throw new Error("Unknown studio image cost — refusing to reserve zero or submit.");
   }
+  return { providerId, modelId, estimatedCostUsd: est.amount };
+}
+
+export async function submitMeteredStoryboardImage(params: {
+  prompt: string;
+  userId?: string | null;
+  tag: string;
+  aspectRatio?: string;
+  referenceImageUrl?: string;
+  referenceImageUrls?: string[];
+  preferredProvider?: string;
+  model?: string;
+  capability?: string;
+  creditService?: CreditService;
+  /** Real pipeline stages for inline progress: reserved, then generating. */
+  onStage?: (stage: "reserved" | "generating", credits: number) => void;
+}): Promise<string> {
+  if (!params.userId) {
+    throw new Error(STUDIO_AUTH_REQUIRED);
+  }
+  const { providerId, modelId, estimatedCostUsd } = resolveMeteredImage(params);
   const creditService = params.creditService || CreditService.getInstance();
   const quote = creditService.quote({
-    estimatedCostUsd: est.amount,
+    estimatedCostUsd,
     generationId: `studio_${params.tag}_${promptKey(params.prompt)}`,
   });
   const reserved = await creditService.reserve({
@@ -77,7 +124,9 @@ export async function submitMeteredStoryboardImage(params: {
     idempotencyKey: `studio_${params.userId}_${params.tag}_${promptKey(params.prompt)}`,
     metadata: { scope: "studio_image", tag: params.tag, providerId, modelId },
   });
+  params.onStage?.("reserved", quote.sparkCredits);
   try {
+    params.onStage?.("generating", quote.sparkCredits);
     const { ModelRouter } = await import("../runtime/modelRouter");
     const raw = await ModelRouter.executeCategoryRequest("storyboardImages", {
       prompt: params.prompt,
@@ -94,7 +143,7 @@ export async function submitMeteredStoryboardImage(params: {
     await creditService.settle({
       reservationId: reserved.reservation.id,
       userId: params.userId,
-      actualProviderCostUsd: est.amount,
+      actualProviderCostUsd: estimatedCostUsd,
     });
     return raw;
   } catch (err) {

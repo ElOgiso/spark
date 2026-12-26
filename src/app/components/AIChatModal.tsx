@@ -95,6 +95,8 @@ import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
+import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest } from "../services/chat/generationChat";
+import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
 import { runtimeFetch } from "../backend/runtimeFetch";
@@ -1320,6 +1322,31 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       finishTurn();
       return;
     }
+    // Inline generation cost gate (image first): an explicit image request
+    // with generation on used to fall through to the LLM with no exact
+    // price, confirmation, progress or receipt. Quote the same metered
+    // pipeline that will run (router + CostEngine + CreditService, nothing
+    // reserved) and open the gate card; Confirm runs it, Cancel spends
+    // nothing. Video/voice keep the existing path until their gates land.
+    if (mediaKind === "image" && sparkState.productionGenerationEnabled !== false) {
+      try {
+        const { quoteMeteredStoryboardImage } = await import("../services/production/studioImageSubmit");
+        const prompt = imagePromptFromRequest(commandText);
+        const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
+        addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
+          kind: "image", prompt, credits: quote.credits,
+          providerId: quote.providerId, modelId: quote.modelId,
+          balance: auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null,
+        }) });
+        setReplyAnnouncement(`Generate image for ${quote.credits} credits? Confirm or cancel.`);
+      } catch (err) {
+        const text = `I can't price that image right now: ${err instanceof Error ? err.message : "no compatible image provider."} Nothing was generated or charged.`;
+        addChatMessage({ sender: "spark", text, timestamp: new Date() });
+        setReplyAnnouncement(text);
+      }
+      finishTurn();
+      return;
+    }
     // Read-only V16 cards use this verified workspace's existing data. No provider call,
     // generation, publication, subscription or payment is implied by an insight request.
     const v16Insight = v16Root ? v16ReadOnlyIntent(commandText) : undefined;
@@ -2218,9 +2245,9 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
-                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
+                      {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
                       {!msg.isStreaming && msg.persistenceStatus && msg.persistenceStatus !== "saved" && <div className="text-[10px] text-muted-foreground">
                         {msg.persistenceStatus === "pending" ? "Saving…" : msg.persistenceStatus === "legacy" ? "Legacy local history" : "Only on this device · not confirmed saved"}
