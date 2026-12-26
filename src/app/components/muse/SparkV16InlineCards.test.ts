@@ -100,3 +100,23 @@ test("scheduled-task asks open the honest card, never a fake schedule",()=>{
  assert.match(card,/nothing will fire on a schedule/);
  assert.doesNotMatch(card,/scheduled for|will run every|task created/i);
 });
+
+test("settings keys with no backend open the honest card, never a fake toggle",()=>{
+ assert.equal(v16ReadOnlyIntent("Redeem my promo code"),"settings_redeem");
+ assert.equal(v16ReadOnlyIntent("Invite a teammate to my workspace"),"settings_invite");
+ assert.equal(v16ReadOnlyIntent("Turn captions on"),"settings_captions");
+ assert.equal(v16ReadOnlyIntent("Enable push notifications so you tell me when a task finishes"),"settings_push");
+ assert.equal(v16ReadOnlyIntent("Tell me when a task finishes"),"settings_push");
+ assert.equal(v16ReadOnlyIntent("Don't turn captions on"),undefined);
+ assert.equal(v16ReadOnlyIntent("Make a film about captions"),undefined);
+ assert.equal(v16ReadOnlyIntent("Invite a character to the story"),undefined);
+ for(const kind of ["settings_redeem","settings_invite","settings_captions","settings_push"] as const){
+  const card=makeV16CardText(kind,{ready:true,balance:50});
+  assert.equal(v16SnapshotKind(card),kind);
+  assert.match(card,/not connected yet|No global captions switch yet/);
+  assert.doesNotMatch(card,/success|enabled\.|sent\.|applied\.|turned on\./i);
+ }
+ assert.match(makeV16CardText("settings_redeem",{ready:true}),/no code has been redeemed/);
+ assert.match(makeV16CardText("settings_invite",{ready:true}),/nobody has been invited/);
+ assert.match(makeV16CardText("settings_push",{ready:true}),/no notification permission was requested/);
+});
