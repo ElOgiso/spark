@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest,
-  videoPromptFromRequest, generationReceipt, GENERATION_CANCELLED_RECEIPT,
+  videoPromptFromRequest, voiceScriptFromRequest, generationReceipt,
+  GENERATION_CANCELLED_RECEIPT,
 } from "./generationChat";
 
 const payload = {
@@ -64,5 +65,33 @@ describe("receipts", () => {
   });
   test("cancelled receipt states nothing was charged", () => {
     expect(GENERATION_CANCELLED_RECEIPT).toContain("nothing was generated or charged");
+  });
+});
+
+const voicePayload = {
+  kind: "voice" as const, prompt: "Welcome to Lagos, the city that never sleeps",
+  credits: 2, providerId: "elevenlabs", modelId: "eleven_multilingual_v2",
+  balance: 50, characterCount: 44,
+};
+
+describe("voice generation card", () => {
+  test("round-trips a voice payload with character count", () => {
+    expect(decodeGenerationCard(encodeGenerationCard(voicePayload))).toEqual(voicePayload);
+  });
+  test("voiceScriptFromRequest extracts the exact words to speak", () => {
+    expect(voiceScriptFromRequest('Generate a voiceover saying "Welcome to Lagos"'))
+      .toBe("Welcome to Lagos");
+    expect(voiceScriptFromRequest("Create a voiceover saying: Welcome to Lagos."))
+      .toBe("Welcome to Lagos");
+    expect(voiceScriptFromRequest("make a narration reading the city wakes at dawn"))
+      .toBe("the city wakes at dawn");
+  });
+  test("voiceScriptFromRequest never invents a script", () => {
+    expect(voiceScriptFromRequest("create a voiceover for the intro")).toBeNull();
+    expect(voiceScriptFromRequest("generate audio for my brand")).toBeNull();
+  });
+  test("voice receipt names credits/provider/model and never embeds a data URL", () => {
+    expect(generationReceipt(voicePayload, "data:audio/mpeg;base64,AAAA"))
+      .toBe("Done — voiceover generated for 2 credits (elevenlabs · eleven_multilingual_v2).");
   });
 });

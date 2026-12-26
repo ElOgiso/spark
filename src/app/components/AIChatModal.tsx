@@ -95,7 +95,7 @@ import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
 import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
-import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest } from "../services/chat/generationChat";
+import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
@@ -1357,19 +1357,38 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       finishTurn();
       return;
     }
-    // Inline generation cost gate: an explicit image or video request with
+    // Inline generation cost gate: an explicit image, video or voice request with
     // generation on used to fall through to the LLM with no exact price,
     // confirmation, progress or receipt. Quote the same metered pipeline
     // that will run (router + CostEngine + CreditService, nothing
     // reserved) and open the gate card; Confirm runs it, Cancel spends
     // nothing. Video is still-first in Spark, so its quote is the
     // first-frame still plus the motion step, shown as one total with the
-    // breakdown. Voice keeps the existing path until its gate lands.
-    if ((mediaKind === "image" || mediaKind === "video") && sparkState.productionGenerationEnabled !== false) {
+    // breakdown. Voice is priced per character, so it needs the exact
+    // script from the request; without one, ask for the words instead of
+    // inventing them.
+    if ((mediaKind === "image" || mediaKind === "video" || mediaKind === "voice") && sparkState.productionGenerationEnabled !== false) {
       try {
         const { quoteMeteredStoryboardImage } = await import("../services/production/studioImageSubmit");
         const balance = auth.profile?.id === setupOwner ? (auth.profile?.credit_balance ?? null) : null;
-        if (mediaKind === "image") {
+        if (mediaKind === "voice") {
+          const script = voiceScriptFromRequest(commandText);
+          if (!script) {
+            const text = "I can generate that voiceover — voice is priced by the exact words, so tell me the script, for example: Generate a voiceover saying \"Welcome to my brand\". Nothing was generated or charged.";
+            addChatMessage({ sender: "spark", text, timestamp: new Date() });
+            setReplyAnnouncement(text);
+            finishTurn();
+            return;
+          }
+          const { quoteMeteredVoice } = await import("../services/production/studioVoiceSubmit");
+          const quote = quoteMeteredVoice({ text: script, tag: "chat_voice" });
+          addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
+            kind: "voice", prompt: script, credits: quote.credits,
+            providerId: quote.providerId, modelId: quote.modelId, balance,
+            characterCount: quote.characterCount,
+          }) });
+          setReplyAnnouncement(`Generate voiceover for ${quote.credits} credits? Confirm or cancel.`);
+        } else if (mediaKind === "image") {
           const prompt = imagePromptFromRequest(commandText);
           const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
           addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({

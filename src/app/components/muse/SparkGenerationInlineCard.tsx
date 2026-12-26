@@ -1,12 +1,12 @@
 import React, { useRef, useState } from "react";
-import { Image as ImageIcon, Video as VideoIcon, Check, X, RotateCcw } from "lucide-react";
+import { Image as ImageIcon, Video as VideoIcon, Mic as MicIcon, Check, X, RotateCcw } from "lucide-react";
 import {
   generationReceipt, GENERATION_CANCELLED_RECEIPT,
   type GenerationCardPayload,
 } from "../../services/chat/generationChat";
 
 /**
- * Inline generation cost gate (image, and still-first video). Shows the
+ * Inline generation cost gate (image, still-first video, voice). Shows the
  * exact credit quote from the metered pipeline before anything is
  * reserved; Confirm runs that same pipeline (reserve -> provider ->
  * settle, release on failure) with real stage progress, then the
@@ -22,6 +22,7 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
   onCollapse: (receipt: string) => void;
 }) {
   const isVideo = payload.kind === "video";
+  const isVoice = payload.kind === "voice";
   const [stage, setStage] = useState<
     "gate" | "still" | "reserved" | "generating" | "done" | "failed"
   >("gate");
@@ -36,6 +37,22 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
     running.current = true;
     setError(null);
     try {
+      if (isVoice) {
+        setStage("reserved");
+        const { submitMeteredVoice } = await import(
+          "../../services/production/studioVoiceSubmit");
+        const url = await submitMeteredVoice({
+          text: payload.prompt,
+          userId,
+          tag: "chat_voice",
+          providerId: payload.providerId,
+          modelId: payload.modelId,
+          onStage: (s) => setStage(s),
+        });
+        setResultUrl(url);
+        setStage("done");
+        return;
+      }
       if (!isVideo) {
         setStage("reserved");
         const { submitMeteredStoryboardImage } = await import(
@@ -78,7 +95,7 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
       setResultUrl(url);
       setStage("done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : `${isVideo ? "Video" : "Image"} generation failed.`);
+      setError(err instanceof Error ? err.message : `${isVideo ? "Video" : isVoice ? "Voice" : "Image"} generation failed.`);
       setStage("failed");
     } finally {
       running.current = false;
@@ -87,13 +104,13 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
 
   return (
     <section className="v16-inline-insight spark-generation-card"
-      aria-label={isVideo ? "Generate video" : "Generate image"}>
+      aria-label={isVideo ? "Generate video" : isVoice ? "Generate voiceover" : "Generate image"}>
       <header>
         <span className="v16-inline-icon">
-          {isVideo ? <VideoIcon size={18} /> : <ImageIcon size={18} />}
+          {isVideo ? <VideoIcon size={18} /> : isVoice ? <MicIcon size={18} /> : <ImageIcon size={18} />}
         </span>
         <div>
-          <b>{isVideo ? "Generate video" : "Generate image"}</b>
+          <b>{isVideo ? "Generate video" : isVoice ? "Generate voiceover" : "Generate image"}</b>
           <small>{payload.prompt}</small>
         </div>
       </header>
@@ -104,7 +121,9 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
             This will cost {payload.credits} credit{payload.credits === 1 ? "" : "s"}
             {isVideo && payload.stillCredits !== undefined && payload.videoCredits !== undefined
               ? ` in total: ${payload.stillCredits} for the first-frame still (${payload.stillProviderId} · ${payload.stillModelId}) and ${payload.videoCredits} for ${payload.durationSec ?? 5} seconds of motion (${payload.providerId} · ${payload.modelId})`
-              : ` (${payload.providerId} · ${payload.modelId})`}
+              : isVoice && payload.characterCount !== undefined
+                ? ` for ${payload.characterCount} characters (${payload.providerId} · ${payload.modelId})`
+                : ` (${payload.providerId} · ${payload.modelId})`}
             {payload.balance !== null
               ? ` — you have ${payload.balance.toLocaleString()} credits.`
               : "."}
@@ -131,7 +150,7 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
             ? `Generating the first-frame still (${payload.stillProviderId} · ${payload.stillModelId})…`
             : stage === "reserved"
               ? `Reserving ${isVideo ? payload.videoCredits ?? payload.credits : payload.credits} credits…`
-              : `Generating your ${isVideo ? "video" : "image"} (${payload.providerId} · ${payload.modelId})…`}
+              : `Generating your ${isVideo ? "video" : isVoice ? "voiceover" : "image"} (${payload.providerId} · ${payload.modelId})…`}
         </p>
       )}
 
@@ -140,6 +159,9 @@ export function SparkGenerationInlineCard({ payload, userId, onCollapse }: {
           {isVideo ? (
             <video src={resultUrl} controls playsInline
               style={{ width: "100%", borderRadius: 12, display: "block" }} />
+          ) : isVoice ? (
+            <audio src={resultUrl} controls
+              style={{ width: "100%", display: "block" }} />
           ) : (
             <img src={resultUrl} alt={payload.prompt}
               style={{ width: "100%", borderRadius: 12, display: "block" }} />

@@ -1,10 +1,11 @@
 /**
  * Inline generation cost gate for Super Spark chat.
  *
- * An explicit image or video request while Production generation is on
+ * An explicit image, video or voice request while Production generation is on
  * opens this card instead of falling through to the LLM: exact credit
  * quote from the same metered pipeline that will run (studioImageSubmit;
- * video is still-first, so a metered still plus studioVideoSubmit),
+ * video is still-first, so a metered still plus studioVideoSubmit;
+ * voice is priced per character via studioVoiceSubmit),
  * Confirm/Cancel before anything is reserved or spent, real progress
  * while it runs, the viewable/playable result, then collapse to a
  * one-line receipt. Cancel at the gate spends nothing; a failed run
@@ -12,7 +13,7 @@
  */
 
 export interface GenerationCardPayload {
-  kind: "image" | "video";
+  kind: "image" | "video" | "voice";
   prompt: string;
   /** Exact total credits the metered pipeline will reserve and settle. */
   credits: number;
@@ -27,6 +28,8 @@ export interface GenerationCardPayload {
   /** Video only: motion part of the total and its length. */
   videoCredits?: number;
   durationSec?: number;
+  /** Voice only: exact script length the per-character price covers. */
+  characterCount?: number;
 }
 
 const GENERATION_CARD_HEADER = "[Spark generation card]";
@@ -40,7 +43,7 @@ export function decodeGenerationCard(text: string): GenerationCardPayload | null
   try {
     const parsed = JSON.parse(text.slice(GENERATION_CARD_HEADER.length + 1));
     return parsed && typeof parsed === "object"
-      && (parsed.kind === "image" || parsed.kind === "video")
+      && (parsed.kind === "image" || parsed.kind === "video" || parsed.kind === "voice")
       && typeof parsed.prompt === "string" && typeof parsed.credits === "number"
       ? parsed : null;
   } catch { return null; }
@@ -62,8 +65,9 @@ export function imagePromptFromRequest(text: string): string {
 }
 
 export function generationReceipt(payload: GenerationCardPayload, resultUrl: string): string {
-  const noun = payload.kind === "video" ? "video" : "image";
-  return `Done — ${noun} generated for ${payload.credits} credit${payload.credits === 1 ? "" : "s"} (${payload.providerId} · ${payload.modelId}). ${resultUrl}`;
+  const noun = payload.kind === "video" ? "video" : payload.kind === "voice" ? "voiceover" : "image";
+  const suffix = resultUrl && !resultUrl.startsWith("data:") ? ` ${resultUrl}` : "";
+  return `Done — ${noun} generated for ${payload.credits} credit${payload.credits === 1 ? "" : "s"} (${payload.providerId} · ${payload.modelId}).${suffix}`;
 }
 
 /**
@@ -83,3 +87,25 @@ export function videoPromptFromRequest(text: string): string {
 
 export const GENERATION_CANCELLED_RECEIPT =
   "Cancelled — nothing was generated or charged.";
+
+/**
+ * The exact words to speak from an explicit voice request, or null when
+ * the request names no script ("create a voiceover for the intro").
+ * Voice is priced per character, so the gate needs the real script:
+ * quoted text, or the words after saying/says/reading or a colon.
+ * Never invent a script for the user.
+ */
+export function voiceScriptFromRequest(text: string): string | null {
+  const trimmed = text.trim().replace(/\s+/g, " ");
+  const quoted = trimmed.match(/["\u201c]([^"\u201d]{3,})["\u201d]/)
+    || trimmed.match(/'([^']{3,})'/);
+  if (quoted) return quoted[1].trim();
+  const after = trimmed.match(
+    /\b(?:saying|says|that says|reading|with the words)\s*:?\s*(.+)$/i)
+    || trimmed.match(/:\s*(.+)$/);
+  if (after) {
+    const script = after[1].trim().replace(/[.\s]+$/, "");
+    if (script.length >= 3) return script;
+  }
+  return null;
+}
