@@ -65,11 +65,10 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
   if(/^(?:every (?:morning|day|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly)\b.*\b(?:check|report|send|remind|post|publish|research|scan)\b/.test(p))return "scheduled_create";
  }
 
- // Settings keys with no backend yet (redeem, invite/team, captions,
- // push notifications — settings audit 2026-12-25) open the honest
- // settings card: there is no redemption, invitation/role, global
- // captions or push-preference service behind them, so nothing can be
- // redeemed, invited, toggled or enabled here. Before this, signed-in
+ // Settings keys open their focused card: redeem, invite/team and
+ // captions now have real backends (2026-12-27); push notifications
+ // still has none, so its card stays honest not-connected and nothing
+ // can be enabled there. Before this, signed-in
  // QC showed all four asks deflected by the LLM to settings pages
  // where the same keys are dead. Conservative: explicit wording,
  // never negations or story/film requests.
@@ -225,12 +224,12 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
  if(kind.startsWith("settings_")){
   const copy:Record<string,[string,string,string]> = {
    settings_redeem:["Enter your code · nothing redeemed yet","Type the promo, coupon or voucher code exactly as you received it, then tap Redeem code. Spark checks it once, adds its credits to your balance and shows the receipt here. Never paste a payment card in chat.","A code can be redeemed once per account. If it is invalid, expired or already used, your balance stays unchanged and this card says so."],
-   settings_invite:["Team invites not connected yet · nobody has been invited","Spark has no invitation or team-role service yet, so no invite was sent and nobody was added to this workspace. A workspace is still worked by its signed-in owner.","When invites are connected, this card is where you will enter their email, choose a role, confirm, and see the verified invite receipt here."],
+   settings_invite:["Invite by email · nobody invited yet","Enter their email and choose a role. The invite is saved for that exact email: Spark sends no email, so share Spark with them, and when they sign in with that email this card lets them accept.","Members can see the brand and editors can update it. Productions and publishing stay owner-only for now. Invites expire after 14 days and you can revoke a pending one here."],
    settings_captions:["Captions default · nothing changed yet","Set captions once for new productions. Existing productions keep the captions they were made with.","Choose below and the receipt here confirms the saved default."],
    settings_push:["Push notifications not connected yet · nothing enabled","Spark has no push-notification service or preference yet, so no alerts were enabled and no notification permission was requested. Task results still appear in this chat and in Super Spark activity.","When push is connected, this card is where you will choose which finishes alert you, grant permission in your browser or device prompt, and get the receipt here."],
   };
   const [sub,body,next]=copy[kind];
-  if(kind==="settings_redeem")return [lead,sub,body,next].join("\n");
+  if(kind==="settings_redeem"||kind==="settings_invite")return [lead,sub,body,next].join("\n");
   return [lead,sub,body,next,"For now, ask Super Spark in chat and it will show the real state it can verify, rather than pretending a switch worked."].join("\n");
  }
  return [
@@ -265,10 +264,29 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
  const [captionsOn,setCaptionsOn]=React.useState<boolean|null>(null);
  const [captionsBusy,setCaptionsBusy]=React.useState(false);
  const [captionsReceipt,setCaptionsReceipt]=React.useState("");
+ const [inviteEmail,setInviteEmail]=React.useState("");
+ const [inviteRole,setInviteRole]=React.useState<"viewer"|"editor">("editor");
+ const [inviteBrands,setInviteBrands]=React.useState<{id:string;name:string}[]>([]);
+ const [inviteBrandId,setInviteBrandId]=React.useState("");
+ const [inviteSent,setInviteSent]=React.useState<any[]>([]);
+ const [inviteWaiting,setInviteWaiting]=React.useState<any[]>([]);
+ const [inviteBusy,setInviteBusy]=React.useState(false);
+ const [inviteReceipt,setInviteReceipt]=React.useState("");
  React.useEffect(()=>{
   if(kind!=="settings_captions")return;
   let alive=true;
   import("../../services/captionsPreference").then(m=>m.getCaptionsDefault()).then(v=>{if(alive)setCaptionsOn(v);}).catch(()=>{});
+  return ()=>{alive=false;};
+ },[kind]);
+ React.useEffect(()=>{
+  if(kind!=="settings_invite")return;
+  let alive=true;
+  import("../../services/teamInvites").then(async m=>{
+   const [brands,invites]=await Promise.all([m.listOwnedBrands(),m.listBrandInvites()]);
+   if(!alive)return;
+   setInviteBrands(brands); if(brands.length)setInviteBrandId(brands[0].id);
+   setInviteSent(invites.sent); setInviteWaiting(invites.waiting);
+  }).catch(()=>{});
   return ()=>{alive=false;};
  },[kind]);
  React.useEffect(()=>{
@@ -309,10 +327,47 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
   }catch{setCaptionsReceipt("That captions change could not be saved, so nothing changed. Please retry.");}
   setCaptionsBusy(false);
  };
+ const refreshInvites=async()=>{
+  const m=await import("../../services/teamInvites");
+  const invites=await m.listBrandInvites();
+  setInviteSent(invites.sent); setInviteWaiting(invites.waiting);
+ };
+ const inviteAction=async()=>{
+  if(inviteBusy||!inviteBrandId||!inviteEmail.trim())return;
+  setInviteBusy(true);
+  try{
+   const m=await import("../../services/teamInvites");
+   const result=await m.createBrandInvite(inviteBrandId,inviteEmail,inviteRole);
+   if(result.ok){setInviteReceipt(m.inviteReceipt(result.invite,inviteBrands.find(b=>b.id===inviteBrandId)?.name));setInviteEmail("");await refreshInvites();}
+   else setInviteReceipt(result.message);
+  }catch{setInviteReceipt("The invite could not be saved, so nobody was invited. Please retry.");}
+  setInviteBusy(false);
+ };
+ const acceptInviteAction=async(invite:any)=>{
+  if(inviteBusy)return;
+  setInviteBusy(true);
+  try{
+   const m=await import("../../services/teamInvites");
+   const result=await m.acceptBrandInvite(invite.id);
+   setInviteReceipt(result.ok?"Done \u2014 you are now a "+result.role+" of "+(invite.brandName||"that brand")+".":result.message);
+   if(result.ok)await refreshInvites();
+  }catch{setInviteReceipt("That invite could not be accepted, so nothing changed. Please retry.");}
+  setInviteBusy(false);
+ };
+ const revokeInviteAction=async(invite:any)=>{
+  if(inviteBusy)return;
+  setInviteBusy(true);
+  try{
+   const m=await import("../../services/teamInvites");
+   if(await m.revokeBrandInvite(invite.id)){setInviteReceipt("Done \u2014 the pending invite for "+invite.email+" was revoked.");await refreshInvites();}
+   else setInviteReceipt("That invite could not be revoked. Please retry.");
+  }catch{setInviteReceipt("That invite could not be revoked. Please retry.");}
+  setInviteBusy(false);
+ };
  const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:kind.startsWith("production_")?Film:Wallet;
- const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · runs at the saved time":kind==="settings_redeem"?"One code, checked once · receipt here":kind==="settings_captions"?"One default for new productions · receipt here":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · runs at the saved time":kind==="settings_redeem"?"One code, checked once · receipt here":kind==="settings_captions"?"One default for new productions · receipt here":kind==="settings_invite"?"One invite, saved for their email · receipt here":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
  if(kind.startsWith("scheduled")&&schedDone)return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Clock size={18}/></span><div><b>{title}</b><small>{schedReceipt||(liveTasks?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" · "+liveTasks.filter(t=>t.status==="active").length+" active":subtitle)}</small></div></header></section>;
- if(done&&!kind.startsWith("scheduled"))return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{captionsReceipt||redeemReceipt||v16CardReceipt(kind,text)}</small></div></header><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>setDone(false)}>Show</button></div></section>;
+ if(done&&!kind.startsWith("scheduled"))return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{inviteReceipt||captionsReceipt||redeemReceipt||v16CardReceipt(kind,text)}</small></div></header><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>setDone(false)}>Show</button></div></section>;
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
@@ -320,7 +375,8 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
   kind.startsWith("scheduled")?<><p>{liveTasks&&kind!=="scheduled_create"?(liveTasks.length?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" \u00b7 "+liveTasks.filter(t=>t.status==="active").length+" active":"No schedules saved yet"):subtitle}</p>{liveTasks?(liveTasks.length?liveTasks.slice(0,6).map(t=><div key={t.id}><p>{scheduledTaskLine(t)}</p><div className="v16-inline-actions">{t.status==="active"?<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"paused")}>Pause</button>:<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"active")}>Resume</button>}<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"cancelled")}>Cancel schedule</button></div></div>):kind==="scheduled_create"?rows.map((r,i)=><p key={i}>{r}</p>):<p>Say: schedule a task to check trends every day at 9am.</p>):rows.map((r,i)=><p key={i}>{r}</p>)}{schedReceipt&&<p role="status">{schedReceipt}</p>}<div className="v16-inline-info"><Clock size={16}/> Spark checks every minute. A paused schedule will not run.</div><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>onPrompt("Show my scheduled tasks")}>Show my scheduled tasks</button><button style={{minHeight:44}} onClick={()=>setSchedDone(true)}>Done</button></div></>:
   kind==="settings_redeem"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<label style={{display:"block"}}>Coupon code<input aria-label="Coupon code" autoComplete="off" autoCapitalize="characters" spellCheck={false} value={redeemCode} onChange={e=>setRedeemCode(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void redeemAction();}} placeholder="Enter your code" style={{display:"block",width:"100%",minHeight:44,marginTop:6,boxSizing:"border-box"}}/></label>{redeemReceipt&&<p role="status">{redeemReceipt}</p>}<button className="v16-primary-card" style={{minHeight:44}} disabled={redeemBusy||!redeemCode.trim()} onClick={()=>void redeemAction()}>{redeemBusy?"Checking code\u2026":"Redeem code"}</button></>:
   kind==="settings_captions"?<><p>{captionsOn===null?subtitle:"Captions are currently "+(captionsOn?"on":"off")+" for new productions."}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}{captionsReceipt&&<p role="status">{captionsReceipt}</p>}<div className="v16-inline-actions"><button style={{minHeight:44}} disabled={captionsBusy||captionsOn===true} onClick={()=>void captionsAction(true)}>{captionsBusy?"Saving…":"Turn captions on"}</button><button style={{minHeight:44}} disabled={captionsBusy||captionsOn===false} onClick={()=>void captionsAction(false)}>Turn captions off</button></div></>:
-  kind.startsWith("settings_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Not connected yet — nothing was changed and no receipt was issued.</div><button className="v16-primary-card" disabled>{kind==="settings_invite"?"Send invite · invites unavailable":"Enable push · notifications unavailable"}</button></>:
+  kind==="settings_invite"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}{inviteWaiting.map((inv:any)=><div key={inv.id}><p>An invite is waiting for your email: join {inv.brandName||"a brand"} as {inv.role}.</p><div className="v16-inline-actions"><button style={{minHeight:44}} disabled={inviteBusy} onClick={()=>void acceptInviteAction(inv)}>Accept invite</button></div></div>)}{inviteBrands.length>1&&<label style={{display:"block"}}>Brand<select aria-label="Brand" value={inviteBrandId} onChange={e=>setInviteBrandId(e.target.value)} style={{display:"block",width:"100%",minHeight:44,marginTop:6,boxSizing:"border-box"}}>{inviteBrands.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}<label style={{display:"block"}}>Their email<input aria-label="Their email" type="email" autoComplete="off" spellCheck={false} value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void inviteAction();}} placeholder="name@example.com" style={{display:"block",width:"100%",minHeight:44,marginTop:6,boxSizing:"border-box"}}/></label><label style={{display:"block"}}>Role<select aria-label="Role" value={inviteRole} onChange={e=>setInviteRole(e.target.value as "viewer"|"editor")} style={{display:"block",width:"100%",minHeight:44,marginTop:6,boxSizing:"border-box"}}><option value="editor">Editor — can see and update the brand</option><option value="viewer">Viewer — can see the brand</option></select></label>{inviteReceipt&&<p role="status">{inviteReceipt}</p>}<button className="v16-primary-card" style={{minHeight:44}} disabled={inviteBusy||!inviteBrandId||!inviteEmail.trim()} onClick={()=>void inviteAction()}>{inviteBusy?"Saving invite\u2026":inviteBrands.length?"Save invite":"Save invite · no brand you own found"}</button>{inviteSent.length>0&&<><p>Pending invites you sent:</p>{inviteSent.slice(0,5).map((inv:any)=><div key={inv.id}><p>{inv.email} · {inv.role} · pending</p><div className="v16-inline-actions"><button style={{minHeight:44}} disabled={inviteBusy} onClick={()=>void revokeInviteAction(inv)}>Revoke</button></div></div>)}</>}</>:
+  kind.startsWith("settings_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Not connected yet — nothing was changed and no receipt was issued.</div><button className="v16-primary-card" disabled>Enable push · notifications unavailable</button></>:
   kind.startsWith("production_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={()=>onPrompt("Show me the latest cut")}>Show latest cut</button><button onClick={onGallery}>Open Spark Studio</button></div></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
   <><small>{subtitle}</small>{rows.map((r,i)=>{const [heading,...parts]=r.split(" · ");return <article className="v16-insight-row" key={i}><b>{heading}</b>{parts.length>0&&<p>{parts.join(" · ")}</p>}</article>})}{kind==="trend"&&<button className="v16-primary-card" onClick={()=>onPrompt("Help me develop an original idea from my saved research")}>Discuss ideas</button>}</>}

@@ -127,7 +127,7 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.equal(v16ReadOnlyIntent("Don't turn captions on"),undefined);
  assert.equal(v16ReadOnlyIntent("Make a film about captions"),undefined);
  assert.equal(v16ReadOnlyIntent("Invite a character to the story"),undefined);
- for(const kind of ["settings_invite","settings_push"] as const){
+ for(const kind of ["settings_push"] as const){
   const card=makeV16CardText(kind,{ready:true,balance:50});
   assert.equal(v16SnapshotKind(card),kind);
   assert.match(card,/not connected yet/);
@@ -143,7 +143,12 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.match(redeemCard,/nothing redeemed yet/);
  assert.match(redeemCard,/once per account/);
  assert.doesNotMatch(redeemCard,/not connected yet|credits added/);
- assert.match(makeV16CardText("settings_invite",{ready:true}),/nobody has been invited/);
+ const inviteCard=makeV16CardText("settings_invite",{ready:true});
+ assert.equal(v16SnapshotKind(inviteCard),"settings_invite");
+ assert.match(inviteCard,/nobody invited yet/);
+ assert.match(inviteCard,/Spark sends no email/);
+ assert.match(inviteCard,/sign in with that email/);
+ assert.doesNotMatch(inviteCard,/not connected yet/);
  assert.match(makeV16CardText("settings_push",{ready:true}),/no notification permission was requested/);
 });
 
