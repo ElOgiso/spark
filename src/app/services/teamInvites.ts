@@ -90,15 +90,26 @@ async function inviteClient(): Promise<{ supabase: any; userId: string; email: s
 }
 
 /** Brands the signed-in user owns (only owners can invite). */
-export async function listOwnedBrands(): Promise<{ id: string; name: string }[]> {
+export async function listOwnedBrands(): Promise<{ id: string; name: string; label: string }[]> {
   try {
     const ctx = await inviteClient();
     if (!ctx) return [];
     const { data, error } = await ctx.supabase
-      .from("brands").select("id,name").eq("owner_id", ctx.userId).order("created_at");
+      .from("brands").select("id,name,created_at").eq("owner_id", ctx.userId).order("created_at");
     if (error || !Array.isArray(data)) return [];
-    return data.filter((b: any) => b && typeof b.id === "string")
-      .map((b: any) => ({ id: b.id, name: typeof b.name === "string" && b.name ? b.name : "Your brand" }));
+    const rows = data.filter((b: any) => b && typeof b.id === "string")
+      .map((b: any) => ({ id: b.id, name: typeof b.name === "string" && b.name ? b.name : "Your brand", created: b.created_at }));
+    // Duplicate brand names (signed-in QC: four "Draft Brand") would make
+    // the picker meaningless, so same-name brands carry their created date.
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(r.name, (counts.get(r.name) || 0) + 1);
+    return rows.map((r) => {
+      const when = typeof r.created === "string" ? new Date(r.created) : null;
+      const label = (counts.get(r.name) || 0) > 1 && when && !Number.isNaN(when.getTime())
+        ? r.name + " · created " + when.toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+        : r.name;
+      return { id: r.id, name: r.name, label };
+    });
   } catch { return []; }
 }
 
