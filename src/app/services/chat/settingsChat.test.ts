@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS,
+  parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -117,4 +117,19 @@ test("media generation requests are detected for the production-off gate", async
   assert.equal(mediaGenerationRequestKind("show my credits"), null);
   assert.equal(mediaGenerationRequestKind("make a film about a village chief"), "video");
   assert.equal(mediaGenerationRequestKind("hello"), null);
+});
+
+test("focused inline: one request shows only what was asked for", () => {
+  const single = settingsCardLayout({ section: "AI models", focusKey: "ai.routing.superSpark" }) as any;
+  assert.equal(single.mode, "single"); assert.equal(single.rows.length, 1);
+  assert.equal(single.rows[0].label, "Chat model");
+  const models = settingsCardLayout({ section: "AI models" }) as any;
+  assert.equal(models.mode, "section");
+  assert.deepEqual(models.rows.map((d: any) => d.label),
+    ["Chat model", "Storyboard image model", "Video generation model", "Voice model"]);
+  assert.equal(models.rows.length + models.moreRows.length, 14);
+  assert.equal((settingsCardLayout({}) as any).mode, "index");
+  assert.equal((settingsCardLayout({ section: "All" }) as any).mode, "all");
+  assert.deepEqual(parseSettingsCommand("show all settings"), { type: "show", section: "All" });
+  assert.deepEqual(parseSettingsCommand("open the provider settings"), { type: "show", section: "AI models" });
 });

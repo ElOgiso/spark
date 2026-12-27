@@ -216,6 +216,7 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // word settings: "open the provider settings" used to fall through to
   // the model, which replied it cannot open settings (2026-12-26).
   const show = p.match(/^(?:show|open|list|view|see|go to)?\s*(?:my |our |the )?(?:(\w+(?: \w+)?) )?(settings|controls|preferences|setting tab)(?:\s+for\s+(.+))?$/);
+  if (show && show[1] === "all") return { type: "show", section: "All" };
   if (show && (!show[1] || SECTION_ALIASES[show[1].split(" ")[0]] || SECTION_ALIASES[show[1]])) {
     const section = SECTION_ALIASES[(show[3] ? clean(show[3]).split(" ")[0] : show[1]?.split(" ")[0]) || ""];
     return { type: "show", section };
@@ -368,4 +369,39 @@ export function mediaGenerationRequestKind(text: string): "image" | "video" | "v
   if (/\b(voice ?over|narration|voice note|audio)\b/.test(lower)) return "voice";
   if (/\b(image|picture|photo|thumbnail|poster|illustration|artwork)\b/.test(lower)) return "image";
   return null;
+}
+
+/* ---------- Focused inline card layout (Sparkly 2026-12-26) ---------- */
+
+/**
+ * One request = one focused card. A named setting shows alone; a named
+ * section shows only that section (AI models slimmed to the four models
+ * people actually change, the rest behind an explicit "more" tap); a bare
+ * "show settings" shows the section index only. Every row and tab appears
+ * together only when the user asked for all settings (section "All").
+ */
+export const PRIMARY_MODEL_KEYS = [
+  "ai.routing.superSpark", "ai.routing.storyboardImages",
+  "ai.routing.videoGeneration", "ai.routing.voice",
+];
+export type SettingsCardLayout =
+  | { mode: "single"; rows: SettingDef[] }
+  | { mode: "section"; section: string; rows: SettingDef[]; moreRows: SettingDef[] }
+  | { mode: "index"; sections: string[] }
+  | { mode: "all"; sections: string[] };
+export function settingsCardLayout(payload: { section?: string; focusKey?: string }): SettingsCardLayout {
+  const focus = payload.focusKey ? settingDef(payload.focusKey) : undefined;
+  if (focus) return { mode: "single", rows: [focus] };
+  if (payload.section === "All") return { mode: "all", sections: SETTING_SECTIONS };
+  if (payload.section && payload.section !== "Channels") {
+    const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
+    if (payload.section === "AI models") {
+      return { mode: "section", section: payload.section,
+        rows: rows.filter((d) => PRIMARY_MODEL_KEYS.includes(d.key)),
+        moreRows: rows.filter((d) => !PRIMARY_MODEL_KEYS.includes(d.key)) };
+    }
+    return { mode: "section", section: payload.section, rows, moreRows: [] };
+  }
+  if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
+  return { mode: "index", sections: SETTING_SECTIONS };
 }
