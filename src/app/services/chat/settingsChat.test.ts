@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout, settingsCardViewState,
   supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT,
-  collapseSettingsCardPayload, expandSettingsCardPayload, SETTINGS_CARD_CLOSED_RECEIPT,
+  collapseSettingsCardPayload, expandSettingsCardPayload, SETTINGS_CARD_CLOSED_RECEIPT, applySettingsSetVerified,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -185,4 +185,45 @@ test("Done receipt keeps the card encoded so Show reopens it", () => {
   assert.deepEqual(supersededSettingsCardIds([
     { id: "c1", sender: "spark", text: encodeSettingsCard(collapsed) },
   ]), ["c1"]);
+});
+
+test("set receipt follows the verified save, never a blind true", async () => {
+  const calls: any[] = [];
+  const setters = (result: boolean): any => ({
+    updateBrand: async (d: any) => { calls.push(["brand", d]); return result; },
+    updateCharacter: async (d: any) => { calls.push(["character", d]); return result; },
+    updateAutomationMode: async (v: string) => { calls.push(["automation", v]); return result; },
+    updateProductionMode: async (v: string) => { calls.push(["productionMode", v]); return result; },
+    toggleProductionGeneration: (on: boolean) => { calls.push(["gate", on]); return result; },
+    updateFormatSettings: async (d: any) => { calls.push(["format", d]); return result; },
+    updateCreditSettings: async (d: any) => { calls.push(["credit", d]); return result; },
+    updateAISettings: async (d: any) => { calls.push(["ai", d]); return result; },
+    applyTheme: (v: string) => { calls.push(["theme", v]); return result; },
+  });
+  const current = { brandAudience: { primary: "Old" }, characterVoice: { name: "A" }, aiSettings: { routing: { chat: "auto" } } };
+  const set = (key: string, value: string): any =>
+    ({ type: "set", key, value, label: key, display: value, needsConfirm: false });
+  // Every group reports failure when its setter's verified result is false,
+  // so chat says "could not be saved" instead of a false Done.
+  for (const [key, value] of [
+    ["brand.name", "New"], ["brand.audience", "Founders"], ["character.voiceTone", "Warm"],
+    ["automationMode", "balanced"], ["productionMode", "Hybrid"], ["productionGeneration", "off"],
+    ["format.aspectRatio", "portrait"], ["credit.dailyLimit", "10"],
+    ["ai.routing.chat", "gpt"], ["theme", "slate"], ["unknown.key", "x"],
+  ] as const) {
+    assert.equal(await applySettingsSetVerified(set(key, value), setters(false), current), false, key);
+    if (key !== "unknown.key")
+      assert.equal(await applySettingsSetVerified(set(key, value), setters(true), current), true, key);
+  }
+  // Merges keep the untouched fields, exactly as the inline card shows them.
+  await applySettingsSetVerified(set("brand.audience", "Founders"), setters(true), current);
+  assert.deepEqual(calls.at(-1), ["brand", { audience: { primary: "Founders" } }]);
+  await applySettingsSetVerified(set("character.voiceTone", "Warm"), setters(true), current);
+  assert.deepEqual(calls.at(-1), ["character", { voice: { name: "A", tone: "Warm" } }]);
+  await applySettingsSetVerified(set("ai.routing.videoGeneration", "muse"), setters(true), current);
+  assert.deepEqual(calls.at(-1), ["ai", { routing: { chat: "auto", videoGeneration: "muse" } }]);
+  // A missing optional setter is a failure, not a success.
+  const bare = setters(true); delete bare.updateAISettings; delete bare.toggleProductionGeneration;
+  assert.equal(await applySettingsSetVerified(set("ai.routing.chat", "gpt"), bare, current), false);
+  assert.equal(await applySettingsSetVerified(set("productionGeneration", "on"), bare, current), false);
 });

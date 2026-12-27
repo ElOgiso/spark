@@ -93,7 +93,7 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, applySettingsSetVerified, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
@@ -1077,41 +1077,21 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
     setReplyAnnouncement(pendingLabel||"Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
   };
-  const applySettingsSet = async (action:Extract<SettingsAction,{type:"set"}>): Promise<boolean> => {
-    const {key,value}=action;
-    if (key.startsWith("brand.")) {
-      const field=key.slice(6);
-      updateBrand(field==="audience" ? {audience:{...(brand?.audience||{}),primary:value}} : {[field]:value});
-      return true;
-    }
-    if (key.startsWith("character.")) {
-      const field=key.slice(10);
-      if (field==="voiceName") updateCharacter({voice:{...(character?.voice||{}),name:value}});
-      else if (field==="voiceLanguage") updateCharacter({voice:{...(character?.voice||{}),language:value}});
-      else if (field==="voiceTone") updateCharacter({voice:{...(character?.voice||{}),tone:value}});
-      else updateCharacter({[field]:value});
-      return true;
-    }
-    if (key==="automationMode") { updateAutomationMode(value as any); return true; }
-    if (key==="productionMode") { sparkState.updateProductionMode?.(value); return true; }
-    if (key==="productionGeneration") { sparkState.toggleProductionGeneration?.(value==="on"); return true; }
-    if (key.startsWith("format.")) {
-      const field=key.slice(7);
-      const coerced = field==="targetDurationSec" ? Number(value)
-        : field==="cinematicCraft"||field==="singleLocation" ? value==="on" : value;
-      return (await updateFormatSettings({[field]:coerced})) === true;
-    }
-    if (key.startsWith("credit.")) {
-      return (await updateCreditSettings({[key.slice(7)]:Number(value)})) === true;
-    }
-    if (key.startsWith("ai.routing.")) {
-      const cat=key.slice(11); const current=sparkState.aiSettings||{routing:{}};
-      sparkState.updateAISettings?.({...current,routing:{...current.routing,[cat]:value}});
-      return true;
-    }
-    if (key==="theme") { applyTheme(value as any); return true; }
-    return false;
-  };
+  const applySettingsSet = async (action:Extract<SettingsAction,{type:"set"}>): Promise<boolean> =>
+    // Await the verified persist result for every group (hourly 1260f8e made
+    // brand/character/automation/production/routing setters return it);
+    // theme returns its own verified boolean (hourly ad3eab7); the production
+    // gate verifies by read-back of the local write.
+    applySettingsSetVerified(action, {
+      updateBrand, updateCharacter, updateAutomationMode,
+      updateProductionMode: sparkState.updateProductionMode,
+      toggleProductionGeneration: sparkState.toggleProductionGeneration
+        ? (on:boolean) => { sparkState.toggleProductionGeneration?.(on); return ProductionGenerationGuard.isEnabled(brand?.id) === on; }
+        : undefined,
+      updateFormatSettings, updateCreditSettings,
+      updateAISettings: sparkState.updateAISettings,
+      applyTheme: (value:string) => applyTheme(value as any) === true,
+    }, { brandAudience: brand?.audience, characterVoice: character?.voice, aiSettings: sparkState.aiSettings });
   const handleSettingsCommand = async (commandText:string, scope:string, fullScope:string): Promise<boolean> => {
     const action=parseSettingsCommand(commandText);
     if (!action) return false;

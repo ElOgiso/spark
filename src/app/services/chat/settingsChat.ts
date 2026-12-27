@@ -468,3 +468,83 @@ export function settingsCardViewState(payload: { section?: string; focusKey?: st
     moreOpen: layout.mode === "all",
   };
 }
+
+/**
+ * Apply one parsed "set" through the real settings setters and report only
+ * the verified outcome. Brand/character/automation/production/routing
+ * setters return Promise<boolean> from the actual persist result (hourly
+ * 1260f8e); format/credit already did. Chat used to return true blindly for
+ * the first group, so its "Done — X is now Y" receipt could claim a save
+ * that never landed. Theme and the production-generation gate are local:
+ * their closures return a read-back of what was just written, never a bare
+ * true. A missing setter is a failure, not a success.
+ */
+export interface SettingsSetters {
+  updateBrand: (data: any) => Promise<boolean>;
+  updateCharacter: (data: any) => Promise<boolean>;
+  updateAutomationMode: (value: string) => Promise<boolean>;
+  updateProductionMode?: (value: string) => Promise<boolean>;
+  toggleProductionGeneration?: (on: boolean) => boolean;
+  updateFormatSettings: (data: any) => Promise<boolean>;
+  updateCreditSettings: (data: any) => Promise<boolean>;
+  updateAISettings?: (settings: any) => Promise<boolean>;
+  applyTheme: (value: string) => boolean;
+}
+export interface SettingsSetCurrent {
+  brandAudience?: any;
+  characterVoice?: any;
+  aiSettings?: any;
+}
+export async function applySettingsSetVerified(
+  action: Extract<SettingsAction, { type: "set" }>,
+  setters: SettingsSetters,
+  current: SettingsSetCurrent,
+): Promise<boolean> {
+  const { key, value } = action;
+  if (key.startsWith("brand.")) {
+    const field = key.slice(6);
+    return (await setters.updateBrand(
+      field === "audience"
+        ? { audience: { ...(current.brandAudience || {}), primary: value } }
+        : { [field]: value },
+    )) === true;
+  }
+  if (key.startsWith("character.")) {
+    const field = key.slice(10);
+    const voice = current.characterVoice || {};
+    const data =
+      field === "voiceName" ? { voice: { ...voice, name: value } }
+      : field === "voiceLanguage" ? { voice: { ...voice, language: value } }
+      : field === "voiceTone" ? { voice: { ...voice, tone: value } }
+      : { [field]: value };
+    return (await setters.updateCharacter(data)) === true;
+  }
+  if (key === "automationMode") return (await setters.updateAutomationMode(value)) === true;
+  if (key === "productionMode") {
+    if (!setters.updateProductionMode) return false;
+    return (await setters.updateProductionMode(value)) === true;
+  }
+  if (key === "productionGeneration") {
+    if (!setters.toggleProductionGeneration) return false;
+    return setters.toggleProductionGeneration(value === "on") === true;
+  }
+  if (key.startsWith("format.")) {
+    const field = key.slice(7);
+    const coerced = field === "targetDurationSec" ? Number(value)
+      : field === "cinematicCraft" || field === "singleLocation" ? value === "on" : value;
+    return (await setters.updateFormatSettings({ [field]: coerced })) === true;
+  }
+  if (key.startsWith("credit.")) {
+    return (await setters.updateCreditSettings({ [key.slice(7)]: Number(value) })) === true;
+  }
+  if (key.startsWith("ai.routing.")) {
+    if (!setters.updateAISettings) return false;
+    const cat = key.slice(11);
+    const settings = current.aiSettings || { routing: {} };
+    return (await setters.updateAISettings({
+      ...settings, routing: { ...settings.routing, [cat]: value },
+    })) === true;
+  }
+  if (key === "theme") return setters.applyTheme(value) === true;
+  return false;
+}
