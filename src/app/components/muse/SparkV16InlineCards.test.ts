@@ -127,13 +127,17 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.equal(v16ReadOnlyIntent("Don't turn captions on"),undefined);
  assert.equal(v16ReadOnlyIntent("Make a film about captions"),undefined);
  assert.equal(v16ReadOnlyIntent("Invite a character to the story"),undefined);
- for(const kind of ["settings_redeem","settings_invite","settings_captions","settings_push"] as const){
+ for(const kind of ["settings_invite","settings_captions","settings_push"] as const){
   const card=makeV16CardText(kind,{ready:true,balance:50});
   assert.equal(v16SnapshotKind(card),kind);
   assert.match(card,/not connected yet|No global captions switch yet/);
   assert.doesNotMatch(card,/success|enabled\.|sent\.|applied\.|turned on\./i);
  }
- assert.match(makeV16CardText("settings_redeem",{ready:true}),/no code has been redeemed/);
+ const redeemCard=makeV16CardText("settings_redeem",{ready:true,balance:50});
+ assert.equal(v16SnapshotKind(redeemCard),"settings_redeem");
+ assert.match(redeemCard,/nothing redeemed yet/);
+ assert.match(redeemCard,/once per account/);
+ assert.doesNotMatch(redeemCard,/not connected yet|credits added/);
  assert.match(makeV16CardText("settings_invite",{ready:true}),/nobody has been invited/);
  assert.match(makeV16CardText("settings_push",{ready:true}),/no notification permission was requested/);
 });
