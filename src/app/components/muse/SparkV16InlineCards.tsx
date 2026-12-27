@@ -240,12 +240,24 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
  ].join("\n");
 }
 export function v16SnapshotKind(text:string):V16CardKind|undefined{return (Object.keys(headers) as V16CardKind[]).find(k=>text.startsWith(headers[k]+"\n"));}
+/**
+ * Focused inline (Sparkly 2026-12-26): one request = one focused card +
+ * receipt, collapse after done. Every card kind collapses to this
+ * one-line receipt (title stays in the header, this is the summary
+ * under it); scheduled cards already did, the rest stayed full in
+ * chat history with no Done at all.
+ */
+export function v16CardReceipt(_kind:V16CardKind,text:string):string{
+ const [,subtitle]=text.split("\n");
+ return clean(subtitle||"",140)||"Done";
+}
 export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardKind;text:string;onPrompt:(q:string)=>void;onGallery:()=>void}){
  const [title,subtitle,...rows]=text.split("\n");
  const [liveTasks,setLiveTasks]=React.useState<ScheduledTaskRow[]|null>(null);
  const [schedReceipt,setSchedReceipt]=React.useState("");
  const [schedBusy,setSchedBusy]=React.useState("");
  const [schedDone,setSchedDone]=React.useState(false);
+ const [done,setDone]=React.useState(false);
  React.useEffect(()=>{
   if(!kind.startsWith("scheduled"))return;
   let alive=true;
@@ -265,6 +277,7 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
  const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:kind.startsWith("production_")?Film:Wallet;
  const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · runs at the saved time":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
  if(kind.startsWith("scheduled")&&schedDone)return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Clock size={18}/></span><div><b>{title}</b><small>{schedReceipt||(liveTasks?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" · "+liveTasks.filter(t=>t.status==="active").length+" active":subtitle)}</small></div></header></section>;
+ if(done&&!kind.startsWith("scheduled"))return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{v16CardReceipt(kind,text)}</small></div></header><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>setDone(false)}>Show</button></div></section>;
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
@@ -274,5 +287,6 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
   kind.startsWith("production_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={()=>onPrompt("Show me the latest cut")}>Show latest cut</button><button onClick={onGallery}>Open Spark Studio</button></div></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:
   <><small>{subtitle}</small>{rows.map((r,i)=>{const [heading,...parts]=r.split(" · ");return <article className="v16-insight-row" key={i}><b>{heading}</b>{parts.length>0&&<p>{parts.join(" · ")}</p>}</article>})}{kind==="trend"&&<button className="v16-primary-card" onClick={()=>onPrompt("Help me develop an original idea from my saved research")}>Discuss ideas</button>}</>}
+  {!kind.startsWith("scheduled")&&<div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>setDone(true)}>Done</button></div>}
  </section>;
 }

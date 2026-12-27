@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection,parseScheduledCreate,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
+import {makeV16CardText,v16ReadOnlyIntent,v16SnapshotKind,checkoutSelection,parseScheduledCreate,v16CardReceipt,V16_PLANS,V16_REFILL_PACKS} from "./SparkV16InlineCards";
 test("approved cards read snapshots, never imply model generation or payment",()=>{
  assert.equal(v16ReadOnlyIntent("Show my actual analytics"),"analytics");
  assert.equal(v16ReadOnlyIntent("What is trending for my project?"),"trend");
@@ -161,4 +161,16 @@ test("production list and review queue show real records, never invented status"
  const empty=makeV16CardText("production_review",{ready:true,productions:[],pendingReviews:[]});
  assert.match(empty,/Nothing is awaiting your review right now/);
  assert.match(makeV16CardText("production_list",{ready:true}),/No productions saved in this workspace yet/);
+});
+
+test("every focused card collapses to a one-line receipt after Done",()=>{
+ // Credits receipt keeps the balance the user asked for.
+ assert.equal(v16CardReceipt("credits",makeV16CardText("credits",{ready:true,balance:50})),"50 credits available");
+ assert.equal(v16CardReceipt("credits",makeV16CardText("credits",{ready:true,balance:null})),"Balance unavailable");
+ // Plans/production/settings receipts are the card summary, one line.
+ for(const kind of ["plans","refill","production_list","production_review","settings_push","trend","analytics","first_clip"] as const){
+  const receipt=v16CardReceipt(kind,makeV16CardText(kind,{ready:true,balance:50}));
+  assert.ok(receipt.length>0&&receipt.length<=140&&!receipt.includes("\n"),kind+" receipt: "+receipt);
+ }
+ assert.match(v16CardReceipt("production_review",makeV16CardText("production_review",{ready:true,pendingReviews:[]})),/0 items awaiting review/);
 });
