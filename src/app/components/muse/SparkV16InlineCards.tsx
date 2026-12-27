@@ -50,7 +50,8 @@ export function v16ReadOnlyIntent(prompt:string):V16CardKind|undefined{
  }
  // Scheduled-task asks open the scheduled card wired to the real
  // scheduled_tasks backend (create/list/pause/cancel); the firing worker
- // is not connected yet and the card says so. Before this, a create ask
+ // is live (pg_cron checks every minute, 84b3c7e) and the card shows each
+ // schedule's last run/result. Before this, a create ask
  // fell through to a bare
  // "Want me to proceed?" and list/pause were improvised by the LLM.
  // Conservative: explicit schedule/reminder wording, never negations,
@@ -105,13 +106,15 @@ export function checkoutSelection(prompt:string):string|undefined{
  return undefined;
 }
 
-export interface ScheduledTaskRow{id:string;prompt:string;kind:string;time_of_day:string;weekday:number|null;timezone:string;status:string;next_run_at:string}
+export interface ScheduledTaskRow{id:string;prompt:string;kind:string;time_of_day:string;weekday:number|null;timezone:string;status:string;next_run_at:string;last_run_at?:string|null;last_result?:string|null}
 const WEEKDAYS=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
 export function scheduledTaskLine(t:ScheduledTaskRow):string{
  const when=t.kind==="weekly"&&t.weekday!=null?"Weekly "+WEEKDAYS[t.weekday][0].toUpperCase()+WEEKDAYS[t.weekday].slice(1):t.kind==="daily"?"Daily":"Once";
  const next=t.next_run_at?new Date(t.next_run_at):null;
  const nextText=next&&!Number.isNaN(next.getTime())?" · next "+next.toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:t.timezone||undefined}):"";
- return clean(t.prompt,120)+" · "+when+" "+clean(t.time_of_day,5)+" "+clean(t.timezone,40)+" · "+(t.status==="active"?"Active":t.status==="paused"?"Paused":clean(t.status,20))+nextText;
+ const last=t.last_run_at?new Date(t.last_run_at):null;
+ const lastText=last&&!Number.isNaN(last.getTime())?" · last run "+last.toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:t.timezone||undefined})+(clean(t.last_result||"",160)?": "+clean(t.last_result||"",160):""):"";
+ return clean(t.prompt,120)+" · "+when+" "+clean(t.time_of_day,5)+" "+clean(t.timezone,40)+" · "+(t.status==="active"?"Active":t.status==="paused"?"Paused":clean(t.status,20))+nextText+lastText;
 }
 /**
  * Parse a create ask into the scheduled_tasks service input. Requires an
@@ -191,7 +194,7 @@ export function makeV16CardText(kind:V16CardKind, data:{ready:boolean;trends?:Vi
  ].join("\n");
  if(kind==="scheduled_create"||kind==="scheduled_list"||kind==="scheduled_pause"){
   const tasks=(data.scheduledTasks||[]).filter(t=>t&&clean(t.prompt));
-  const workerNote="Saved schedules are real and kept on your account. The firing worker is not connected yet, so a due task will not run or deliver results in this chat until that lands \u2014 nothing here claims a run happened.";
+  const workerNote="Saved schedules are real and kept on your account. Spark checks every minute and runs each active task at its saved time; its result is kept on the schedule and shown here as the last run.";
   if(kind==="scheduled_create"){
    if(data.scheduledCreated)return [lead,"Saved \u00b7 "+scheduledTaskLine(data.scheduledCreated),workerNote,"Ask \u201cShow my scheduled tasks\u201d to pause or cancel it."].join("\n");
    return [lead,"Nothing scheduled yet",data.scheduledError||"Tell me the task and its time, like: schedule a task to check trends every day at 9am.",workerNote].join("\n");
@@ -242,6 +245,7 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
  const [liveTasks,setLiveTasks]=React.useState<ScheduledTaskRow[]|null>(null);
  const [schedReceipt,setSchedReceipt]=React.useState("");
  const [schedBusy,setSchedBusy]=React.useState("");
+ const [schedDone,setSchedDone]=React.useState(false);
  React.useEffect(()=>{
   if(!kind.startsWith("scheduled"))return;
   let alive=true;
@@ -259,12 +263,13 @@ export function SparkV16InlineCard({kind,text,onPrompt,onGallery}:{kind:V16CardK
   setSchedBusy("");
  };
  const Icon=kind==="trend"?TrendingUp:kind==="analytics"?BarChart3:kind==="first_clip"?Film:kind==="plans"?Sparkles:kind.startsWith("scheduled")?Clock:kind.startsWith("settings_")?Sparkles:kind.startsWith("production_")?Film:Wallet;
- const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · firing worker not connected yet":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
+ const sub=kind==="trend"?"Research in this workspace":kind==="analytics"?"Saved performance":kind==="credits"?"Account balance":kind==="first_clip"?"Free · setup + one 15-30s clip":kind.startsWith("scheduled")?"Real schedules · runs at the saved time":kind.startsWith("settings_")?"Not connected yet · nothing changed":kind.startsWith("production_")?"Real workspace records · viewing changes nothing":"Demo estimates · checkout unavailable";
+ if(kind.startsWith("scheduled")&&schedDone)return <section className="v16-inline-insight" aria-label={title}><header><span className="v16-inline-icon"><Clock size={18}/></span><div><b>{title}</b><small>{schedReceipt||(liveTasks?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" · "+liveTasks.filter(t=>t.status==="active").length+" active":subtitle)}</small></div></header></section>;
  return <section className="v16-inline-insight" aria-label={title}>
   <header><span className="v16-inline-icon"><Icon size={18}/></span><div><b>{title}</b><small>{sub}</small></div></header>
   {kind==="credits"?<><strong className="v16-big-credit">{subtitle}</strong>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>View plans</button><button onClick={()=>onPrompt("Credit refill")}>Refill credits</button></div></>:
   kind==="plans"||kind==="refill"?<><p>{subtitle}</p><div className="v16-plan-grid">{rows.slice(0,-1).map((r,i)=>{const [name,...tail]=r.split(" · ");return <article key={i}><b>{name}</b><p>{tail.join(" · ")}</p><small>Demo estimate · not final pricing</small></article>})}</div>{rows.length>0&&<p>{rows[rows.length-1]}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Checkout unavailable — no payment will be taken and no receipt issued.</div><button className="v16-primary-card" disabled>{kind==="plans"?"Choose plan · checkout unavailable":"Refill · checkout unavailable"}</button>{kind==="refill"&&<div className="v16-inline-actions"><button onClick={()=>onPrompt("Show plans")}>Or view plans</button></div>}</>:
-  kind.startsWith("scheduled")?<><p>{liveTasks&&kind!=="scheduled_create"?(liveTasks.length?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" \u00b7 "+liveTasks.filter(t=>t.status==="active").length+" active":"No schedules saved yet"):subtitle}</p>{liveTasks?(liveTasks.length?liveTasks.slice(0,6).map(t=><div key={t.id}><p>{scheduledTaskLine(t)}</p><div className="v16-inline-actions">{t.status==="active"?<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"paused")}>Pause</button>:<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"active")}>Resume</button>}<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"cancelled")}>Cancel schedule</button></div></div>):kind==="scheduled_create"?rows.map((r,i)=><p key={i}>{r}</p>):<p>Say: schedule a task to check trends every day at 9am.</p>):rows.map((r,i)=><p key={i}>{r}</p>)}{schedReceipt&&<p role="status">{schedReceipt}</p>}<div className="v16-inline-info"><AlertTriangle size={16}/> Firing worker not connected yet — saved schedules will not run until it lands.</div><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>onPrompt("Show my scheduled tasks")}>Show my scheduled tasks</button></div></>:
+  kind.startsWith("scheduled")?<><p>{liveTasks&&kind!=="scheduled_create"?(liveTasks.length?liveTasks.length+" saved schedule"+(liveTasks.length===1?"":"s")+" \u00b7 "+liveTasks.filter(t=>t.status==="active").length+" active":"No schedules saved yet"):subtitle}</p>{liveTasks?(liveTasks.length?liveTasks.slice(0,6).map(t=><div key={t.id}><p>{scheduledTaskLine(t)}</p><div className="v16-inline-actions">{t.status==="active"?<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"paused")}>Pause</button>:<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"active")}>Resume</button>}<button style={{minHeight:44}} disabled={schedBusy===t.id} onClick={()=>void schedAction(t,"cancelled")}>Cancel schedule</button></div></div>):kind==="scheduled_create"?rows.map((r,i)=><p key={i}>{r}</p>):<p>Say: schedule a task to check trends every day at 9am.</p>):rows.map((r,i)=><p key={i}>{r}</p>)}{schedReceipt&&<p role="status">{schedReceipt}</p>}<div className="v16-inline-info"><Clock size={16}/> Spark checks every minute. A paused schedule will not run.</div><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>onPrompt("Show my scheduled tasks")}>Show my scheduled tasks</button><button style={{minHeight:44}} onClick={()=>setSchedDone(true)}>Done</button></div></>:
   kind.startsWith("settings_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-info"><AlertTriangle size={16}/> Not connected yet — nothing was changed and no receipt was issued.</div><button className="v16-primary-card" disabled>{kind==="settings_redeem"?"Redeem code · redemption unavailable":kind==="settings_invite"?"Send invite · invites unavailable":kind==="settings_captions"?"Captions · no global switch yet":"Enable push · notifications unavailable"}</button></>:
   kind.startsWith("production_")?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={()=>onPrompt("Show me the latest cut")}>Show latest cut</button><button onClick={onGallery}>Open Spark Studio</button></div></>:
   kind==="first_clip"?<><p>{subtitle}</p>{rows.map((r,i)=><p key={i}>{r}</p>)}<div className="v16-inline-actions"><button className="v16-primary-card" onClick={onGallery}>Open Spark Studio</button><button onClick={()=>onPrompt("Show plans")}>View plans</button></div></>:

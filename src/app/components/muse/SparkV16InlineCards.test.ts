@@ -97,14 +97,16 @@ test("scheduled-task asks open the honest card, never a fake schedule",()=>{
  assert.equal(v16SnapshotKind(makeV16CardText("scheduled_pause",{ready:true})),"scheduled_pause");
  const card=makeV16CardText("scheduled_create",{ready:true});
  assert.match(card,/Nothing scheduled yet/);
- assert.match(card,/firing worker is not connected yet/);
+ assert.match(card,/checks every minute and runs each active task at its saved time/);
+ assert.doesNotMatch(card,/not connected yet|will not run/);
  assert.doesNotMatch(card,/will run every|task created/i);
- // Real backend rows list with status; worker honesty stays.
- const row={id:"t1",prompt:"Check trends",kind:"daily",time_of_day:"09:00",weekday:null,timezone:"Africa/Lagos",status:"active",next_run_at:"2026-12-27T08:00:00.000Z"};
+ // Real backend rows list with status and last run/result; worker is live.
+ const row={id:"t1",prompt:"Check trends",kind:"daily",time_of_day:"09:00",weekday:null,timezone:"Africa/Lagos",status:"active",next_run_at:"2026-12-28T08:00:00.000Z",last_run_at:"2026-12-27T08:00:00.000Z",last_result:"Trends checked"};
  const list=makeV16CardText("scheduled_list",{ready:true,scheduledTasks:[row]});
  assert.match(list,/1 saved schedule · 1 active/);
  assert.match(list,/Check trends · Daily 09:00 Africa\/Lagos · Active/);
- assert.match(list,/will not run or deliver results/);
+ assert.match(list,/last run 27 Dec, 09:00: Trends checked/);
+ assert.doesNotMatch(list,/not connected yet|will not run/);
  assert.match(makeV16CardText("scheduled_list",{ready:true,scheduledTasks:[]}),/No schedules saved yet/);
  const saved=makeV16CardText("scheduled_create",{ready:true,scheduledCreated:row});
  assert.match(saved,/Saved · Check trends/);
