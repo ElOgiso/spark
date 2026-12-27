@@ -163,16 +163,16 @@ interface SparkContextType {
   sessions?: ConversationSession[];
   
   // Actions
-  updateBrand: (data: Partial<Brand>, opts?: { fromProposer?: boolean }) => void;
-  updateCharacter: (data: Partial<Character>) => void;
+  updateBrand: (data: Partial<Brand>, opts?: { fromProposer?: boolean }) => Promise<boolean>;
+  updateCharacter: (data: Partial<Character>) => Promise<boolean>;
   addSupportCharacter?: (character: Partial<Character>) => Promise<Character | null>;
   deleteSupportCharacter?: (characterId: string) => Promise<boolean>;
   resetWorkspace: () => void;
   wipeWorkspaceLearning?: () => Promise<boolean>;
   initializeBrandGenesis: (data: any) => Promise<void> | void;
-  updateAutomationMode: (mode: AutomationMode) => void;
-  updateProductionMode: (mode: ProductionMode) => void;
-  updateAISettings: (newSettings: AISettings) => void;
+  updateAutomationMode: (mode: AutomationMode) => Promise<boolean>;
+  updateProductionMode: (mode: ProductionMode) => Promise<boolean>;
+  updateAISettings: (newSettings: AISettings) => Promise<boolean>;
   updateCreditSettings: (newSettings: Partial<GenerationCreditSettings>) => Promise<boolean>;
   updateFormatSettings: (newSettings: Partial<ProductionFormatSettings>) => Promise<boolean>;
   createProductionFromSpark: (sparkOrId: string | ViralSpark) => { production: Production; reviewItem: ReviewItem } | void;
@@ -468,10 +468,10 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [state, state.brand?.id, currentUserId]);
 
-  const updateAISettings = (newSettings: AISettings) => {
+  const updateAISettings = async (newSettings: AISettings): Promise<boolean> => {
     setState((prev: any) => ({ ...prev, aiSettings: newSettings }));
     const brandId = getBrandWorkspaceId();
-    void persistAISettings(brandId, newSettings).then((ok) => {
+    const persisted = persistAISettings(brandId, newSettings).then((ok) => {
       if (ok === false) {
         NotificationService.addNotification({
           title: "Save Error",
@@ -480,7 +480,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           priority: "high",
         });
       }
-    });
+      return ok !== false;
+    }).catch(() => false);
     // Canonical dual-write: keep ModelRouter localStorage aligned with Spark aiSettings
     // so production + Super Spark + mobile/desktop share one routing truth.
     try {
@@ -493,6 +494,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.warn("[SparkContext] ModelRouter dual-write skipped:", err);
     }
+    return persisted;
   };
 
   const updateCreditSettings = useCallback(async (newSettings: Partial<GenerationCreditSettings>): Promise<boolean> => {
@@ -1212,7 +1214,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [state, currentUserId, activeBrandId, auth.isOnboardingComplete, auth.brand?.owner_id, workspaceLoad.status, workspaceLoad.brandId]);
 
-  const updateBrand = (brandData: Partial<Brand> & Record<string, any>, opts?: { fromProposer?: boolean }) => {
+  const updateBrand = async (brandData: Partial<Brand> & Record<string, any>, opts?: { fromProposer?: boolean }): Promise<boolean> => {
     const brandId = auth.brand?.id || getBrandWorkspaceId();
     if (!brandId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(brandId)) {
       console.error("[SparkContext] updateBrand failed: valid UUID brand ID required", brandId);
@@ -1222,7 +1224,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         type: "brand_rule_conflict",
         priority: "high",
       });
-      return;
+      return false;
     }
 
     const markPillars = !opts?.fromProposer && brandData.contentPillars !== undefined;
@@ -1246,32 +1248,35 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
     }));
 
-    void import("../backend/workspaceSync").then(({ persistBrandUpdate }) => {
-      void persistBrandUpdate(brandId, { ...brandData, settings: settingsPatch }).then((success) => {
-        if (success) {
-          NotificationService.addNotification({
-            title: "Brand Profile Saved",
-            description: "Profile updates persisted to cloud database.",
-            type: "system_update",
-            priority: "low",
-          });
-        } else {
-          NotificationService.addNotification({
-            title: "Save Error",
-            description: "Brand profile did not save. Try again.",
-            type: "brand_rule_conflict",
-            priority: "high",
-          });
-        }
-      });
-    });
+    try {
+      const { persistBrandUpdate } = await import("../backend/workspaceSync");
+      const success = await persistBrandUpdate(brandId, { ...brandData, settings: settingsPatch });
+      if (success) {
+        NotificationService.addNotification({
+          title: "Brand Profile Saved",
+          description: "Profile updates persisted to cloud database.",
+          type: "system_update",
+          priority: "low",
+        });
+      } else {
+        NotificationService.addNotification({
+          title: "Save Error",
+          description: "Brand profile did not save. Try again.",
+          type: "brand_rule_conflict",
+          priority: "high",
+        });
+      }
+      return success;
+    } catch {
+      return false;
+    }
   };
 
-  const updateCharacter = (characterData: Partial<Character>) => {
+  const updateCharacter = async (characterData: Partial<Character>): Promise<boolean> => {
     const brandId = auth.brand?.id || getBrandWorkspaceId();
     if (!brandId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(brandId)) {
       console.error("[SparkContext] updateCharacter failed: valid UUID brand ID required", brandId);
-      return;
+      return false;
     }
 
     let updatedChar: Character;
@@ -1284,9 +1289,21 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ...prev, character: updatedChar };
     });
 
-    void import("../backend/workspaceSync").then(({ persistCharacterUpdate }) => {
-      void persistCharacterUpdate(brandId, updatedChar!);
-    });
+    try {
+      const { persistCharacterUpdate } = await import("../backend/workspaceSync");
+      const success = await persistCharacterUpdate(brandId, updatedChar!);
+      if (!success) {
+        NotificationService.addNotification({
+          title: "Save Error",
+          description: "Character did not save. Try again.",
+          type: "brand_rule_conflict",
+          priority: "high",
+        });
+      }
+      return success;
+    } catch {
+      return false;
+    }
   };
 
   const addSupportCharacter = async (characterData: Partial<Character>): Promise<Character | null> => {
@@ -1874,7 +1891,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const updateAutomationMode = (mode: AutomationMode) => {
+  const updateAutomationMode = async (mode: AutomationMode): Promise<boolean> => {
     setState((prev: any) => ({
       ...prev,
       automationMode: mode,
@@ -1887,24 +1904,46 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : prev.brand,
     }));
     const brandId = getBrandWorkspaceId();
-    if (brandId) {
-      void import("../backend/workspaceSync").then(({ persistExecutiveModeUpdate }) => {
-        void persistExecutiveModeUpdate(brandId, { automationMode: mode });
-      });
+    if (!brandId) return false;
+    try {
+      const { persistExecutiveModeUpdate } = await import("../backend/workspaceSync");
+      const success = await persistExecutiveModeUpdate(brandId, { automationMode: mode });
+      if (!success) {
+        NotificationService.addNotification({
+          title: "Save Error",
+          description: "Automation mode did not save. Try again.",
+          type: "brand_rule_conflict",
+          priority: "high",
+        });
+      }
+      return success;
+    } catch {
+      return false;
     }
   };
 
-  const updateProductionMode = (mode: ProductionMode) => {
+  const updateProductionMode = async (mode: ProductionMode): Promise<boolean> => {
     setState((prev: any) => ({
       ...prev,
       productionMode: mode,
       brand: prev.brand ? { ...prev.brand, productionMode: mode } : prev.brand,
     }));
     const brandId = getBrandWorkspaceId();
-    if (brandId) {
-      void import("../backend/workspaceSync").then(({ persistExecutiveModeUpdate }) => {
-        void persistExecutiveModeUpdate(brandId, { productionMode: mode });
-      });
+    if (!brandId) return false;
+    try {
+      const { persistExecutiveModeUpdate } = await import("../backend/workspaceSync");
+      const success = await persistExecutiveModeUpdate(brandId, { productionMode: mode });
+      if (!success) {
+        NotificationService.addNotification({
+          title: "Save Error",
+          description: "Production mode did not save. Try again.",
+          type: "brand_rule_conflict",
+          priority: "high",
+        });
+      }
+      return success;
+    } catch {
+      return false;
     }
   };
 

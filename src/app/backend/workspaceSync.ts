@@ -1756,10 +1756,10 @@ export async function deleteBrandStorageAsset(
 }
 
 
-export async function persistCharacterUpdate(brandId: string, character: Character): Promise<void> {
-  if (!isSupabaseConfigured() || !isUuid(brandId)) return;
+export async function persistCharacterUpdate(brandId: string, character: Character): Promise<boolean> {
+  if (!isSupabaseConfigured() || !isUuid(brandId)) return false;
   const supabase = getSupabaseClient();
-  if (!supabase) return;
+  if (!supabase) return false;
 
   try {
     const appearancePayload = {
@@ -1785,7 +1785,7 @@ export async function persistCharacterUpdate(brandId: string, character: Charact
     const now = new Date().toISOString();
 
     if (character.id && isUuid(character.id)) {
-      await (supabase.from("characters") as any)
+      const { data, error } = await (supabase.from("characters") as any)
         .update({
           name: character.name || "Character",
           role: character.role || "host",
@@ -1794,8 +1794,14 @@ export async function persistCharacterUpdate(brandId: string, character: Charact
           voice: voicePayload,
           updated_at: now,
         })
-        .eq("id", character.id);
-      return;
+        .eq("id", character.id)
+        .select("id")
+        .maybeSingle();
+      if (error || !data) {
+        console.warn("[workspaceSync] Character update not saved:", error || "no matching row");
+        return false;
+      }
+      return true;
     }
 
     const { data: existing } = await (supabase.from("characters") as any)
@@ -1806,7 +1812,7 @@ export async function persistCharacterUpdate(brandId: string, character: Charact
       .limit(1);
 
     if (existing && existing.length > 0) {
-      await (supabase.from("characters") as any)
+      const { data, error } = await (supabase.from("characters") as any)
         .update({
           name: character.name || "Primary Host",
           role: character.role || "Primary Host",
@@ -1815,9 +1821,16 @@ export async function persistCharacterUpdate(brandId: string, character: Charact
           voice: voicePayload,
           updated_at: now,
         })
-        .eq("id", existing[0].id);
+        .eq("id", existing[0].id)
+        .select("id")
+        .maybeSingle();
+      if (error || !data) {
+        console.warn("[workspaceSync] Character update not saved:", error || "no matching row");
+        return false;
+      }
+      return true;
     } else {
-      await (supabase.from("characters") as any).insert({
+      const { error } = await (supabase.from("characters") as any).insert({
         id: crypto.randomUUID(),
         brand_id: brandId,
         name: character.name || "Primary Host",
@@ -1829,9 +1842,15 @@ export async function persistCharacterUpdate(brandId: string, character: Charact
         generation_rules: {},
         updated_at: now,
       });
+      if (error) {
+        console.warn("[workspaceSync] Character insert not saved:", error);
+        return false;
+      }
+      return true;
     }
   } catch (err) {
     console.warn("[workspaceSync] Character persist notice:", err);
+    return false;
   }
 }
 
@@ -1906,13 +1925,13 @@ export async function persistCharacterDelete(characterId: string): Promise<boole
   }
 }
 
-export async function persistExecutiveModeUpdate(brandId: string, patch: { automationMode?: string; productionMode?: string }) {
+export async function persistExecutiveModeUpdate(brandId: string, patch: { automationMode?: string; productionMode?: string }): Promise<boolean> {
   if (typeof localStorage !== "undefined" && patch.productionMode) {
     try {
       localStorage.setItem(`spark_production_mode_${brandId || "default"}`, patch.productionMode);
     } catch {}
   }
-  if (!isSupabaseConfigured() || !isUuid(brandId)) return;
+  if (!isSupabaseConfigured() || !isUuid(brandId)) return false;
   try {
     const summaryPatch: any = { brand_id: brandId };
     if (patch.automationMode) summaryPatch.automation_mode = patch.automationMode;
@@ -1927,7 +1946,11 @@ export async function persistExecutiveModeUpdate(brandId: string, patch: { autom
       summaryPatch.current_objectives = objectives;
     }
 
-    await executiveSummaryRepository.upsertSummary(summaryPatch);
+    const summaryRow = await executiveSummaryRepository.upsertSummary(summaryPatch);
+    if (!summaryRow) {
+      console.warn("[workspaceSync] Executive mode update not saved: summary upsert returned null");
+      return false;
+    }
 
     const supabase = getSupabaseClient();
     if (supabase) {
@@ -1949,11 +1972,21 @@ export async function persistExecutiveModeUpdate(brandId: string, patch: { autom
         brandPatch.settings = existingSettings;
       }
       if (patch.automationMode || patch.productionMode) {
-        await (supabase.from("brands") as any).update(brandPatch).eq("id", brandId);
+        const { data, error } = await (supabase.from("brands") as any)
+          .update(brandPatch)
+          .eq("id", brandId)
+          .select("id")
+          .maybeSingle();
+        if (error || !data) {
+          console.warn("[workspaceSync] Executive mode brand update not saved:", error || "no matching row");
+          return false;
+        }
       }
     }
+    return true;
   } catch (err) {
     console.warn("[workspaceSync] Executive mode update persist notice:", err);
+    return false;
   }
 }
 
