@@ -21,6 +21,7 @@ import {
   type EditorialEntryPolicy,
 } from "./eligibility";
 import { buildCaptionsFromSpec } from "./captions";
+import { cachedCaptionsDefault } from "../../captionsPreference";
 import { assembleAudioTracks, buildAudioMixInstructions } from "./audioMix";
 import { createDefaultVariants, resolveAspectDimensions } from "./variants";
 import { userFacingEditorialStatus } from "./userMessages";
@@ -32,6 +33,8 @@ export interface AssembleEditorialOptions {
   policy?: EditorialEntryPolicy;
   manualExceptionShotIds?: string[];
   language?: string;
+  /** Account captions default; omitted reads the cached saved preference. */
+  captionsEnabled?: boolean;
   /** When true, build planned layout even without assets (legacy / dry planning) */
   allowPlannedWithoutAssets?: boolean;
 }
@@ -215,12 +218,15 @@ export function assembleEditorialTimeline(
 
   const videoClips = tracks.find((t) => t.kind === "video")?.clips || [];
   const transitions = buildTransitionsFromClips(videoClips, frameRate);
-  const captions = buildCaptionsFromSpec({
-    spec,
-    frameRate,
-    shotPlacements: placements,
-    language: options.language,
-  });
+  const captionsEnabled = options.captionsEnabled ?? cachedCaptionsDefault();
+  const captions = captionsEnabled
+    ? buildCaptionsFromSpec({
+        spec,
+        frameRate,
+        shotPlacements: placements,
+        language: options.language,
+      })
+    : [];
 
   const durationFrames = cursor || secToFrames(spec.project.targetDurationSec || 0, frameRate);
   const status =
