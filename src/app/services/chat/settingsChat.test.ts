@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout,
+  parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout, settingsCardViewState,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -132,4 +132,16 @@ test("focused inline: one request shows only what was asked for", () => {
   assert.equal((settingsCardLayout({ section: "All" }) as any).mode, "all");
   assert.deepEqual(parseSettingsCommand("show all settings"), { type: "show", section: "All" });
   assert.deepEqual(parseSettingsCommand("open the provider settings"), { type: "show", section: "AI models" });
+});
+
+test("reused card re-syncs view state to the new payload", () => {
+  // Bare "show settings" then "show all settings" reuses one card message;
+  // the view state must switch from index to all, not stay on the index.
+  assert.deepEqual(settingsCardViewState({}),
+    { showAll: false, section: undefined, focusKey: undefined, moreOpen: false });
+  assert.deepEqual(settingsCardViewState({ section: "All" }),
+    { showAll: true, section: undefined, focusKey: undefined, moreOpen: true });
+  assert.equal(settingsCardViewState({ section: "AI models" }).section, "AI models");
+  assert.equal(settingsCardViewState({ section: "AI models", focusKey: "ai.routing.superSpark" }).focusKey,
+    "ai.routing.superSpark");
 });

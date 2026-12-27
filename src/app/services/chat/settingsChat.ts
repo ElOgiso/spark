@@ -405,3 +405,23 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   return { mode: "index", sections: SETTING_SECTIONS };
 }
+
+/**
+ * Card view state for a payload. The modal reuses one card message for
+ * every settings command, so the card must re-sync from this whenever the
+ * payload changes; useState initial values alone left "show all settings"
+ * looking unanswered after a bare "show settings" (signed-in QC
+ * 2026-12-27).
+ */
+export interface SettingsCardViewState {
+  showAll: boolean; section?: string; focusKey?: string; moreOpen: boolean;
+}
+export function settingsCardViewState(payload: { section?: string; focusKey?: string }): SettingsCardViewState {
+  const layout = settingsCardLayout(payload);
+  return {
+    showAll: layout.mode === "all",
+    section: layout.mode === "section" ? layout.section : undefined,
+    focusKey: layout.mode === "single" ? layout.rows[0].key : undefined,
+    moreOpen: layout.mode === "all",
+  };
+}

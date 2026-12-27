@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { SlidersHorizontal, Check, X, ChevronRight } from "lucide-react";
 import {
-  SETTING_DEFS, SETTING_SECTIONS, settingsCardLayout,
+  SETTING_DEFS, SETTING_SECTIONS, settingsCardLayout, settingsCardViewState,
   type SettingDef, type SettingsCardPayload,
 } from "../../services/chat/settingsChat";
 
@@ -21,12 +21,24 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse }: {
   onCollapse: (receipt: string) => void;
 }) {
   const layout = settingsCardLayout(payload);
-  const [showAll, setShowAll] = useState(layout.mode === "all");
-  const [section, setSection] = useState<string | undefined>(
-    layout.mode === "section" ? layout.section : undefined);
-  const [focusKey, setFocusKey] = useState<string | undefined>(
-    layout.mode === "single" ? layout.rows[0].key : undefined);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const initial = settingsCardViewState(payload);
+  const [showAll, setShowAll] = useState(initial.showAll);
+  const [section, setSection] = useState<string | undefined>(initial.section);
+  const [focusKey, setFocusKey] = useState<string | undefined>(initial.focusKey);
+  const [moreOpen, setMoreOpen] = useState(initial.moreOpen);
+  // The modal reuses this one card message for the next settings command,
+  // so a new payload must reset the view; otherwise "show all settings"
+  // after "show settings" kept the index and looked unanswered.
+  const payloadSig = [payload.section || "", payload.focusKey || "", payload.pendingLabel || ""].join("|");
+  const lastSig = useRef(payloadSig);
+  useEffect(() => {
+    if (lastSig.current === payloadSig) return;
+    lastSig.current = payloadSig;
+    const next = settingsCardViewState(payload);
+    setShowAll(next.showAll); setSection(next.section);
+    setFocusKey(next.focusKey); setMoreOpen(next.moreOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payloadSig]);
 
   const title = layout.mode === "single" && !showAll ? layout.rows[0].label
     : section && !showAll ? section : "Settings";
@@ -123,7 +135,7 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse }: {
             <button key={s} className="spark-settings-rowhead" style={{ minHeight: 44, width: "100%" }}
               onClick={() => { setSection(s); setMoreOpen(false); }}>
               <b>{s}</b>
-              <span>{s === "Channels" ? "" : SETTING_DEFS.filter((d) => d.section === s).length + " settings"} <ChevronRight size={14} /></span>
+              <span>{s === "Channels" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()} <ChevronRight size={14} /></span>
             </button>
           ))}
         </div>
