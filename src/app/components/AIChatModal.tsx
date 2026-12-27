@@ -100,7 +100,7 @@ import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
 import { encodeConnectCard, decodeConnectCard, connectRequest } from "../services/chat/connectChat";
-import { supersededFocusedCards } from "../services/chat/focusedCards";
+import { supersededFocusedCards, showV16CardUpdates, isV16CardCollapsed, expandV16CardText, v16CardTitle, V16_CARD_CLOSED_RECEIPT } from "../services/chat/focusedCards";
 import { SparkConnectInlineCard } from "./muse/SparkConnectInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
@@ -1055,11 +1055,11 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
   };
   // One request, one focused card: opening a new card collapses every
   // prior expanded connect/publishing/settings card and any unconfirmed
-  // generation gate to its receipt where it sits. Running/done/failed
-  // generation cards stay (paid result/retry inside) and V16 snapshot
-  // cards stay (their Show state is internal).
+  // generation gate to its receipt where it sits, and prior expanded
+  // V16 snapshot cards to their persisted collapsed marker. Running/
+  // done/failed generation cards stay (paid result/retry inside).
   const supersedeFocusedCards = () => {
-    for (const card of supersededFocusedCards(messagesRef.current))
+    for (const card of supersededFocusedCards(messagesRef.current, t=>Boolean(v16SnapshotKind(t))))
       updateChatMessage(card.id, card.receipt, false);
   };
   const settingsReply = (scope:string, text:string, spoken?:string) => {
@@ -2395,7 +2395,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (isSpark&&decodeConnectCard(msg.text)?<SparkConnectInlineCard payload={decodeConnectCard(msg.text)!} brandId={sparkState.brand?.id} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}} onUpdate={next=>{if(msg.id)updateChatMessage(msg.id,encodeGenerationCard(next),false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)collapseSettingsCardMessage(msg.id,decodeSettingsCard(msg.text),receipt);}} onExpand={()=>{if(msg.id)expandSettingsCardMessage(msg.id,decodeSettingsCard(msg.text));}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodeConnectCard(msg.text)?<SparkConnectInlineCard payload={decodeConnectCard(msg.text)!} brandId={sparkState.brand?.id} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}} onUpdate={next=>{if(msg.id)updateChatMessage(msg.id,encodeGenerationCard(next),false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)collapseSettingsCardMessage(msg.id,decodeSettingsCard(msg.text),receipt);}} onExpand={()=>{if(msg.id)expandSettingsCardMessage(msg.id,decodeSettingsCard(msg.text));}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)&&isV16CardCollapsed(msg.text)?<section className="v16-inline-insight" aria-label={v16CardTitle(msg.text)}><header><div><b>{v16CardTitle(msg.text)}</b><small>{V16_CARD_CLOSED_RECEIPT}</small></div></header><div className="v16-inline-actions"><button style={{minHeight:44}} onClick={()=>{if(msg.id)for(const u of showV16CardUpdates(messagesRef.current,msg.id,t=>Boolean(v16SnapshotKind(t))))updateChatMessage(u.id,u.receipt,false);}}>Show</button></div></section>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={expandV16CardText(msg.text)} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
                       {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&!decodePublishingCard(msg.text)&&!decodeConnectCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}
