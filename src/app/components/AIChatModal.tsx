@@ -93,7 +93,7 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
@@ -1039,9 +1039,22 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     for (const cat of Object.keys(routing)) values["ai.routing."+cat]=label("ai.routing."+cat, routing[cat]);
     return values;
   };
+  // Done/result receipt keeps the card encoded (collapsed + receipt) so
+  // Show reopens the same focused card, like credits/plans; values are
+  // refreshed so a reopened card never shows a stale pre-change value.
+  const collapseSettingsCardMessage = (id:string, payload:any, receipt:string) => {
+    updateChatMessage(id, encodeSettingsCard(collapseSettingsCardPayload(
+      {...payload, values:settingsSnapshotValues(), creditBalance:auth.profile?.credit_balance ?? null}, receipt)), false);
+    setReplyAnnouncement(receipt);
+  };
+  const expandSettingsCardMessage = (id:string, payload:any) => {
+    updateChatMessage(id, encodeSettingsCard(expandSettingsCardPayload(
+      {...payload, values:settingsSnapshotValues(), creditBalance:auth.profile?.credit_balance ?? null})), false);
+    setReplyAnnouncement("Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
+  };
   const collapseSettingsCard = (receipt:string): boolean => {
     const card=[...messages].reverse().find(m=>m.sender==="spark"&&decodeSettingsCard(m.text));
-    if (card?.id) { updateChatMessage(card.id, receipt, false); return true; }
+    if (card?.id) { collapseSettingsCardMessage(card.id, decodeSettingsCard(card.text), receipt); return true; }
     return false;
   };
   const settingsReply = (scope:string, text:string, spoken?:string) => {
@@ -2384,7 +2397,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
                           <Sparkles className="w-4 h-4 text-accent-foreground animate-spin" aria-hidden="true" />
                           <span>{sparkState.thinkingState ? formatExecutiveThinkingStep(sparkState.thinkingState.step) : "Thinking…"}</span>
                         </div>
-                      ) : (isSpark&&decodeConnectCard(msg.text)?<SparkConnectInlineCard payload={decodeConnectCard(msg.text)!} brandId={sparkState.brand?.id} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
+                      ) : (isSpark&&decodeConnectCard(msg.text)?<SparkConnectInlineCard payload={decodeConnectCard(msg.text)!} brandId={sparkState.brand?.id} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodePublishingCard(msg.text)?<SparkPublishingInlineCard payload={decodePublishingCard(msg.text)!} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeGenerationCard(msg.text)?<SparkGenerationInlineCard payload={decodeGenerationCard(msg.text)!} userId={auth.currentUser?.id||auth.session?.user?.id} onCollapse={receipt=>{if(msg.id)updateChatMessage(msg.id,receipt,false);}}/>:isSpark&&decodeSettingsCard(msg.text)?<SparkSettingsInlineCard payload={decodeSettingsCard(msg.text)!} onPrompt={prompt=>void executeNaturalLanguageCommand(prompt)} onCollapse={receipt=>{if(msg.id)collapseSettingsCardMessage(msg.id,decodeSettingsCard(msg.text),receipt);}} onExpand={()=>{if(msg.id)expandSettingsCardMessage(msg.id,decodeSettingsCard(msg.text));}}/>:v16Root&&isSpark&&v16SnapshotKind(msg.text)?<SparkV16InlineCard kind={v16SnapshotKind(msg.text)!} text={msg.text} onPrompt={prompt=>v16ReadOnlyIntent(prompt)?void executeNaturalLanguageCommand(prompt):setInputText(prompt)} onGallery={()=>{setMuseSettings(null);setMuseGallery(true);}}/>:<div aria-busy={msg.isStreaming || undefined}><FormattedText content={msg.text} /></div>)}
 
                       {isSpark&&!msg.isStreaming&&!decodeSettingsCard(msg.text)&&!decodeGenerationCard(msg.text)&&!decodePublishingCard(msg.text)&&!decodeConnectCard(msg.text)&&<SparkInlinePreviews previews={extractInlinePreviews(msg.text,[msg.media?.imageUrl,msg.media?.videoUrl,msg.media?.audioUrl,msg.media?.url].filter(Boolean) as string[])}/>}
                       {v16Root&&onboardingEntry&&isSpark&&idx===messages.length-1&&msg.text===V16_SETUP_QUESTION&&<div className="v16-setup-chips">{V16_SETUP_OPTIONS.map(([label,prompt])=><button key={label} type="button" disabled={!setupReady||setupSaving||isSending} onClick={()=>{if(needsConsent){setInputText(prompt);setLegalOpen(true);}else void executeNaturalLanguageCommand(prompt);}}>{label}</button>)}</div>}

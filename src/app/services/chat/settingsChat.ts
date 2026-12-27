@@ -320,6 +320,9 @@ export interface SettingsCardPayload {
   accounts?: SettingsSnapshot["accounts"];
   creditBalance?: number | null;
   pendingLabel?: string;
+  /** Done / result receipt: card stays encoded so Show can reopen it. */
+  collapsed?: boolean;
+  receipt?: string;
 }
 
 export const SETTINGS_CARD_HEADER = "Spark settings";
@@ -342,6 +345,28 @@ export function decodeSettingsCard(text: string): SettingsCardPayload | null {
  * modal collapses every superseded card to this receipt and appends the
  * new focused card as the newest message.
  */
+export const SETTINGS_CARD_CLOSED_RECEIPT =
+  "Settings closed. Ask me to show settings or set anything, any time.";
+/**
+ * Focused inline, collapse after done (Sparkly 2026-12-26): Done used to
+ * replace the card message with plain receipt text, so unlike the credits
+ * and plans receipts it had no Show to reopen. Keep the payload encoded
+ * with collapsed + receipt; Show re-expands the same focused card. The
+ * modal refreshes values on collapse/expand so a reopened card never
+ * shows a stale pre-change value.
+ */
+export function collapseSettingsCardPayload(
+  payload: SettingsCardPayload, receipt: string,
+): SettingsCardPayload {
+  const { pendingLabel: _pending, ...rest } = payload;
+  return { ...rest, collapsed: true, receipt };
+}
+export function expandSettingsCardPayload(
+  payload: SettingsCardPayload,
+): SettingsCardPayload {
+  const { collapsed: _collapsed, receipt: _receipt, ...rest } = payload;
+  return rest;
+}
 export const SETTINGS_CARD_SUPERSEDED_RECEIPT =
   "Settings closed here — the card you asked for is below.";
 export function supersededSettingsCardIds(

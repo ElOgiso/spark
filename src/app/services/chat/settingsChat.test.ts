@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout, settingsCardViewState,
   supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT,
+  collapseSettingsCardPayload, expandSettingsCardPayload, SETTINGS_CARD_CLOSED_RECEIPT,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -161,4 +162,27 @@ test("superseded settings cards collapse, new card appends at the bottom", () =>
   // payloads, user bubbles and id-less messages are left alone.
   assert.deepEqual(supersededSettingsCardIds(messages), ["c1", "c2"]);
   assert.deepEqual(supersededSettingsCardIds([]), []);
+});
+
+test("Done receipt keeps the card encoded so Show reopens it", () => {
+  const payload = { section: "AI models", focusKey: "ai.routing.superSpark",
+    values: { "ai.routing.superSpark": "Auto" }, pendingLabel: "Confirm?" } as any;
+  const collapsed = collapseSettingsCardPayload(payload, SETTINGS_CARD_CLOSED_RECEIPT);
+  assert.equal(collapsed.collapsed, true);
+  assert.equal(collapsed.receipt, SETTINGS_CARD_CLOSED_RECEIPT);
+  assert.equal(collapsed.pendingLabel, undefined);
+  // Round-trips through the message text, focused section intact.
+  const decoded = decodeSettingsCard(encodeSettingsCard(collapsed));
+  assert.equal(decoded?.collapsed, true);
+  assert.equal(decoded?.section, "AI models");
+  const expanded = expandSettingsCardPayload(decoded as any);
+  assert.equal(expanded.collapsed, undefined);
+  assert.equal(expanded.receipt, undefined);
+  assert.equal(expanded.focusKey, "ai.routing.superSpark");
+  assert.equal(expanded.values["ai.routing.superSpark"], "Auto");
+  // A collapsed receipt is still superseded by the next settings command,
+  // so Show can never reopen a second expanded card beside the new one.
+  assert.deepEqual(supersededSettingsCardIds([
+    { id: "c1", sender: "spark", text: encodeSettingsCard(collapsed) },
+  ]), ["c1"]);
 });

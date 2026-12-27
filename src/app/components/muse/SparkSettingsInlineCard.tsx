@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { SlidersHorizontal, Check, X, ChevronRight } from "lucide-react";
 import {
   SETTING_DEFS, SETTING_SECTIONS, settingsCardLayout, settingsCardViewState,
+  SETTINGS_CARD_CLOSED_RECEIPT,
   type SettingDef, type SettingsCardPayload,
 } from "../../services/chat/settingsChat";
 
@@ -11,14 +12,16 @@ import {
  * section is only that section (AI models: the four main models, the rest
  * behind "More models"); bare "show settings" is the section index only.
  * All rows and tabs together appear only on "show all settings" or an
- * explicit "All settings" tap. Done collapses to a one-line receipt.
+ * explicit "All settings" tap. Done collapses to a one-line receipt
+ * with Show to reopen the same focused card, like credits/plans.
  * Tapping an option sends the same explicit command a user would type, so
  * it auto-applies (or asks to confirm when gated).
  */
-export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse }: {
+export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpand }: {
   payload: SettingsCardPayload;
   onPrompt: (prompt: string) => void;
   onCollapse: (receipt: string) => void;
+  onExpand: () => void;
 }) {
   const layout = settingsCardLayout(payload);
   const initial = settingsCardViewState(payload);
@@ -99,6 +102,20 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse }: {
     );
   };
 
+  if (payload.collapsed) {
+    return (
+      <section className="v16-inline-insight spark-settings-card" aria-label="Spark settings">
+        <header>
+          <span className="v16-inline-icon"><SlidersHorizontal size={18} /></span>
+          <div><b>Settings</b><small>{payload.receipt || SETTINGS_CARD_CLOSED_RECEIPT}</small></div>
+        </header>
+        <div className="v16-inline-actions">
+          <button style={{ minHeight: 44 }} onClick={onExpand}>Show</button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="v16-inline-insight spark-settings-card" aria-label="Spark settings">
       <header>
@@ -143,7 +160,7 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse }: {
 
       <div className="v16-inline-actions">
         <button className="v16-primary-card" style={{ minHeight: 44 }}
-          onClick={() => onCollapse("Settings closed. Ask me to show settings or set anything, any time.")}>Done</button>
+          onClick={() => onCollapse(SETTINGS_CARD_CLOSED_RECEIPT)}>Done</button>
         {!showAll && !payload.pendingLabel && (
           <button style={{ minHeight: 44 }} onClick={() => { setShowAll(true); setMoreOpen(true); }}>All settings</button>
         )}
