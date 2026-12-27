@@ -30,6 +30,32 @@ export interface GenerationCardPayload {
   durationSec?: number;
   /** Voice only: exact script length the per-character price covers. */
   characterCount?: number;
+  /**
+   * Persisted run state, written back into the card message as the run
+   * progresses. Without it a reload resurrects the cost gate after a
+   * paid run — Confirm could charge again and the result is lost.
+   * Absent means the gate was never confirmed.
+   */
+  state?: "gate" | "running" | "done" | "failed";
+  /** Done result, only when it is a real URL (never a data: URL). */
+  resultUrl?: string;
+  /** Video only: paid first-frame still, so a retry reuses it. */
+  stillUrl?: string;
+  /** Voice only: whether the result reached Library Voices. */
+  librarySaved?: boolean;
+  /** Failed run's honest error, kept for the retry card. */
+  error?: string;
+}
+
+/** Merge a state patch into a payload, dropping data: URLs. */
+export function withGenerationState(
+  payload: GenerationCardPayload,
+  patch: Partial<GenerationCardPayload>,
+): GenerationCardPayload {
+  const next = { ...payload, ...patch };
+  if (next.resultUrl?.startsWith("data:")) delete next.resultUrl;
+  if (next.stillUrl?.startsWith("data:")) delete next.stillUrl;
+  return next;
 }
 
 const GENERATION_CARD_HEADER = "[Spark generation card]";

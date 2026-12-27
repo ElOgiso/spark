@@ -4,6 +4,7 @@ import {
   supersededFocusedCards,
   CONNECT_CARD_SUPERSEDED_RECEIPT,
   PUBLISHING_CARD_SUPERSEDED_RECEIPT,
+  GENERATION_GATE_SUPERSEDED_RECEIPT,
 } from "./focusedCards";
 import { encodeConnectCard } from "./connectChat";
 import { encodePublishingCard } from "./publishingChat";
@@ -34,9 +35,20 @@ test("expanded settings card supersedes; collapsed receipt is preserved", () => 
     [{ id: "s1", receipt: SETTINGS_CARD_SUPERSEDED_RECEIPT }]);
 });
 
-test("generation cards, plain messages and user messages are untouched", () => {
+test("unconfirmed generation gate collapses; running/done/failed stay", () => {
+  const gate = { kind: "image", prompt: "a market", credits: 4, providerId: "p", modelId: "m", balance: 50 } as const;
   const messages = [
-    spark("g", encodeGenerationCard({ kind: "image", prompt: "a market", credits: 4, providerId: "p", modelId: "m", balance: 50 })),
+    spark("g", encodeGenerationCard(gate)),
+    spark("r", encodeGenerationCard({ ...gate, state: "running" })),
+    spark("d", encodeGenerationCard({ ...gate, state: "done", resultUrl: "https://x/y.png" })),
+    spark("f", encodeGenerationCard({ ...gate, state: "failed", error: "boom" })),
+  ];
+  assert.deepEqual(supersededFocusedCards(messages),
+    [{ id: "g", receipt: GENERATION_GATE_SUPERSEDED_RECEIPT }]);
+});
+
+test("plain messages and user messages are untouched", () => {
+  const messages = [
     spark("p", "Balanced."),
     { id: "u", sender: "user", text: encodeConnectCard({ kind: "connect", action: "connect", platform: null, ask: "x", accounts: [] }) },
     { sender: "spark", text: encodeConnectCard({ kind: "connect", action: "connect", platform: null, ask: "x", accounts: [] }) },
