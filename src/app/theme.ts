@@ -56,8 +56,8 @@ export function getStoredTheme(): ThemeMode {
   return "spark_chat";
 }
 
-export function applyTheme(theme: ThemeMode) {
-  if (typeof window === "undefined") return;
+export function applyTheme(theme: ThemeMode): boolean {
+  if (typeof window === "undefined") return false;
   const root = document.documentElement;
   
   // Remove existing theme classes
@@ -76,8 +76,17 @@ export function applyTheme(theme: ThemeMode) {
   try {
     localStorage.setItem(THEME_KEY, effectiveTheme);
     localStorage.setItem(THEME_RELEASE_KEY, "1");
+    // Verified receipt: only report success when the stored preference reads
+    // back as the theme just applied, so chat/settings Done receipts are
+    // truthful instead of assuming the write landed (private mode / quota
+    // can silently drop localStorage writes).
+    const saved =
+      localStorage.getItem(THEME_KEY) === effectiveTheme &&
+      localStorage.getItem(THEME_RELEASE_KEY) === "1";
     window.dispatchEvent(new Event("spark_theme_change"));
+    return saved;
   } catch (e) {
     console.warn("Could not save theme preference:", e);
+    return false;
   }
 }
