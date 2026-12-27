@@ -93,13 +93,14 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, SETTINGS_CARD_CLOSED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, applySettingsSetVerified, expandedSettingsCardId, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTINGS_CARD_CLOSED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, applySettingsSetVerified, expandedSettingsCardId, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
 import { encodePublishingCard, decodePublishingCard, publishingRequest } from "../services/chat/publishingChat";
 import { SparkPublishingInlineCard } from "./muse/SparkPublishingInlineCard";
 import { encodeConnectCard, decodeConnectCard, connectRequest } from "../services/chat/connectChat";
+import { supersededFocusedCards } from "../services/chat/focusedCards";
 import { SparkConnectInlineCard } from "./muse/SparkConnectInlineCard";
 import { extractInlinePreviews, harvestResultPreviews, previewsToText } from "../services/chat/inlinePreview";
 import { SparkInlinePreviews } from "./muse/SparkInlinePreviews";
@@ -1052,6 +1053,14 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       {...payload, values:settingsSnapshotValues(), creditBalance:auth.profile?.credit_balance ?? null})), false);
     setReplyAnnouncement("Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
   };
+  // One request, one focused card: opening a new card collapses every
+  // prior expanded connect/publishing/settings card to its receipt where
+  // it sits. Generation cards stay (a paid result lives only inside
+  // them) and V16 snapshot cards stay (their Show state is internal).
+  const supersedeFocusedCards = () => {
+    for (const card of supersededFocusedCards(messagesRef.current))
+      updateChatMessage(card.id, card.receipt, false);
+  };
   const settingsReply = (scope:string, text:string, spoken?:string) => {
     // Away: the settings card lives in the asking conversation; stash text.
     if (turnScopeRef.current !== scope) { deliverScopedReply(scope, text); return; }
@@ -1075,8 +1084,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     // command then looks unanswered from the composer. Collapse every
     // superseded settings card to a receipt and append the new focused
     // card at the bottom, where the user just asked.
-    for (const id of supersededSettingsCardIds(messages))
-      updateChatMessage(id, SETTINGS_CARD_SUPERSEDED_RECEIPT, false);
+    supersedeFocusedCards();
     addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
     setReplyAnnouncement(pendingLabel||"Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
   };
@@ -1333,6 +1341,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         const { getStoredAccountTokens, normalizePlatformKey } = await import("../services/socialIntegrationService");
         const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
           .map((t: any) => ({ platform: normalizePlatformKey(String(t.platform || "")), handle: t.handle || "", displayName: t.displayName || "", status: String(t.status || "") }));
+        supersedeFocusedCards();
         addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeConnectCard({
           kind: "connect", action: connectAsk.action, platform: connectAsk.platform,
           ask: commandText, accounts,
@@ -1399,6 +1408,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           }
           const { quoteMeteredVoice } = await import("../services/production/studioVoiceSubmit");
           const quote = quoteMeteredVoice({ text: script, tag: "chat_voice" });
+          supersedeFocusedCards();
           addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
             kind: "voice", prompt: script, credits: quote.credits,
             providerId: quote.providerId, modelId: quote.modelId, balance,
@@ -1408,6 +1418,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         } else if (mediaKind === "image") {
           const prompt = imagePromptFromRequest(commandText);
           const quote = quoteMeteredStoryboardImage({ prompt, tag: "chat_image" });
+          supersedeFocusedCards();
           addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
             kind: "image", prompt, credits: quote.credits,
             providerId: quote.providerId, modelId: quote.modelId, balance,
@@ -1419,6 +1430,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
           const { quoteMeteredVideo } = await import("../services/production/studioVideoSubmit");
           const video = quoteMeteredVideo({ prompt, tag: "chat_video" });
           const credits = still.credits + video.credits;
+          supersedeFocusedCards();
           addChatMessage({ sender: "spark", timestamp: new Date(), text: encodeGenerationCard({
             kind: "video", prompt, credits,
             providerId: video.providerId, modelId: video.modelId, balance,
@@ -1449,6 +1461,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
         const accounts = Object.values(getStoredAccountTokens(sparkState.brand?.id, auth.currentUser?.id || auth.session?.user?.id))
           .map((t: any) => ({ platform: t.platform, handle: t.handle || "", displayName: t.displayName || "" }));
         const latest = productions.length ? productions[productions.length - 1] : null;
+        supersedeFocusedCards();
         addChatMessage({ sender: "spark", timestamp: new Date(), text: encodePublishingCard({
           kind: "publish", platform: publishAsk.platform, ask: commandText, accounts,
           latestProduction: latest ? { title: latest.title || "Untitled production", status: latest.status || "" } : null,
@@ -1489,6 +1502,7 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       }
       const firstClip=ready?productions.map((p:any)=>resolveCard({type:"production_status",id:p.id,productionId:p.id,title:p.title,status:p.status})).find((v:any)=>v?.videoUrl)?.production?.title:undefined;
       const text=makeV16CardText(v16Insight,{ready,trends:ready?sparkState.viralSparks:[],insights:ready?sparkState.analyticsInsights:[],balance:ready&&auth.profile?.id===setupOwner?auth.profile?.credit_balance:null,firstClip,selection:checkoutSelection(commandText),productions:ready?productions.filter((p:any)=>!p.brandId||p.brandId===sparkState.brand?.id).map((p:any)=>({title:p.title,status:p.status})):[],pendingReviews:ready?reviewItems.filter((r:any)=>r.status==="Pending Review").map((r:any)=>({title:r.title||productions.find((p:any)=>p.id===r.productionId)?.title||"Untitled production"})):[],scheduledTasks,scheduledCreated,scheduledError});
+      supersedeFocusedCards();
       addChatMessage({sender:"spark",text,timestamp:new Date()});setReplyAnnouncement(text);speakInstantReply(text);finishTurn();return;
     }
     const sparkMessageId = globalThis.crypto.randomUUID();
