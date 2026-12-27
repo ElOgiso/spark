@@ -93,7 +93,7 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
@@ -1055,9 +1055,13 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
     const text=encodeSettingsCard({section,focusKey,pendingLabel,values:settingsSnapshotValues(),
       accounts:(accounts||[]).map((a:any)=>({platform:String(a.platform||""),username:a.username,connected:!!a.connected})),
       creditBalance: auth.profile?.credit_balance ?? null});
-    const existing=[...messages].reverse().find(m=>m.sender==="spark"&&decodeSettingsCard(m.text));
-    if (existing?.id) updateChatMessage(existing.id, text, false);
-    else addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
+    // Never update a card in place up the history: in a long session the
+    // command then looks unanswered from the composer. Collapse every
+    // superseded settings card to a receipt and append the new focused
+    // card at the bottom, where the user just asked.
+    for (const id of supersededSettingsCardIds(messages))
+      updateChatMessage(id, SETTINGS_CARD_SUPERSEDED_RECEIPT, false);
+    addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
     setReplyAnnouncement(pendingLabel||"Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
   };
   const applySettingsSet = async (action:Extract<SettingsAction,{type:"set"}>): Promise<boolean> => {

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout, settingsCardViewState,
+  supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -144,4 +145,20 @@ test("reused card re-syncs view state to the new payload", () => {
   assert.equal(settingsCardViewState({ section: "AI models" }).section, "AI models");
   assert.equal(settingsCardViewState({ section: "AI models", focusKey: "ai.routing.superSpark" }).focusKey,
     "ai.routing.superSpark");
+});
+
+test("superseded settings cards collapse, new card appends at the bottom", () => {
+  const card = (section?: string) => encodeSettingsCard({ section, values: {} } as any);
+  const messages = [
+    { id: "u1", sender: "user", text: "show settings" },
+    { id: "c1", sender: "spark", text: card() },
+    { id: "c2", sender: "spark", text: card("AI models") },
+    { id: "r1", sender: "spark", text: SETTINGS_CARD_SUPERSEDED_RECEIPT },
+    { id: "c3", sender: "spark", text: "Spark settings\nnot json" },
+    { sender: "spark", text: card("All") },
+  ];
+  // Every live settings card with an id is superseded; receipts, broken
+  // payloads, user bubbles and id-less messages are left alone.
+  assert.deepEqual(supersededSettingsCardIds(messages), ["c1", "c2"]);
+  assert.deepEqual(supersededSettingsCardIds([]), []);
 });

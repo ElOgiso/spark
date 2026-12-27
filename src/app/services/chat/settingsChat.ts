@@ -334,6 +334,24 @@ export function decodeSettingsCard(text: string): SettingsCardPayload | null {
   } catch { return null; }
 }
 
+/**
+ * One active settings card, at the bottom where the command was sent.
+ * Updating the reused card in place left it screens up the history in a
+ * long session, so "show settings" / "show all settings" looked
+ * unanswered from the composer and stale cards stayed expanded. The
+ * modal collapses every superseded card to this receipt and appends the
+ * new focused card as the newest message.
+ */
+export const SETTINGS_CARD_SUPERSEDED_RECEIPT =
+  "Settings closed here — the card you asked for is below.";
+export function supersededSettingsCardIds(
+  messages: { id?: string; sender: string; text: string }[],
+): string[] {
+  return messages
+    .filter((m) => m.sender === "spark" && m.id && decodeSettingsCard(m.text))
+    .map((m) => m.id as string);
+}
+
 /* ---------- Pending confirmation (scoped, device-local) ---------- */
 
 const pendingKey = (scope: string) => "spark_settings_pending_" + scope;
