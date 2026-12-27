@@ -93,7 +93,7 @@ import { handleSourceChatMessage } from "../services/research/sourceChat";
 import { handlePlanChatMessage, loadPlans } from "../services/chat/planChat";
 import { SparkActivitySheet } from "./muse/SparkActivitySheet";
 import { buildActivitySheet } from "./muse/sparkActivityData";
-import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, applySettingsSetVerified, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
+import { parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT, SETTINGS_CARD_CLOSED_RECEIPT, collapseSettingsCardPayload, expandSettingsCardPayload, applySettingsSetVerified, expandedSettingsCardId, savePendingSettingsAction, readPendingSettingsAction, clearPendingSettingsAction, settingDef, mediaGenerationRequestKind, type SettingsAction } from "../services/chat/settingsChat";
 import { SparkSettingsInlineCard } from "./muse/SparkSettingsInlineCard";
 import { encodeGenerationCard, decodeGenerationCard, imagePromptFromRequest, videoPromptFromRequest, voiceScriptFromRequest } from "../services/chat/generationChat";
 import { SparkGenerationInlineCard } from "./muse/SparkGenerationInlineCard";
@@ -1052,16 +1052,19 @@ function parseCreditSettingsCommand(text: string, current: GenerationCreditSetti
       {...payload, values:settingsSnapshotValues(), creditBalance:auth.profile?.credit_balance ?? null})), false);
     setReplyAnnouncement("Settings are open in chat. Tap a value to change it, or say set anything to a new value.");
   };
-  const collapseSettingsCard = (receipt:string): boolean => {
-    const card=[...messages].reverse().find(m=>m.sender==="spark"&&decodeSettingsCard(m.text));
-    if (card?.id) { collapseSettingsCardMessage(card.id, decodeSettingsCard(card.text), receipt); return true; }
-    return false;
-  };
   const settingsReply = (scope:string, text:string, spoken?:string) => {
-    // Away: the settings card lives in the asking conversation, so
-    // collapsing it from here would lose the receipt; stash the text.
+    // Away: the settings card lives in the asking conversation; stash text.
     if (turnScopeRef.current !== scope) { deliverScopedReply(scope, text); return; }
-    if (!collapseSettingsCard(text)) addChatMessage({sender:"spark",text,timestamp:new Date()});
+    // Close any expanded card where it sits, then append the reply at the
+    // bottom where the user just asked. Writing the Done receipt into an
+    // old card up the history made typed sets look unanswered and let the
+    // next receipt overwrite the last (signed-in QC 2026-12-27).
+    const openId=expandedSettingsCardId(messages);
+    if (openId) {
+      const card=messages.find(m=>m.id===openId);
+      if (card) collapseSettingsCardMessage(openId, decodeSettingsCard(card.text), SETTINGS_CARD_CLOSED_RECEIPT);
+    }
+    addChatMessage({id:globalThis.crypto.randomUUID(),sender:"spark",text,timestamp:new Date()});
     setReplyAnnouncement(text); speakInstantReply(spoken||text);
   };
   const showSettingsCard = (section?:string, focusKey?:string, pendingLabel?:string) => {

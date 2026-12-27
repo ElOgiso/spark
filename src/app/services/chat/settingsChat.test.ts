@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseSettingsCommand, encodeSettingsCard, decodeSettingsCard, SETTING_DEFS, settingsCardLayout, settingsCardViewState,
   supersededSettingsCardIds, SETTINGS_CARD_SUPERSEDED_RECEIPT,
-  collapseSettingsCardPayload, expandSettingsCardPayload, SETTINGS_CARD_CLOSED_RECEIPT, applySettingsSetVerified,
+  collapseSettingsCardPayload, expandSettingsCardPayload, SETTINGS_CARD_CLOSED_RECEIPT, applySettingsSetVerified, expandedSettingsCardId,
 } from "./settingsChat";
 
 test("explicit set auto-applies for ordinary settings", () => {
@@ -226,4 +226,13 @@ test("set receipt follows the verified save, never a blind true", async () => {
   const bare = setters(true); delete bare.updateAISettings; delete bare.toggleProductionGeneration;
   assert.equal(await applySettingsSetVerified(set("ai.routing.chat", "gpt"), bare, current), false);
   assert.equal(await applySettingsSetVerified(set("productionGeneration", "on"), bare, current), false);
+});
+
+test("settings reply closes only the expanded card, reply appends at bottom", () => {
+  const card = (id: string, collapsed?: boolean): any =>
+    ({ id, sender: "spark", text: encodeSettingsCard({ values: {}, collapsed, receipt: collapsed ? "Done" : undefined } as any) });
+  assert.equal(expandedSettingsCardId([card("a"), card("b", true)]), "a");
+  assert.equal(expandedSettingsCardId([card("a", true), card("b")]), "b");
+  assert.equal(expandedSettingsCardId([card("a", true)]), undefined);
+  assert.equal(expandedSettingsCardId([{ id: "u", sender: "user", text: "set automation to manual" }]), undefined);
 });

@@ -548,3 +548,22 @@ export async function applySettingsSetVerified(
   if (key === "theme") return setters.applyTheme(value) === true;
   return false;
 }
+
+/**
+ * The one expanded settings card a settings reply should close before the
+ * reply itself appends at the bottom. Signed-in QC 2026-12-27: a typed
+ * "set automation to manual" wrote its Done receipt into an old card up
+ * the history, so no reply appeared under the command and the next Done
+ * overwrote the first. Collapsed receipts are left alone.
+ */
+export function expandedSettingsCardId(
+  messages: { id?: string; sender: string; text: string }[],
+): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.sender !== "spark" || !m.id) continue;
+    const payload = decodeSettingsCard(m.text);
+    if (payload && !payload.collapsed) return m.id;
+  }
+  return undefined;
+}
