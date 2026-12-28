@@ -2,13 +2,17 @@ import type { Production, PublishJob, ReviewItem } from "../../../domain/types";
 import { publishedSparkPosts, normalizeSocialPlatform } from "../../../domain/sparkExperience";
 
 /**
- * Awaiting-review source of truth: a production counts only when it is
- * not still being made. Generating/Drafting (or actively generating
- * assets) work is in progress even if a stale "Pending Review" review
- * row exists for it, so it never counts as awaiting review.
+ * Awaiting-review source of truth (Production.status contract):
+ * Drafting | Generating | Ready for Review | Approved | Needs Edit |
+ * Published | Failed | Cancelled. Only "Ready for Review" awaits a
+ * review decision. Drafting/Generating is still being made, Needs Edit
+ * was already reviewed (needsAttention), and Approved/Published/Failed/
+ * Cancelled are terminal for review, so a stale "Pending Review"
+ * ReviewItem row never makes any of them count. A Ready for Review
+ * production counts with or without a review row.
  */
 export function isProductionAwaitingReview(p: { status?: string; isGeneratingAssets?: boolean }): boolean {
-  return !p.isGeneratingAssets && !["drafting", "generating"].includes(String(p.status).toLowerCase());
+  return !p.isGeneratingAssets && String(p.status).toLowerCase() === "ready for review";
 }
 
 /** Read-only operational projection. Never transitions jobs or invents performance. */
@@ -21,8 +25,7 @@ export function projectSparkHome(input: {
   const productions = input.productions.filter(p => !input.brandId || !p.brandId || p.brandId === input.brandId);
   const ids = new Set(productions.map(p => p.id));
   const jobs = input.jobs.filter(j => ids.has(j.productionId));
-  const reviewIds = new Set(input.reviews.filter(r => ids.has(r.productionId) && r.status === "Pending Review").map(r => r.productionId));
-  const needsReview = productions.filter(p => isProductionAwaitingReview(p) && (reviewIds.has(p.id) || String(p.status).toLowerCase() === "ready for review"));
+  const needsReview = productions.filter(p => isProductionAwaitingReview(p)); // deduped by production; stale review rows ignored
   const needsAttention = productions.filter(p => ["failed", "needs edit"].includes(String(p.status).toLowerCase()) || Boolean(p.lastError));
   const inProgress = productions.filter(p => p.isGeneratingAssets || ["drafting", "generating"].includes(String(p.status).toLowerCase()));
   const scheduled = jobs.filter(j => j.status === "Scheduled" && Number.isFinite(Date.parse(j.scheduledTime)));

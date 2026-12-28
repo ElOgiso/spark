@@ -78,10 +78,14 @@ test("active render is never presented as ready merely because a pending review 
   const props={...originalProps,model};
   assert.equal(homeSignals(props).pendingReviews.length,0);
   assert.equal(model.needsReview.length,0);
-  const drafting=projectSparkHome({brandId:"b",productions:[{id:"d",brandId:"b",title:"Draft",status:"Drafting",scenes:[]}] as any,reviews:[{id:"r2",productionId:"d",status:"Pending Review"}] as any,jobs:[]});
-  assert.equal(drafting.needsReview.length,0);
-  const ready=projectSparkHome({brandId:"b",productions:[{id:"ok",brandId:"b",title:"Ready",status:"Ready for Review",scenes:[]}] as any,reviews:[{id:"r3",productionId:"ok",status:"Pending Review"}] as any,jobs:[]});
-  assert.equal(ready.needsReview.length,1);
+  for (const st of ["Drafting","Approved","Published","Failed","Cancelled","Needs Edit"]) {
+    const m=projectSparkHome({brandId:"b",productions:[{id:"x",brandId:"b",title:"X",status:st,scenes:[]}] as any,reviews:[{id:"rx",productionId:"x",status:"Pending Review"}] as any,jobs:[]});
+    assert.equal(m.needsReview.length,0,st);
+  }
+  const readyNoRow=projectSparkHome({brandId:"b",productions:[{id:"ok",brandId:"b",title:"Ready",status:"Ready for Review",scenes:[]}] as any,reviews:[] as any,jobs:[]});
+  assert.equal(readyNoRow.needsReview.length,1);
+  const dup=projectSparkHome({brandId:"b",productions:[{id:"ok",brandId:"b",title:"Ready",status:"Ready for Review",scenes:[]}] as any,reviews:[{id:"r1",productionId:"ok",status:"Pending Review"},{id:"r2",productionId:"ok",status:"Pending Review"}] as any,jobs:[]});
+  assert.equal(dup.needsReview.length,1);
   assert.equal(homeMediaCards(props)[0].sub,"In Production");
   assert.equal(homeMediaCards(props)[0].isGenerating,true);
 });

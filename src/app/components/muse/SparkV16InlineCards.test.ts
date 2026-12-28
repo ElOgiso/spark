@@ -161,22 +161,19 @@ test("production list and review queue show real records, never invented status"
  assert.equal(v16ReadOnlyIntent("Don't show my productions"),undefined);
  assert.equal(v16ReadOnlyIntent("Create a production about Lagos"),undefined);
  assert.equal(v16ReadOnlyIntent("Generate a production"),undefined);
- // Generating/Drafting work never counts as awaiting review, even with
- // a stale Pending Review row: the count is awaiting-review only.
- const data={ready:true,productions:[{title:"Old cut",status:"Approved"},{title:"Hooks film",status:"Generating"},{title:"Draft film",status:"Drafting"}],pendingReviews:[{title:"Hooks film",productionStatus:"Generating"},{title:"Draft film",productionStatus:"Drafting"}]};
+ const data={ready:true,productions:[{title:"Old cut",status:"Approved"},{title:"Hooks film",status:"Generating"},{title:"Draft film",status:"Drafting"},{title:"Edit film",status:"Needs Edit"}],pendingReviews:[{title:"Hooks film",productionId:"g",productionStatus:"Generating"},{title:"Draft film",productionId:"d",productionStatus:"Drafting"},{title:"Old cut",productionId:"a",productionStatus:"Approved"},{title:"Edit film",productionId:"e",productionStatus:"Needs Edit"}]};
  const list=makeV16CardText("production_list",data);
  assert.equal(v16SnapshotKind(list),"production_list");
- assert.match(list,/3 productions in this workspace · Nothing awaiting review/);
+ assert.match(list,/4 productions in this workspace · Nothing awaiting review/);
  assert.match(list,/Hooks film · Generating/);
  assert.match(list,/Viewing this card approves, rejects and changes nothing/);
  const review=makeV16CardText("production_review",data);
  assert.equal(v16SnapshotKind(review),"production_review");
  assert.match(review,/Nothing awaiting review · nothing is decided by viewing/);
- assert.doesNotMatch(review,/Hooks film · Pending Review|Draft film · Pending Review/);
+ assert.doesNotMatch(review,/Pending Review/);
+ const readyData={ready:true,productions:[{title:"Ready film",status:"Ready for Review"}],pendingReviews:[{title:"Ready film",productionId:"ok",productionStatus:"Ready for Review"},{title:"Ready film",productionId:"ok",productionStatus:"Ready for Review"}]};
+ assert.match(makeV16CardText("production_review",readyData),/1 item awaiting review/);
  assert.doesNotMatch(review,/approved|published/i);
- const readyData={ready:true,productions:[{title:"Ready film",status:"Ready for Review"}],pendingReviews:[{title:"Ready film",productionStatus:"Ready for Review"}]};
- assert.match(makeV16CardText("production_review",readyData),/1 item awaiting review · nothing is decided by viewing/);
- assert.match(makeV16CardText("production_review",readyData),/Ready film · Pending Review/);
  const empty=makeV16CardText("production_review",{ready:true,productions:[],pendingReviews:[]});
  assert.match(empty,/Nothing awaiting review/);
  assert.match(makeV16CardText("production_list",{ready:true}),/No productions saved in this workspace yet/);
