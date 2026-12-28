@@ -77,6 +77,11 @@ test("active render is never presented as ready merely because a pending review 
   const model=projectSparkHome({brandId:"b",productions:[production],reviews:[{id:"r",productionId:"active",status:"Pending Review"}] as any,jobs:[]});
   const props={...originalProps,model};
   assert.equal(homeSignals(props).pendingReviews.length,0);
+  assert.equal(model.needsReview.length,0);
+  const drafting=projectSparkHome({brandId:"b",productions:[{id:"d",brandId:"b",title:"Draft",status:"Drafting",scenes:[]}] as any,reviews:[{id:"r2",productionId:"d",status:"Pending Review"}] as any,jobs:[]});
+  assert.equal(drafting.needsReview.length,0);
+  const ready=projectSparkHome({brandId:"b",productions:[{id:"ok",brandId:"b",title:"Ready",status:"Ready for Review",scenes:[]}] as any,reviews:[{id:"r3",productionId:"ok",status:"Pending Review"}] as any,jobs:[]});
+  assert.equal(ready.needsReview.length,1);
   assert.equal(homeMediaCards(props)[0].sub,"In Production");
   assert.equal(homeMediaCards(props)[0].isGenerating,true);
 });
