@@ -84,8 +84,16 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  const notifications = (
+    <div>
+      <p>Finished tasks report back in chat and in Super Spark's activity.</p>
+      <p>Push notifications are not available yet, so there is nothing to switch here.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
+    if (name === "Notifications") return notifications;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
@@ -136,7 +144,7 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
       ) : showAll ? (
         <div>
           <div className="spark-settings-sections" role="tablist" aria-label="Setting sections">
-            {[...SETTING_SECTIONS, "Channels"].map((s) => (
+            {[...SETTING_SECTIONS, "Channels", "Notifications"].map((s) => (
               <button key={s} role="tab" aria-selected={s === (section || SETTING_SECTIONS[0])}
                 className={s === (section || SETTING_SECTIONS[0]) ? "is-active" : ""}
                 onClick={() => { setSection(s); setFocusKey(undefined); setMoreOpen(true); }}>{s}</button>
@@ -150,11 +158,11 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
         sectionBody(section)
       ) : (
         <div>
-          {[...SETTING_SECTIONS, "Channels"].map((s) => (
+          {[...SETTING_SECTIONS, "Channels", "Notifications"].map((s) => (
             <button key={s} className="spark-settings-rowhead" style={{ minHeight: 44, width: "100%" }}
               onClick={() => { setSection(s); setMoreOpen(false); }}>
               <b>{s}</b>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", flexShrink: 0 }}>{s === "Channels" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()}<ChevronRight size={14} aria-hidden /></span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", flexShrink: 0 }}>{s === "Channels" || s === "Notifications" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()}<ChevronRight size={14} aria-hidden /></span>
             </button>
           ))}
         </div>

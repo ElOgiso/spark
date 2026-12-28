@@ -40,6 +40,13 @@ test("show / change-without-value opens the inline tab", () => {
   assert.equal(parseSettingsCommand("show my account balance"), null);
   assert.equal(parseSettingsCommand("show my channel analytics"), null);
   assert.equal((settingsCardLayout({ section: "Account" }) as any).section, "Channels");
+  // Notifications named directly (signed-in QC 2026-12-28: fell through
+  // to the model, which denied having a notifications panel to show).
+  assert.deepEqual(parseSettingsCommand("show my notifications"), { type: "show", section: "Notifications" });
+  assert.deepEqual(parseSettingsCommand("show my notification settings"), { type: "show", section: "Notifications" });
+  assert.equal(parseSettingsCommand("show my credits"), null);
+  assert.equal((settingsCardLayout({ section: "Notifications" }) as any).section, "Notifications");
+  assert.equal(settingsCardViewState({ section: "Notifications" }).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Channels" }).section, "Channels");
   const change = parseSettingsCommand("change automation") as any;
   assert.equal(change.type, "show"); assert.equal(change.focusKey, "automationMode");

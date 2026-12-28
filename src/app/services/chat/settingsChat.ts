@@ -155,6 +155,7 @@ const SECTION_ALIASES: Record<string, string> = {
   appearance: "Appearance", theme: "Appearance",
   channel: "Channels", channels: "Channels",
   account: "Channels", accounts: "Channels",
+  notification: "Notifications", notifications: "Notifications",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -222,6 +223,13 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // so "show my account balance" still belongs to the credits card.
   if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:channels?|accounts?)$/.test(p)) {
     return { type: "show", section: "Channels" };
+  }
+  // "Show my notifications" names the notifications surface directly.
+  // Signed-in QC 2026-12-28: it fell through to the model, which said it
+  // had no notifications feed or settings panel to show, instead of the
+  // one focused honest card. Exact phrase only.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?notifications?$/.test(p)) {
+    return { type: "show", section: "Notifications" };
   }
 
   // Show the inline setting tab, including a section named before the
@@ -454,7 +462,13 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Channels") {
     return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels") {
+  // Notifications has no switchable settings yet (push is not connected);
+  // it is still its own focused section with honest copy in the card,
+  // never the generic index and never an empty card.
+  if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Notifications") {
+    return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
+  }
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications") {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
     // "show my team" opened an empty "Team" card) must never render an
@@ -469,6 +483,7 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
     return { mode: "section", section: payload.section, rows, moreRows: [] };
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
+  if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
   return { mode: "index", sections: SETTING_SECTIONS };
 }
 
