@@ -543,6 +543,9 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const titledSessions = useRef(new Set<string>());
   const manualTitleSessions = useRef(new Set<string>());
   const autoTitleInFlight = useRef(new Set<string>());
+  // Bumped on every manual rename attempt; auto/manual completions check
+  // it so a stale completion never overwrites a newer manual title.
+  const titleVersionSessions = useRef(new Map<string, number>());
   const sessionsRef = useRef<ConversationSession[]>([]);
   const currentConversationScope = currentUserId && activeBrandId && activeSessionId
     ? {ownerId:currentUserId,brandId:activeBrandId,sessionId:activeSessionId} : null;
@@ -668,20 +671,34 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const renameSession = (sessionId: string, newTitle: string): Promise<boolean> => {
     const ownerId = currentUserId || undefined;
     const brandId = activeBrandId || getBrandWorkspaceId() || "default-brand";
+    const version = (titleVersionSessions.current.get(sessionId) || 0) + 1;
+    titleVersionSessions.current.set(sessionId, version);
     manualTitleSessions.current.add(sessionId);
     titledSessions.current.add(sessionId);
-    return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId, { ownerId }).then((updated) => {
+    // titleOnly: a manual rename never writes stale subtitle/category.
+    return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId, { ownerId, titleOnly: true }).then((updated) => {
       if (updated) {
-        setSessions((prev) => prev.map((s) => (s.id === sessionId && s.brandId === brandId && (!ownerId || s.userId === ownerId) ? updated : s)));
+        // Completion check: a newer manual rename supersedes this one;
+        // owner/brand scope must still be the scope we wrote under.
+        const stillLatest = titleVersionSessions.current.get(sessionId) === version;
+        const scopeIntact = conversationOwnerBrand.current === JSON.stringify([currentUserId, activeBrandId]);
+        if (stillLatest && scopeIntact) {
+          setSessions((prev) => prev.map((s) => (s.id === sessionId && s.brandId === brandId && (!ownerId || s.userId === ownerId)
+            ? { ...s, title: updated.title, updatedAt: updated.updatedAt } : s)));
+        }
         return true;
       }
-      manualTitleSessions.current.delete(sessionId);
-      titledSessions.current.delete(sessionId);
+      if (titleVersionSessions.current.get(sessionId) === version) {
+        manualTitleSessions.current.delete(sessionId);
+        titledSessions.current.delete(sessionId);
+      }
       return false;
     }).catch((err) => {
       console.error("[SparkContext] conversation_sessions rename failed:", err);
-      manualTitleSessions.current.delete(sessionId);
-      titledSessions.current.delete(sessionId);
+      if (titleVersionSessions.current.get(sessionId) === version) {
+        manualTitleSessions.current.delete(sessionId);
+        titledSessions.current.delete(sessionId);
+      }
       return false;
     });
   };
@@ -697,11 +714,34 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const current = sessionsRef.current.find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
     if (!canAutoTitle(current, scope, { titled: titledSessions.current, manual: manualTitleSessions.current, inFlight: autoTitleInFlight.current })) return Promise.resolve(false);
     autoTitleInFlight.current.add(sessionId);
+    const versionAtStart = titleVersionSessions.current.get(sessionId) || 0;
     return conversationSessionRepository.updateSession(sessionId, { title }, brandId, { ownerId, onlyIfTitleIn: DEFAULT_TITLE_VALUES })
       .then((updated) => {
-        if (!updated) return false;
+        // Completion checks, not just entry: a manual rename during the
+        // write (version bump / manual mark) or an owner/brand switch
+        // means this stale auto result must not touch React sessions.
+        // The repository cache already holds the authoritative title.
+        const manualWon = manualTitleSessions.current.has(sessionId)
+          || (titleVersionSessions.current.get(sessionId) || 0) !== versionAtStart;
+        const scopeIntact = conversationOwnerBrand.current === JSON.stringify([ownerId, brandId]);
+        if (!updated) {
+          // CAS miss: sync React state from the authoritative cache the
+          // repository fetched, if scope is still ours.
+          if (scopeIntact) {
+            const authoritative = conversationSessionRepository.getLocalSessions(brandId)
+              .find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
+            if (authoritative && authoritative.title !== title) {
+              titledSessions.current.add(sessionId);
+              setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId
+                ? { ...x, title: authoritative.title, updatedAt: authoritative.updatedAt } : x)));
+            }
+          }
+          return false;
+        }
         titledSessions.current.add(sessionId);
-        setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId ? updated : x)));
+        if (manualWon || !scopeIntact) return true;
+        setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId
+          ? { ...x, title: updated.title, updatedAt: updated.updatedAt } : x)));
         return true;
       })
       .catch((err) => { console.error("[SparkContext] auto-title failed:", err); return false; })
@@ -4107,13 +4147,16 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const id=msg.id || createFinalizedMessageId();
     const key=currentConversationKey;
     const scope=currentConversationScope;
-    const validScope=isValidTitleScope(key, conversationDesiredScope.current, (state as any).chatMessageScopeKey, scope);
+    // Baseline message acceptance, unchanged from main: desired-scope
+    // match only. Hydration-state lag must never discard a message.
+    const validScope=!!key && conversationDesiredScope.current===key;
     if (key && !validScope) return;
-    // Title only after scope validation, scoped owner+brand+session, so a
+    // Title side effect only, additionally guarded by state scope, so a
     // stale callback can never rename the wrong active session. This is
     // the one path every send takes (focused-card commands are answered
     // in the modal before sendMessage).
-    if (validScope && scope && msg.sender==="user") {
+    const titleScopeValid=isValidTitleScope(key, conversationDesiredScope.current, (state as any).chatMessageScopeKey, scope);
+    if (titleScopeValid && scope && msg.sender==="user") {
       const title=provisionalSessionTitle(msg.text||"");
       if (title) void autoTitleSession(scope, title);
     }

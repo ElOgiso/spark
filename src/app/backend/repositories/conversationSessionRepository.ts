@@ -103,71 +103,115 @@ export const conversationSessionRepository = {
 
   /**
    * Update session details (title, subtitle, category).
-   * options.ownerId scopes the remote write to owner+brand+session.
+   * options.ownerId scopes the write to owner+brand+session.
    * options.onlyIfTitleIn makes the write conditional: it applies only
    * while the stored title is still one of those values (auto-title must
-   * never overwrite a manual/other-device rename). Conditional writes
-   * touch title only, never subtitle/category from stale local state,
-   * and return null when the condition no longer holds.
+   * never overwrite a manual/other-device rename).
+   * options.titleOnly touches title only, never subtitle/category from
+   * stale local state (manual rename).
+   * Cache discipline: when Supabase is configured the local cache is
+   * written only after remote success, merging just the written fields
+   * into the current cache entry, so a thrown error leaves no drift and
+   * a concurrent manual rename already in cache is never clobbered. On
+   * a conditional (CAS) miss the authoritative remote row is fetched
+   * into cache and null is returned; the previous title is never
+   * restored over a concurrent rename.
    */
-  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[] }): Promise<ConversationSession | null> {
+  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[]; titleOnly?: boolean }): Promise<ConversationSession | null> {
     const local = this.getLocalSessions(brandId);
-    const targetIdx = local.findIndex((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
-    if (targetIdx === -1) return null;
-    if (options?.onlyIfTitleIn && !options.onlyIfTitleIn.includes(local[targetIdx].title ?? null)) return null;
+    const target = local.find((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
+    if (!target) return null;
+    if (options?.onlyIfTitleIn && !options.onlyIfTitleIn.includes(target.title ?? null)) return null;
 
-    const previousTitle = local[targetIdx].title;
-    const updatedSession: ConversationSession = {
-      ...local[targetIdx],
-      ...updates,
-      updatedAt: new Date().toISOString(),
+    const titleOnly = Boolean(options?.titleOnly || options?.onlyIfTitleIn);
+    const updatedAt = new Date().toISOString();
+    const written: Partial<ConversationSession> = titleOnly
+      ? { title: updates.title, updatedAt }
+      : { ...updates, updatedAt };
+
+    // Merge only the written fields into the *current* cache entry.
+    // A conditional write never overwrites a non-default title that
+    // reached the cache after this write began (concurrent manual win).
+    const commitCache = (): ConversationSession | null => {
+      const current = this.getLocalSessions(brandId);
+      const idx = current.findIndex((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
+      if (idx === -1) return null;
+      const entry = current[idx];
+      if (options?.onlyIfTitleIn && entry.title !== written.title
+        && !options.onlyIfTitleIn.includes(entry.title ?? null)) {
+        return entry;
+      }
+      const merged: ConversationSession = { ...entry, ...written };
+      current[idx] = merged;
+      current.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      this.saveLocalSessions(brandId, current);
+      return merged;
     };
 
-    local[targetIdx] = updatedSession;
-    // Move updated session to top
-    local.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    this.saveLocalSessions(brandId, local);
-
-    if (isSupabaseConfigured()) {
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        throw new Error("conversation_sessions update failed: Supabase client missing");
-      }
-      let query = (supabase.from("conversation_sessions") as any)
-        .update(options?.onlyIfTitleIn
-          ? { title: updatedSession.title, updated_at: updatedSession.updatedAt }
-          : {
-              title: updatedSession.title,
-              subtitle: updatedSession.subtitle,
-              category: updatedSession.category,
-              updated_at: updatedSession.updatedAt,
-            })
-        .eq("id", sessionId)
-        .eq("brand_id", brandId);
-      if (options?.ownerId) query = query.eq("user_id", options.ownerId);
-      if (options?.onlyIfTitleIn) {
-        const values = options.onlyIfTitleIn;
-        const named = values.filter((v): v is string => v !== null);
-        const parts = named.map((v) => `title.eq."${v.replace(/"/g, '\\"')}"`);
-        if (values.includes(null)) parts.push("title.is.null");
-        query = query.or(parts.join(","));
-      }
-      const { data, error } = await query.select("id");
-      if (error) {
-        console.error("[SessionRepository] conversation_sessions update failed:", error);
-        throw remoteFailure("update", error);
-      }
-      if (!data || data.length === 0) {
-        // Condition/scope no longer holds remotely (e.g. manual rename on
-        // another device won). Restore local cache from pre-write state.
-        const restore = this.getLocalSessions(brandId);
-        const idx = restore.findIndex((s) => s.id === sessionId);
-        if (idx !== -1) { restore[idx] = { ...restore[idx], title: previousTitle }; this.saveLocalSessions(brandId, restore); }
-        return null;
-      }
+    if (!isSupabaseConfigured()) {
+      // Local-only fallback: cache is the persistence layer.
+      return commitCache();
     }
 
-    return updatedSession;
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      throw new Error("conversation_sessions update failed: Supabase client missing");
+    }
+    const payload = titleOnly
+      ? { title: written.title, updated_at: updatedAt }
+      : {
+          title: written.title ?? target.title,
+          subtitle: written.subtitle ?? target.subtitle,
+          category: written.category ?? target.category,
+          updated_at: updatedAt,
+        };
+    let query = (supabase.from("conversation_sessions") as any)
+      .update(payload)
+      .eq("id", sessionId)
+      .eq("brand_id", brandId);
+    if (options?.ownerId) query = query.eq("user_id", options.ownerId);
+    if (options?.onlyIfTitleIn) {
+      const values = options.onlyIfTitleIn;
+      const named = values.filter((v): v is string => v !== null);
+      const parts = named.map((v) => `title.eq."${v.replace(/"/g, '\\"')}"`);
+      if (values.includes(null)) parts.push("title.is.null");
+      query = query.or(parts.join(","));
+    }
+    const { data, error } = await query.select("id");
+    if (error) {
+      // Cache untouched: no optimistic drift on failure.
+      console.error("[SessionRepository] conversation_sessions update failed:", error);
+      throw remoteFailure("update", error);
+    }
+    if (!data || data.length === 0) {
+      // CAS/scope miss: another writer (e.g. manual rename) won. Fetch
+      // the authoritative row into cache; never restore previousTitle.
+      let fetchQuery = (supabase.from("conversation_sessions") as any)
+        .select("*")
+        .eq("id", sessionId)
+        .eq("brand_id", brandId);
+      if (options?.ownerId) fetchQuery = fetchQuery.eq("user_id", options.ownerId);
+      const fetched = await fetchQuery;
+      const row = !fetched.error && fetched.data && fetched.data[0];
+      if (row) {
+        const authoritative = mapRowToSession(row as ConversationSessionRow);
+        const current = this.getLocalSessions(brandId);
+        const idx = current.findIndex((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
+        if (idx !== -1) {
+          // Keep a newer local manual title if it already landed in
+          // cache after the authoritative row's update time.
+          const cached = current[idx];
+          const cacheIsNewerManual = cached.title !== authoritative.title
+            && new Date(cached.updatedAt).getTime() > new Date(authoritative.updatedAt).getTime();
+          if (!cacheIsNewerManual) {
+            current[idx] = authoritative;
+            this.saveLocalSessions(brandId, current);
+          }
+        }
+      }
+      return null;
+    }
+    return commitCache();
   },
 
   /** Delete a session */
