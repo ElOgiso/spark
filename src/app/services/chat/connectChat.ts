@@ -96,7 +96,7 @@ export function connectRequest(
   const connect = /\b(connect|reconnect|link|authorise|authorize)\b/.test(lower);
   if (!disconnect && !connect) return null;
   const platform = PLATFORM_PATTERNS.find(([re]) => re.test(lower))?.[1] ?? null;
-  const accountTarget = /\b(account|channel|profile|page)\b/.test(lower);
+  const accountTarget = /\b(accounts?|channels?|profiles?|pages?)\b/.test(lower);
   if (!platform && !accountTarget) return null;
   // "remove" is only a disconnect with a platform/account target, which
   // the check above enforces; "remove this source" never reaches here.

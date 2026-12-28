@@ -45,6 +45,12 @@ describe("connectRequest", () => {
   test("detects platform-free account asks for the chooser", () => {
     expect(connectRequest("Connect my account"))
       .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("connect my accounts"))
+      .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("Link my channels"))
+      .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("Disconnect my accounts"))
+      .toEqual({ action: "disconnect", platform: null });
   });
   test("ignores questions and prose", () => {
     expect(connectRequest("How do I connect YouTube?")).toBeNull();
