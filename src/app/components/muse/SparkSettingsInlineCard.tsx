@@ -129,6 +129,8 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
           <div className="v16-inline-actions">
             <button className="v16-primary-card" style={{ minHeight: 44 }} onClick={() => onPrompt("Confirm")}><Check size={14} /> Confirm</button>
             <button style={{ minHeight: 44 }} onClick={() => onPrompt("Cancel")}><X size={14} /> Cancel</button>
+            <button style={{ minHeight: 44 }}
+              onClick={() => onCollapse(SETTINGS_CARD_CLOSED_RECEIPT)}>Done</button>
           </div>
         </div>
       ) : showAll ? (
@@ -158,13 +160,15 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
         </div>
       )}
 
-      <div className="v16-inline-actions">
-        <button className="v16-primary-card" style={{ minHeight: 44 }}
-          onClick={() => onCollapse(SETTINGS_CARD_CLOSED_RECEIPT)}>Done</button>
-        {!showAll && !payload.pendingLabel && (
-          <button style={{ minHeight: 44 }} onClick={() => { setShowAll(true); setMoreOpen(true); }}>All settings</button>
-        )}
-      </div>
+      {!payload.pendingLabel && (
+        <div className="v16-inline-actions">
+          <button className="v16-primary-card" style={{ minHeight: 44 }}
+            onClick={() => onCollapse(SETTINGS_CARD_CLOSED_RECEIPT)}>Done</button>
+          {!showAll && (
+            <button style={{ minHeight: 44 }} onClick={() => { setShowAll(true); setMoreOpen(true); }}>All settings</button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
