@@ -131,6 +131,10 @@ test("focused inline: one request shows only what was asked for", () => {
     ["Chat model", "Storyboard image model", "Video generation model", "Voice model"]);
   assert.equal(models.rows.length + models.moreRows.length, 14);
   assert.equal((settingsCardLayout({}) as any).mode, "index");
+  // Unknown/empty section ("show my team") falls back to the index,
+  // never an empty focused card.
+  assert.equal((settingsCardLayout({ section: "Team" }) as any).mode, "index");
+  assert.equal(settingsCardViewState({ section: "Team" }).section, undefined);
   assert.equal((settingsCardLayout({ section: "All" }) as any).mode, "all");
   assert.deepEqual(parseSettingsCommand("show all settings"), { type: "show", section: "All" });
   assert.deepEqual(parseSettingsCommand("open the provider settings"), { type: "show", section: "AI models" });

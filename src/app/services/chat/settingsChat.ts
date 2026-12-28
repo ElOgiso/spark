@@ -438,6 +438,11 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   if (payload.section === "All") return { mode: "all", sections: SETTING_SECTIONS };
   if (payload.section && payload.section !== "Channels") {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
+    // A section name with no settings behind it (signed-in QC 2026-12-28:
+    // "show my team" opened an empty "Team" card) must never render an
+    // empty focused card; fall back to the section index so the user can
+    // pick a real section instead.
+    if (rows.length === 0) return { mode: "index", sections: SETTING_SECTIONS };
     if (payload.section === "AI models") {
       return { mode: "section", section: payload.section,
         rows: rows.filter((d) => PRIMARY_MODEL_KEYS.includes(d.key)),
