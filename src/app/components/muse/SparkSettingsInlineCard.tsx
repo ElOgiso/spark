@@ -152,7 +152,7 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
             <button key={s} className="spark-settings-rowhead" style={{ minHeight: 44, width: "100%" }}
               onClick={() => { setSection(s); setMoreOpen(false); }}>
               <b>{s}</b>
-              <span>{s === "Channels" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()} <ChevronRight size={14} /></span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", flexShrink: 0 }}>{s === "Channels" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()}<ChevronRight size={14} aria-hidden /></span>
             </button>
           ))}
         </div>
