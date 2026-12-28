@@ -44,6 +44,7 @@ import { createFinalizedMessageId, listFinalizedConversationMessages, persistFin
 import { cacheableChatMessages, conversationArtifactRefs, conversationScopeKey, mergeFinalizedConversation, restoreLocalConversation, type ConversationSaveStatus } from "../services/chat/conversationHydration";
 import { CreditService } from "../services/production/credits/creditService";
 import { generateSessionTitle } from "../services/sessionTitleService";
+import { isDefaultSessionTitle, isReusableEmptySession, provisionalSessionTitle } from "../services/chat/sessionTitle";
 import { eventBus } from "../services/runtime/eventBus";
 import { resolveSeriesBible, advanceSeriesCanon } from "../services/memory/seriesBibleService";
 import { interpretProductionIntent } from "../services/production/intent/productionIntentInterpreter";
@@ -540,6 +541,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const conversationReady = useRef(new Set<string>());
   const conversationWrites = useRef(new Set<string>());
   const conversationWriteTail = useRef(new Map<string,Promise<void>>());
+  const sessionCreateInFlight = useRef(new Map<string,Promise<ConversationSession>>());
+  const titledSessions = useRef(new Set<string>());
   const currentConversationScope = currentUserId && activeBrandId && activeSessionId
     ? {ownerId:currentUserId,brandId:activeBrandId,sessionId:activeSessionId} : null;
   const currentConversationKey = currentConversationScope ? conversationScopeKey(currentConversationScope) : "";
@@ -575,7 +578,20 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     conversationSessionRepository.listSessions(brandId).then(async loaded=>{
       if(cancelled)return;
       const owned=loaded.filter(session=>session.brandId===brandId && session.userId===ownerId);
-      const resolved=owned.length?owned:[await conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"})];
+      // Guard the empty-list create: a re-run of this effect while the first
+      // insert is in flight used to persist another duplicate session.
+      let firstSession: ConversationSession[] = owned;
+      if (!owned.length) {
+        const createKey=`${ownerId}:${brandId}`;
+        let creating=sessionCreateInFlight.current.get(createKey);
+        if (!creating) {
+          creating=conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"});
+          sessionCreateInFlight.current.set(createKey,creating);
+          void creating.catch(()=>{}).finally(()=>sessionCreateInFlight.current.delete(createKey));
+        }
+        firstSession=[await creating];
+      }
+      const resolved=firstSession;
       if(cancelled)return;
       setSessions(resolved);
       const savedId=loadResume(`${ownerId}:${brandId}`)?.sessionId;openConversation({ownerId,brandId,sessionId:resolved.find(x=>x.id===savedId)?.id||resolved[0].id},!isSupabaseConfigured());
@@ -609,6 +625,10 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   },[currentConversationKey,state.chatMessages,conversationHistoryStatus]);
 
   const startNewSession = (): string => {
+    // Tapping new chat from an untouched empty session reuses it instead of
+    // persisting another empty "New Executive Session".
+    const activeSession=sessions.find(s=>s.id===activeSessionId);
+    if (activeSessionId && activeSession && activeSession.userId===currentUserId && activeSession.brandId===activeBrandId && !activeSession.isArchived && isReusableEmptySession(activeSession,(state.chatMessages||[]).length,conversationHistoryStatus==="ready"||conversationHistoryStatus==="local_only")) return activeSessionId;
     const brandId=activeBrandId || getBrandWorkspaceId() || "default-brand";
     const ownerId=currentUserId;
     const tempId=`session-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
@@ -654,14 +674,18 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
-  const renameSession = (sessionId: string, newTitle: string) => {
-    const brandId = getBrandWorkspaceId() || "default-brand";
-    conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId).then((updated) => {
+  const renameSession = (sessionId: string, newTitle: string): Promise<boolean> => {
+    titledSessions.current.add(sessionId);
+    const brandId = activeBrandId || getBrandWorkspaceId() || "default-brand";
+    return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId).then((updated) => {
       if (updated) {
         setSessions((prev) => prev.map((s) => (s.id === sessionId ? updated : s)));
+        return true;
       }
+      return false;
     }).catch((err) => {
       console.error("[SparkContext] conversation_sessions rename failed:", err);
+      return false;
     });
   };
   // Detect User ID changes or explicit workspace reset signals
@@ -4061,6 +4085,21 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const addChatMessage=(msg:ChatMessage)=>{
+    // Title an untitled session from its first user message. This is the one
+    // path every send takes: focused-card commands are answered in the modal
+    // before sendMessage, and the general-AI auto-title only ran after a
+    // provider reply, so used sessions kept "New Executive Session" forever
+    // and the session list filled with indistinguishable duplicates.
+    if (msg.sender==="user" && activeSessionId && !titledSessions.current.has(activeSessionId)) {
+      const currentSession=sessions.find(s=>s.id===activeSessionId);
+      if (currentSession && isDefaultSessionTitle(currentSession.title)) {
+        const title=provisionalSessionTitle(msg.text||"");
+        if (title) {
+          titledSessions.current.add(activeSessionId);
+          void renameSession(activeSessionId,title).then(ok=>{if(!ok)titledSessions.current.delete(activeSessionId);});
+        }
+      } else if (currentSession) titledSessions.current.add(activeSessionId);
+    }
     const id=msg.id || createFinalizedMessageId();
     const key=currentConversationKey;
     const validScope=!!key && conversationDesiredScope.current===key;
@@ -4729,7 +4768,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // AI Session Title auto-generation after first exchange
       if (activeSessionId) {
         const currentSession = sessions.find((s) => s.id === activeSessionId);
-        if (currentSession && (currentSession.title === "New Executive Session" || !currentSession.title)) {
+        if (currentSession && !titledSessions.current.has(activeSessionId) && isDefaultSessionTitle(currentSession.title)) {
           void generateSessionTitle(prompt, responseText).then((aiTitle) => {
             if (chatScopeRef.current !== scope || !activeBrandId) return;
             renameSession(activeSessionId, aiTitle);
