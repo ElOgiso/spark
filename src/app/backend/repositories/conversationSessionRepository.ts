@@ -101,12 +101,22 @@ export const conversationSessionRepository = {
     return newSession;
   },
 
-  /** Update session details (title, subtitle, category) */
-  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string): Promise<ConversationSession | null> {
+  /**
+   * Update session details (title, subtitle, category).
+   * options.ownerId scopes the remote write to owner+brand+session.
+   * options.onlyIfTitleIn makes the write conditional: it applies only
+   * while the stored title is still one of those values (auto-title must
+   * never overwrite a manual/other-device rename). Conditional writes
+   * touch title only, never subtitle/category from stale local state,
+   * and return null when the condition no longer holds.
+   */
+  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[] }): Promise<ConversationSession | null> {
     const local = this.getLocalSessions(brandId);
-    const targetIdx = local.findIndex((s) => s.id === sessionId);
+    const targetIdx = local.findIndex((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
     if (targetIdx === -1) return null;
+    if (options?.onlyIfTitleIn && !options.onlyIfTitleIn.includes(local[targetIdx].title ?? null)) return null;
 
+    const previousTitle = local[targetIdx].title;
     const updatedSession: ConversationSession = {
       ...local[targetIdx],
       ...updates,
@@ -123,17 +133,37 @@ export const conversationSessionRepository = {
       if (!supabase) {
         throw new Error("conversation_sessions update failed: Supabase client missing");
       }
-      const { error } = await (supabase.from("conversation_sessions") as any)
-        .update({
-          title: updatedSession.title,
-          subtitle: updatedSession.subtitle,
-          category: updatedSession.category,
-          updated_at: updatedSession.updatedAt,
-        })
-        .eq("id", sessionId);
+      let query = (supabase.from("conversation_sessions") as any)
+        .update(options?.onlyIfTitleIn
+          ? { title: updatedSession.title, updated_at: updatedSession.updatedAt }
+          : {
+              title: updatedSession.title,
+              subtitle: updatedSession.subtitle,
+              category: updatedSession.category,
+              updated_at: updatedSession.updatedAt,
+            })
+        .eq("id", sessionId)
+        .eq("brand_id", brandId);
+      if (options?.ownerId) query = query.eq("user_id", options.ownerId);
+      if (options?.onlyIfTitleIn) {
+        const values = options.onlyIfTitleIn;
+        const named = values.filter((v): v is string => v !== null);
+        const parts = named.map((v) => `title.eq."${v.replace(/"/g, '\\"')}"`);
+        if (values.includes(null)) parts.push("title.is.null");
+        query = query.or(parts.join(","));
+      }
+      const { data, error } = await query.select("id");
       if (error) {
         console.error("[SessionRepository] conversation_sessions update failed:", error);
         throw remoteFailure("update", error);
+      }
+      if (!data || data.length === 0) {
+        // Condition/scope no longer holds remotely (e.g. manual rename on
+        // another device won). Restore local cache from pre-write state.
+        const restore = this.getLocalSessions(brandId);
+        const idx = restore.findIndex((s) => s.id === sessionId);
+        if (idx !== -1) { restore[idx] = { ...restore[idx], title: previousTitle }; this.saveLocalSessions(brandId, restore); }
+        return null;
       }
     }
 

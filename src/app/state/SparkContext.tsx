@@ -43,8 +43,7 @@ import { conversationSessionRepository } from "../backend/repositories/conversat
 import { createFinalizedMessageId, listFinalizedConversationMessages, persistFinalizedConversationMessage, type ConversationArtifactRef, type ConversationScope } from "../backend/repositories/conversationRepository";
 import { cacheableChatMessages, conversationArtifactRefs, conversationScopeKey, mergeFinalizedConversation, restoreLocalConversation, type ConversationSaveStatus } from "../services/chat/conversationHydration";
 import { CreditService } from "../services/production/credits/creditService";
-import { generateSessionTitle } from "../services/sessionTitleService";
-import { isDefaultSessionTitle, isReusableEmptySession, provisionalSessionTitle } from "../services/chat/sessionTitle";
+import { DEFAULT_TITLE_VALUES, canAutoTitle, isValidTitleScope, provisionalSessionTitle } from "../services/chat/sessionTitle";
 import { eventBus } from "../services/runtime/eventBus";
 import { resolveSeriesBible, advanceSeriesCanon } from "../services/memory/seriesBibleService";
 import { interpretProductionIntent } from "../services/production/intent/productionIntentInterpreter";
@@ -541,11 +540,14 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const conversationReady = useRef(new Set<string>());
   const conversationWrites = useRef(new Set<string>());
   const conversationWriteTail = useRef(new Map<string,Promise<void>>());
-  const sessionCreateInFlight = useRef(new Map<string,Promise<ConversationSession>>());
   const titledSessions = useRef(new Set<string>());
+  const manualTitleSessions = useRef(new Set<string>());
+  const autoTitleInFlight = useRef(new Set<string>());
+  const sessionsRef = useRef<ConversationSession[]>([]);
   const currentConversationScope = currentUserId && activeBrandId && activeSessionId
     ? {ownerId:currentUserId,brandId:activeBrandId,sessionId:activeSessionId} : null;
   const currentConversationKey = currentConversationScope ? conversationScopeKey(currentConversationScope) : "";
+  sessionsRef.current = sessions;
   const openConversation = (scope:ConversationScope, localOnly=false) => {
     const key=conversationScopeKey(scope);
     conversationDesiredScope.current=key;
@@ -578,20 +580,7 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     conversationSessionRepository.listSessions(brandId).then(async loaded=>{
       if(cancelled)return;
       const owned=loaded.filter(session=>session.brandId===brandId && session.userId===ownerId);
-      // Guard the empty-list create: a re-run of this effect while the first
-      // insert is in flight used to persist another duplicate session.
-      let firstSession: ConversationSession[] = owned;
-      if (!owned.length) {
-        const createKey=`${ownerId}:${brandId}`;
-        let creating=sessionCreateInFlight.current.get(createKey);
-        if (!creating) {
-          creating=conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"});
-          sessionCreateInFlight.current.set(createKey,creating);
-          void creating.catch(()=>{}).finally(()=>sessionCreateInFlight.current.delete(createKey));
-        }
-        firstSession=[await creating];
-      }
-      const resolved=firstSession;
+      const resolved=owned.length?owned:[await conversationSessionRepository.createSession({brandId,userId:ownerId,title:"New Executive Session"})];
       if(cancelled)return;
       setSessions(resolved);
       const savedId=loadResume(`${ownerId}:${brandId}`)?.sessionId;openConversation({ownerId,brandId,sessionId:resolved.find(x=>x.id===savedId)?.id||resolved[0].id},!isSupabaseConfigured());
@@ -625,10 +614,6 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   },[currentConversationKey,state.chatMessages,conversationHistoryStatus]);
 
   const startNewSession = (): string => {
-    // Tapping new chat from an untouched empty session reuses it instead of
-    // persisting another empty "New Executive Session".
-    const activeSession=sessions.find(s=>s.id===activeSessionId);
-    if (activeSessionId && activeSession && activeSession.userId===currentUserId && activeSession.brandId===activeBrandId && !activeSession.isArchived && isReusableEmptySession(activeSession,(state.chatMessages||[]).length,conversationHistoryStatus==="ready"||conversationHistoryStatus==="local_only")) return activeSessionId;
     const brandId=activeBrandId || getBrandWorkspaceId() || "default-brand";
     const ownerId=currentUserId;
     const tempId=`session-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
@@ -674,19 +659,53 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
+  // Manual rename: explicit user intent wins. It marks manual priority
+  // before writing so an in-flight auto-title cannot overwrite it, and
+  // persistence is scoped owner+brand+session, title field only via the
+  // repository conditional path is not used here (manual is unconditional
+  // within scope). On failure the marks are cleared so a later prompt or
+  // retry can title again; the failure is returned, never swallowed.
   const renameSession = (sessionId: string, newTitle: string): Promise<boolean> => {
-    titledSessions.current.add(sessionId);
+    const ownerId = currentUserId || undefined;
     const brandId = activeBrandId || getBrandWorkspaceId() || "default-brand";
-    return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId).then((updated) => {
+    manualTitleSessions.current.add(sessionId);
+    titledSessions.current.add(sessionId);
+    return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId, { ownerId }).then((updated) => {
       if (updated) {
-        setSessions((prev) => prev.map((s) => (s.id === sessionId ? updated : s)));
+        setSessions((prev) => prev.map((s) => (s.id === sessionId && s.brandId === brandId && (!ownerId || s.userId === ownerId) ? updated : s)));
         return true;
       }
+      manualTitleSessions.current.delete(sessionId);
+      titledSessions.current.delete(sessionId);
       return false;
     }).catch((err) => {
       console.error("[SparkContext] conversation_sessions rename failed:", err);
+      manualTitleSessions.current.delete(sessionId);
+      titledSessions.current.delete(sessionId);
       return false;
     });
+  };
+
+  // Auto/provisional title: deterministic, no provider call. Conditional
+  // persistence only while the stored title is still default, scoped
+  // owner+brand+session, so a manual or other-device rename always wins.
+  // Marked titled only after the write succeeds; failure leaves the
+  // session eligible for the next prompt.
+  const autoTitleSession = (scope: { ownerId: string; brandId: string; sessionId: string }, title: string): Promise<boolean> => {
+    const { ownerId, brandId, sessionId } = scope;
+    if (manualTitleSessions.current.has(sessionId) || titledSessions.current.has(sessionId) || autoTitleInFlight.current.has(sessionId)) return Promise.resolve(false);
+    const current = sessionsRef.current.find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
+    if (!canAutoTitle(current, scope, { titled: titledSessions.current, manual: manualTitleSessions.current, inFlight: autoTitleInFlight.current })) return Promise.resolve(false);
+    autoTitleInFlight.current.add(sessionId);
+    return conversationSessionRepository.updateSession(sessionId, { title }, brandId, { ownerId, onlyIfTitleIn: DEFAULT_TITLE_VALUES })
+      .then((updated) => {
+        if (!updated) return false;
+        titledSessions.current.add(sessionId);
+        setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId ? updated : x)));
+        return true;
+      })
+      .catch((err) => { console.error("[SparkContext] auto-title failed:", err); return false; })
+      .finally(() => autoTitleInFlight.current.delete(sessionId));
   };
   // Detect User ID changes or explicit workspace reset signals
   const lastLoadedUserIdRef = useRef<string | null>(null);
@@ -4085,25 +4104,19 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const addChatMessage=(msg:ChatMessage)=>{
-    // Title an untitled session from its first user message. This is the one
-    // path every send takes: focused-card commands are answered in the modal
-    // before sendMessage, and the general-AI auto-title only ran after a
-    // provider reply, so used sessions kept "New Executive Session" forever
-    // and the session list filled with indistinguishable duplicates.
-    if (msg.sender==="user" && activeSessionId && !titledSessions.current.has(activeSessionId)) {
-      const currentSession=sessions.find(s=>s.id===activeSessionId);
-      if (currentSession && isDefaultSessionTitle(currentSession.title)) {
-        const title=provisionalSessionTitle(msg.text||"");
-        if (title) {
-          titledSessions.current.add(activeSessionId);
-          void renameSession(activeSessionId,title).then(ok=>{if(!ok)titledSessions.current.delete(activeSessionId);});
-        }
-      } else if (currentSession) titledSessions.current.add(activeSessionId);
-    }
     const id=msg.id || createFinalizedMessageId();
     const key=currentConversationKey;
-    const validScope=!!key && conversationDesiredScope.current===key;
+    const scope=currentConversationScope;
+    const validScope=isValidTitleScope(key, conversationDesiredScope.current, (state as any).chatMessageScopeKey, scope);
     if (key && !validScope) return;
+    // Title only after scope validation, scoped owner+brand+session, so a
+    // stale callback can never rename the wrong active session. This is
+    // the one path every send takes (focused-card commands are answered
+    // in the modal before sendMessage).
+    if (validScope && scope && msg.sender==="user") {
+      const title=provisionalSessionTitle(msg.text||"");
+      if (title) void autoTitleSession(scope, title);
+    }
     setState((prev:any)=>{
       if(validScope&&prev.chatMessageScopeKey!==key)return prev;
       const message={...msg,id,artifactRefs:conversationArtifactRefs(msg,(prev.productions||[]).map((p:any)=>p.id)),
@@ -4764,18 +4777,6 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         onChunk,
         (thinking) => setThinkingState(thinking)
       );
-
-      // AI Session Title auto-generation after first exchange
-      if (activeSessionId) {
-        const currentSession = sessions.find((s) => s.id === activeSessionId);
-        if (currentSession && !titledSessions.current.has(activeSessionId) && isDefaultSessionTitle(currentSession.title)) {
-          void generateSessionTitle(prompt, responseText).then((aiTitle) => {
-            if (chatScopeRef.current !== scope || !activeBrandId) return;
-            renameSession(activeSessionId, aiTitle);
-            conversationSessionRepository.updateSession(activeSessionId, { subtitle: prompt.slice(0, 45) }, activeBrandId);
-          });
-        }
-      }
 
       const providerId = (await import("../services/runtime/AIProviderOrchestrator")).AIProviderOrchestrator.getLastUsedProviderId();
       // Only the existing chat's explicit Voice ON control may request reply audio.

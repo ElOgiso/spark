@@ -1,16 +1,11 @@
 export const DEFAULT_SESSION_TITLE = "New Executive Session";
+export const DEFAULT_TITLE_VALUES: (string | null)[] = [DEFAULT_SESSION_TITLE, "", null];
 
 export function isDefaultSessionTitle(title: string | null | undefined): boolean {
   return !title || title.trim() === "" || title.trim() === DEFAULT_SESSION_TITLE;
 }
 
-/**
- * Deterministic title from the first prompt, applied on every chat path.
- * Focused-card commands (credits, settings, generation gate) return before
- * the general-AI path that used to be the only place a session was titled,
- * so used sessions kept the default title and the list filled with
- * indistinguishable duplicates.
- */
+/** Deterministic title from the first prompt, applied on every chat path. */
 export function provisionalSessionTitle(prompt: string): string | null {
   const cleaned = prompt
     .replace(/\[\[[^\]]*\]\]/g, " ")
@@ -24,11 +19,30 @@ export function provisionalSessionTitle(prompt: string): string | null {
   return `${(lastSpace > 24 ? cut.slice(0, lastSpace) : cut).trim()}…`;
 }
 
-/** An untouched default session can be reused instead of persisting another empty one. */
-export function isReusableEmptySession(
-  session: { title?: string | null } | null | undefined,
-  messageCount: number,
-  historyReady: boolean,
+export interface TitleScope { ownerId: string; brandId: string; sessionId: string }
+
+/** Scope must match desired + state scope before any title side effect. */
+export function isValidTitleScope(key: string, desiredKey: string, stateKey: string, scope: TitleScope | null): scope is TitleScope {
+  return Boolean(key && scope && desiredKey === key && stateKey === key);
+}
+
+/** Auto-title allowed only for the exact owner+brand+session, still default, unmarked. */
+export function canAutoTitle(
+  session: { id: string; userId?: string; brandId: string; title?: string | null } | null | undefined,
+  scope: TitleScope,
+  marks: { titled: ReadonlySet<string>; manual: ReadonlySet<string>; inFlight: ReadonlySet<string> },
 ): boolean {
-  return Boolean(session) && historyReady && messageCount === 0 && isDefaultSessionTitle(session?.title);
+  return Boolean(session
+    && session.id === scope.sessionId
+    && session.userId === scope.ownerId
+    && session.brandId === scope.brandId
+    && isDefaultSessionTitle(session.title)
+    && !marks.titled.has(scope.sessionId)
+    && !marks.manual.has(scope.sessionId)
+    && !marks.inFlight.has(scope.sessionId));
+}
+
+/** Conditional persistence predicate: stored title must still be default. */
+export function titleConditionHolds(storedTitle: string | null | undefined): boolean {
+  return DEFAULT_TITLE_VALUES.includes(storedTitle ?? null) || isDefaultSessionTitle(storedTitle);
 }
