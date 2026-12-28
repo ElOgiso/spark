@@ -715,7 +715,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!canAutoTitle(current, scope, { titled: titledSessions.current, manual: manualTitleSessions.current, inFlight: autoTitleInFlight.current })) return Promise.resolve(false);
     autoTitleInFlight.current.add(sessionId);
     const versionAtStart = titleVersionSessions.current.get(sessionId) || 0;
-    return conversationSessionRepository.updateSession(sessionId, { title }, brandId, { ownerId, onlyIfTitleIn: DEFAULT_TITLE_VALUES })
+    let casMiss: { authoritativeTitle: string | null; fetchFailed: boolean } | null = null;
+    return conversationSessionRepository.updateSession(sessionId, { title }, brandId, { ownerId, onlyIfTitleIn: DEFAULT_TITLE_VALUES, onCasMiss: (info) => { casMiss = info; } })
       .then((updated) => {
         // Completion checks, not just entry: a manual rename during the
         // write (version bump / manual mark) or an owner/brand switch
@@ -725,9 +726,17 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           || (titleVersionSessions.current.get(sessionId) || 0) !== versionAtStart;
         const scopeIntact = conversationOwnerBrand.current === JSON.stringify([ownerId, brandId]);
         if (!updated) {
+          // Manual rename won: its own completion owns React sync; this
+          // stale auto completion must not touch sessions or marks.
+          if (manualWon) return false;
           // CAS miss: sync React state from the authoritative cache the
-          // repository fetched, if scope is still ours.
-          if (scopeIntact) {
+          // repository fetched, if scope is still ours. If the fetch
+          // failed or the authoritative title is still default, do not
+          // mark titled: a later prompt may retry.
+          const authoritativeTitle = casMiss?.authoritativeTitle ?? null;
+          const fetchFailed = !casMiss || casMiss.fetchFailed;
+          if (scopeIntact && !fetchFailed && authoritativeTitle
+            && !(DEFAULT_TITLE_VALUES as (string | null)[]).includes(authoritativeTitle)) {
             const authoritative = conversationSessionRepository.getLocalSessions(brandId)
               .find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
             if (authoritative && authoritative.title !== title) {

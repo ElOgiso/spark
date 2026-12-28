@@ -5,6 +5,24 @@ import { getSupabaseClient, isSupabaseConfigured } from "../supabaseClient";
 const SESSIONS_CACHE_KEY = "spark_conversation_sessions_v1";
 const MESSAGES_CACHE_PREFIX = "spark_session_msg_v1_";
 
+// Per-scope write queue: updateSession calls for the same
+// brand+session run strictly in call order, so two concurrent manual
+// renames cannot complete in reverse order and let the older remote
+// write/cache win. Cross-device writes are not serialized by this
+// client queue; conditional auto-title still protects manual titles.
+const sessionWriteTails = new Map<string, Promise<unknown>>();
+
+function enqueueSessionWrite<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const tail = sessionWriteTails.get(key) || Promise.resolve();
+  const result = tail.then(run, run);
+  const settled = result.then(() => undefined, () => undefined);
+  sessionWriteTails.set(key, settled);
+  void settled.finally(() => {
+    if (sessionWriteTails.get(key) === settled) sessionWriteTails.delete(key);
+  });
+  return result;
+}
+
 export function mapRowToSession(row: ConversationSessionRow): ConversationSession {
   return {
     id: row.id,
@@ -117,7 +135,13 @@ export const conversationSessionRepository = {
    * into cache and null is returned; the previous title is never
    * restored over a concurrent rename.
    */
-  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[]; titleOnly?: boolean }): Promise<ConversationSession | null> {
+  async updateSession(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[]; titleOnly?: boolean; onCasMiss?: (info: { authoritativeTitle: string | null; fetchFailed: boolean }) => void }): Promise<ConversationSession | null> {
+    // Serialize scoped writes in call order (see sessionWriteTails).
+    return enqueueSessionWrite(`${brandId}:${sessionId}`, () =>
+      this.updateSessionSerialized(sessionId, updates, brandId, options));
+  },
+
+  async updateSessionSerialized(sessionId: string, updates: Partial<ConversationSession>, brandId: string, options?: { ownerId?: string; onlyIfTitleIn?: (string | null)[]; titleOnly?: boolean; onCasMiss?: (info: { authoritativeTitle: string | null; fetchFailed: boolean }) => void }): Promise<ConversationSession | null> {
     const local = this.getLocalSessions(brandId);
     const target = local.find((s) => s.id === sessionId && s.brandId === brandId && (!options?.ownerId || s.userId === options.ownerId));
     if (!target) return null;
@@ -160,9 +184,11 @@ export const conversationSessionRepository = {
     const payload = titleOnly
       ? { title: written.title, updated_at: updatedAt }
       : {
-          title: written.title ?? target.title,
-          subtitle: written.subtitle ?? target.subtitle,
-          category: written.category ?? target.category,
+          // Preserve explicit null semantics for unrelated calls:
+          // only an absent field falls back to the current value.
+          title: written.title !== undefined ? written.title : target.title,
+          subtitle: written.subtitle !== undefined ? written.subtitle : target.subtitle,
+          category: written.category !== undefined ? written.category : target.category,
           updated_at: updatedAt,
         };
     let query = (supabase.from("conversation_sessions") as any)
@@ -193,6 +219,12 @@ export const conversationSessionRepository = {
       if (options?.ownerId) fetchQuery = fetchQuery.eq("user_id", options.ownerId);
       const fetched = await fetchQuery;
       const row = !fetched.error && fetched.data && fetched.data[0];
+      // Report CAS outcome so callers never mark a still-default title
+      // as titled when the authoritative fetch failed or found default.
+      options?.onCasMiss?.({
+        authoritativeTitle: row ? ((row as ConversationSessionRow).title ?? null) : null,
+        fetchFailed: Boolean(fetched.error) || !row,
+      });
       if (row) {
         const authoritative = mapRowToSession(row as ConversationSessionRow);
         const current = this.getLocalSessions(brandId);
