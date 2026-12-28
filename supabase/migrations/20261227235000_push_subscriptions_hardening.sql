@@ -1,17 +1,46 @@
--- Follow-up hardening for web-push subscriptions (DOT 2026-12-27 23:50).
--- ADDITIVE + IDEMPOTENT. Historical migration 20261227214600 already ran
--- live: public.push_subscriptions exists with RLS + UNIQUE(endpoint), 0 rows
--- at observation, but WITHOUT endpoint/key checks, and anon/authenticated
--- hold default TRUNCATE/REFERENCES/TRIGGER grants. push_send_log and
--- claim_push_send do not exist live. This migration does not edit history,
--- does not delete or rewrite any existing row, and exposes no PII.
--- NOT APPLIED by this private staging. No production sends.
--- Revised per DOT 2026-12-28 00:18 review (native PG18, 10 concurrent
--- clients passed): NULL p_action returns false; registrations bounded
--- per user atomically in DB; push_send_log retention pruned in claim.
--- Clean installs run historical 20261227214600 first, then this file;
--- see README for staged-vs-applied history divergence. This file does
--- not silently replace history: it converges live and clean schemas.
+-- Web-push subscriptions: single additive CONVERGENCE migration
+-- (DOT 2026-12-28 01:50 simplification). This is the ONLY push
+-- migration in supabase/migrations/, so automatic migration discovery
+-- applies exactly this file and nothing else.
+--
+-- Provenance, stated exactly: live public.push_subscriptions and its
+-- policies exist (RLS on, UNIQUE(endpoint), no endpoint/key checks at
+-- DOT observation, default excessive anon/authenticated grants, no
+-- push_send_log, no claim_push_send), and
+-- notification_preferences_insert_policy exists live. Supabase
+-- migration tracking has NO 20261227214600 entry; exact historical
+-- file provenance is UNVERIFIED. Nothing here claims an untracked
+-- baseline ran live, and no manual/false tracking rows are inserted:
+-- the migration tool records this file (20261227235000) normally.
+-- The reconstructed 214600 baseline is archived OUTSIDE the migration
+-- directory at supabase/archive/ for reference only; discovery never
+-- applies it.
+--
+-- Convergence: on a clean install (table absent) step 0 creates the
+-- base table, then the same hardening applies; on existing-state
+-- installs step 0 is a no-op and every existing row is retained
+-- untouched (checks added NOT VALID, see step 2). Idempotent: safe
+-- to run twice. NOT APPLIED by this private staging. No sends.
+-- Dependency: public.profiles must already exist (created by earlier
+-- app migrations); the base-table and log FKs reference it.
+-- Revised per DOT reviews 2026-12-28 00:18 / 01:50 (native PG18
+-- concurrent caps passed on the prior form): NULL p_action returns
+-- false; registrations bounded per user atomically in DB;
+-- push_send_log retention pruned in claim.
+
+-- 0. Clean-only base table creation (no-op where the table exists).
+--    Columns/unique match the live table shape; endpoint/key CHECKs
+--    are added uniformly in step 2 for both paths.
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth_key text not null,
+  user_agent text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
 
 -- 1. Inspect existing rows by COUNT ONLY (no endpoint/key values leave SQL).
 --    Invalid pre-existing rows are preserved: checks below are added
@@ -40,10 +69,10 @@ end $$;
 -- 2. Endpoint/key checks on the EXISTING table (idempotent, NOT VALID).
 do $$
 begin
-  -- Clean installs get a WEAKER endpoint check from staged historical
-  -- 20261227214600 (no whitespace/backslash ban, case-sensitive xn--).
-  -- Replace only that weaker definition so clean and live converge;
-  -- live (no check) and already-strict definitions are untouched.
+  -- If the archived 214600 reconstruction was ever applied manually,
+  -- its endpoint check is WEAKER (no whitespace/backslash ban,
+  -- case-sensitive xn--). Replace only that weaker definition so all
+  -- paths converge; no-check and already-strict states are untouched.
   if exists (select 1 from pg_catalog.pg_constraint
               where conname = 'push_subscriptions_endpoint_allowed'
                 and conrelid = 'public.push_subscriptions'::regclass
@@ -230,3 +259,24 @@ end;
 $$;
 revoke all on function public.claim_push_send(text) from public, anon, service_role;
 grant execute on function public.claim_push_send(text) to authenticated;
+
+-- 6. notification_preferences INSERT policy: create ONLY if absent.
+--    Live already has notification_preferences_insert_policy (PUBLIC
+--    INSERT, own auth.uid check) — it is retained byte-for-byte, never
+--    dropped/recreated. If the table itself does not exist (possible
+--    on a clean install before its own migration), skip silently; a
+--    later migration owning that table must add the policy. RLS
+--    enablement for notification_preferences is that table's own
+--    migration's responsibility and is not changed here.
+do $$
+begin
+  if to_regclass('public.notification_preferences') is not null
+     and not exists (select 1 from pg_catalog.pg_policies
+                      where schemaname = 'public'
+                        and tablename = 'notification_preferences'
+                        and policyname = 'notification_preferences_insert_policy') then
+    execute 'create policy notification_preferences_insert_policy '
+         || 'on public.notification_preferences '
+         || 'for insert with check (user_id = (select auth.uid()))';
+  end if;
+end $$;
