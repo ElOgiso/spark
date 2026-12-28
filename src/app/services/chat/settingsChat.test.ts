@@ -30,6 +30,17 @@ test("publish/spend gates need confirmation", () => {
 test("show / change-without-value opens the inline tab", () => {
   assert.deepEqual(parseSettingsCommand("show settings"), { type: "show", section: undefined });
   assert.deepEqual(parseSettingsCommand("show settings for models"), { type: "show", section: "AI models" });
+  // Connected accounts named directly (signed-in QC 2026-12-28: the same
+  // phrase opened the generic index or fell through to the model).
+  assert.deepEqual(parseSettingsCommand("show my channels"), { type: "show", section: "Channels" });
+  assert.deepEqual(parseSettingsCommand("show my account"), { type: "show", section: "Channels" });
+  assert.deepEqual(parseSettingsCommand("open my accounts please"), { type: "show", section: "Channels" });
+  assert.deepEqual(parseSettingsCommand("show my channel settings"), { type: "show", section: "Channels" });
+  // Not hijacked: balance belongs to credits, prose stays prose.
+  assert.equal(parseSettingsCommand("show my account balance"), null);
+  assert.equal(parseSettingsCommand("show my channel analytics"), null);
+  assert.equal((settingsCardLayout({ section: "Account" }) as any).section, "Channels");
+  assert.equal(settingsCardViewState({ section: "Channels" }).section, "Channels");
   const change = parseSettingsCommand("change automation") as any;
   assert.equal(change.type, "show"); assert.equal(change.focusKey, "automationMode");
   const bad = parseSettingsCommand("set automation to turbo") as any;

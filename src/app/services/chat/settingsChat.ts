@@ -153,6 +153,8 @@ const SECTION_ALIASES: Record<string, string> = {
   credits: "Credit controls", ai: "AI models", models: "AI models", model: "AI models",
   provider: "AI models", providers: "AI models",
   appearance: "Appearance", theme: "Appearance",
+  channel: "Channels", channels: "Channels",
+  account: "Channels", accounts: "Channels",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -210,6 +212,16 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   }
   if (/^(?:wipe|clear|erase) (?:my )?(?:workspace )?learning(?: data)?$/.test(p)) {
     return { type: "destructive", kind: "wipe-learning", label: "Wipe workspace learning" };
+  }
+
+  // "Show my channels" / "show my account" name the connected-accounts
+  // surface directly, with no "settings" word. Signed-in QC 2026-12-28:
+  // the same phrase non-deterministically opened the generic Settings
+  // index or fell through to the model, never the focused Channels card
+  // that already exists. Parse it deterministically; exact phrase only,
+  // so "show my account balance" still belongs to the credits card.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:channels?|accounts?)$/.test(p)) {
+    return { type: "show", section: "Channels" };
   }
 
   // Show the inline setting tab, including a section named before the
@@ -436,6 +448,12 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   const focus = payload.focusKey ? settingDef(payload.focusKey) : undefined;
   if (focus) return { mode: "single", rows: [focus] };
   if (payload.section === "All") return { mode: "all", sections: SETTING_SECTIONS };
+  // A payload naming the connected-accounts surface by a synonym
+  // ("Account", "Channel") is the Channels section, not an unknown
+  // section for the generic index.
+  if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Channels") {
+    return { mode: "section", section: "Channels", rows: [], moreRows: [] };
+  }
   if (payload.section && payload.section !== "Channels") {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
