@@ -80,3 +80,50 @@ self.addEventListener("message", (event) => {
     self.skipWaiting();
   }
 });
+
+// Push Event (item 6): show the server-sent notification; payload is
+// JSON {title, body, url} from api/runtime/push.ts.
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (err) {
+    payload = { body: event.data ? event.data.text() : "" };
+  }
+  const title = payload.title || "Spark";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: payload.body || "A Spark task finished.",
+      icon: "/icons/icon.svg",
+      badge: "/icons/icon.svg",
+      tag: "spark-task",
+      data: { url: safeClickPath(payload.url) },
+    })
+  );
+});
+
+// Click target must be a same-origin absolute path, never a URL the
+// payload could use to send the user off-site.
+function safeClickPath(raw) {
+  return typeof raw === "string" && raw.length <= 512 &&
+    /^\/(?!\/)[^\s\\]*$/.test(raw) && !raw.includes("://")
+    ? raw
+    : "/chat";
+}
+
+// Notification click: focus Spark if open, otherwise open the target.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = safeClickPath(event.notification.data && event.notification.data.url);
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) {
+          if ("navigate" in client) client.navigate(target).catch(() => {});
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
+    })
+  );
+});

@@ -118,7 +118,7 @@ test("scheduled-task asks open the honest card, never a fake schedule",()=>{
  assert.match((parseScheduledCreate("Schedule a task every day at 9am") as {error:string}).error,/what the scheduled task should do/);
 });
 
-test("settings keys with no backend open the honest card, never a fake toggle",()=>{
+test("settings keys open their focused real-backend card, never a fake toggle",()=>{
  assert.equal(v16ReadOnlyIntent("Redeem my promo code"),"settings_redeem");
  assert.equal(v16ReadOnlyIntent("Invite a teammate to my workspace"),"settings_invite");
  assert.equal(v16ReadOnlyIntent("Turn captions on"),"settings_captions");
@@ -127,12 +127,12 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.equal(v16ReadOnlyIntent("Don't turn captions on"),undefined);
  assert.equal(v16ReadOnlyIntent("Make a film about captions"),undefined);
  assert.equal(v16ReadOnlyIntent("Invite a character to the story"),undefined);
- for(const kind of ["settings_push"] as const){
-  const card=makeV16CardText(kind,{ready:true,balance:50});
-  assert.equal(v16SnapshotKind(card),kind);
-  assert.match(card,/not connected yet/);
-  assert.doesNotMatch(card,/success|enabled\.|sent\.|applied\.|turned on\./i);
- }
+ const pushCard=makeV16CardText("settings_push",{ready:true,balance:50});
+ assert.equal(v16SnapshotKind(pushCard),"settings_push");
+ assert.match(pushCard,/Push on this device · nothing changed yet/);
+ assert.match(pushCard,/browser asks permission for this device only/);
+ assert.match(pushCard,/test notification proves/);
+ assert.doesNotMatch(pushCard,/not connected yet/);
  const captionsCard=makeV16CardText("settings_captions",{ready:true,balance:50});
  assert.equal(v16SnapshotKind(captionsCard),"settings_captions");
  assert.match(captionsCard,/Captions default · nothing changed yet/);
@@ -149,7 +149,7 @@ test("settings keys with no backend open the honest card, never a fake toggle",(
  assert.match(inviteCard,/Spark sends no email/);
  assert.match(inviteCard,/sign in with that email/);
  assert.doesNotMatch(inviteCard,/not connected yet/);
- assert.match(makeV16CardText("settings_push",{ready:true}),/no notification permission was requested/);
+ assert.match(makeV16CardText("settings_push",{ready:true}),/Turning it off unsubscribes this device/);
 });
 
 test("production list and review queue show real records, never invented status",()=>{
