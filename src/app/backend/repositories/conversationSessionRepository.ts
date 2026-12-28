@@ -70,8 +70,20 @@ export const conversationSessionRepository = {
     return remoteSessions;
   },
 
-  /** Create a new session */
+  /** Create a new session. The remote insert joins the same per-scope
+   * write queue as updateSession, so a first-prompt auto-title (or a
+   * manual rename) issued while the insert is still pending runs after
+   * it in call order instead of updating a not-yet-inserted row and
+   * being dropped as a CAS miss. */
   async createSession(session: Partial<ConversationSession>): Promise<ConversationSession> {
+    const queueBrandId = session.brandId || "default-brand";
+    const queueId = session.id;
+    if (!queueId) return this.createSessionSerialized(session);
+    return enqueueSessionWrite(`${queueBrandId}:${queueId}`, () =>
+      this.createSessionSerialized(session));
+  },
+
+  async createSessionSerialized(session: Partial<ConversationSession>): Promise<ConversationSession> {
     const newSession: ConversationSession = {
       id: session.id || `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       brandId: session.brandId || "default-brand",
@@ -151,7 +163,7 @@ export const conversationSessionRepository = {
     const updatedAt = new Date().toISOString();
     const written: Partial<ConversationSession> = titleOnly
       ? { title: updates.title, updatedAt }
-      : { ...updates, updatedAt };
+      : { ...Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined)), updatedAt };
 
     // Merge only the written fields into the *current* cache entry.
     // A conditional write never overwrites a non-default title that
@@ -181,16 +193,19 @@ export const conversationSessionRepository = {
     if (!supabase) {
       throw new Error("conversation_sessions update failed: Supabase client missing");
     }
-    const payload = titleOnly
+    // Payload carries only explicitly provided fields (+updated_at).
+    // A general non-title update must never include the stale cached
+    // title, which could overwrite a manual title from another device.
+    // Explicit null subtitle/category is provided and preserved;
+    // absent/undefined fields are omitted entirely.
+    const payload: Record<string, unknown> = titleOnly
       ? { title: written.title, updated_at: updatedAt }
-      : {
-          // Preserve explicit null semantics for unrelated calls:
-          // only an absent field falls back to the current value.
-          title: written.title !== undefined ? written.title : target.title,
-          subtitle: written.subtitle !== undefined ? written.subtitle : target.subtitle,
-          category: written.category !== undefined ? written.category : target.category,
-          updated_at: updatedAt,
-        };
+      : { updated_at: updatedAt };
+    if (!titleOnly) {
+      if (written.title !== undefined) payload.title = written.title;
+      if (written.subtitle !== undefined) payload.subtitle = written.subtitle;
+      if (written.category !== undefined) payload.category = written.category;
+    }
     let query = (supabase.from("conversation_sessions") as any)
       .update(payload)
       .eq("id", sessionId)

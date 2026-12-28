@@ -43,7 +43,7 @@ import { conversationSessionRepository } from "../backend/repositories/conversat
 import { createFinalizedMessageId, listFinalizedConversationMessages, persistFinalizedConversationMessage, type ConversationArtifactRef, type ConversationScope } from "../backend/repositories/conversationRepository";
 import { cacheableChatMessages, conversationArtifactRefs, conversationScopeKey, mergeFinalizedConversation, restoreLocalConversation, type ConversationSaveStatus } from "../services/chat/conversationHydration";
 import { CreditService } from "../services/production/credits/creditService";
-import { DEFAULT_TITLE_VALUES, canAutoTitle, isValidTitleScope, provisionalSessionTitle } from "../services/chat/sessionTitle";
+import { DEFAULT_TITLE_VALUES, canAutoTitle, isValidTitleScope, provisionalSessionTitle, reconcileTitleAfterFailure, titleMarkKey } from "../services/chat/sessionTitle";
 import { eventBus } from "../services/runtime/eventBus";
 import { resolveSeriesBible, advanceSeriesCanon } from "../services/memory/seriesBibleService";
 import { interpretProductionIntent } from "../services/production/intent/productionIntentInterpreter";
@@ -671,16 +671,38 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const renameSession = (sessionId: string, newTitle: string): Promise<boolean> => {
     const ownerId = currentUserId || undefined;
     const brandId = activeBrandId || getBrandWorkspaceId() || "default-brand";
-    const version = (titleVersionSessions.current.get(sessionId) || 0) + 1;
-    titleVersionSessions.current.set(sessionId, version);
-    manualTitleSessions.current.add(sessionId);
-    titledSessions.current.add(sessionId);
+    // Marks scoped owner+brand+session: a switch never inherits or
+    // mutates another scope's title state.
+    const markKey = titleMarkKey({ ownerId: ownerId || "", brandId, sessionId });
+    const version = (titleVersionSessions.current.get(markKey) || 0) + 1;
+    titleVersionSessions.current.set(markKey, version);
+    manualTitleSessions.current.add(markKey);
+    titledSessions.current.add(markKey);
+    // On failure/null, if this is still the latest attempt in the same
+    // owner/brand scope, reconcile React to the persisted winning
+    // title in the repository cache (auto title, or the earlier manual
+    // rename) instead of staying default/stale; marks follow the
+    // persisted title. A superseded attempt or switched scope touches
+    // neither React sessions nor the new scope's marks/data.
+    const reconcileFailure = () => {
+      if (titleVersionSessions.current.get(markKey) !== version) return;
+      const cached = conversationSessionRepository.getLocalSessions(brandId)
+        .find((x) => x.id === sessionId && x.brandId === brandId && (!ownerId || x.userId === ownerId));
+      const decision = reconcileTitleAfterFailure(cached?.title);
+      if (decision.titled) titledSessions.current.add(markKey); else titledSessions.current.delete(markKey);
+      if (decision.manual) manualTitleSessions.current.add(markKey); else manualTitleSessions.current.delete(markKey);
+      const scopeIntact = conversationOwnerBrand.current === JSON.stringify([currentUserId, activeBrandId]);
+      if (scopeIntact && cached && decision.syncTitle) {
+        setSessions((prev) => prev.map((x) => (x.id === sessionId && x.brandId === brandId && (!ownerId || x.userId === ownerId)
+          ? { ...x, title: decision.syncTitle as string, updatedAt: cached.updatedAt } : x)));
+      }
+    };
     // titleOnly: a manual rename never writes stale subtitle/category.
     return conversationSessionRepository.updateSession(sessionId, { title: newTitle }, brandId, { ownerId, titleOnly: true }).then((updated) => {
       if (updated) {
         // Completion check: a newer manual rename supersedes this one;
         // owner/brand scope must still be the scope we wrote under.
-        const stillLatest = titleVersionSessions.current.get(sessionId) === version;
+        const stillLatest = titleVersionSessions.current.get(markKey) === version;
         const scopeIntact = conversationOwnerBrand.current === JSON.stringify([currentUserId, activeBrandId]);
         if (stillLatest && scopeIntact) {
           setSessions((prev) => prev.map((s) => (s.id === sessionId && s.brandId === brandId && (!ownerId || s.userId === ownerId)
@@ -688,17 +710,11 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         return true;
       }
-      if (titleVersionSessions.current.get(sessionId) === version) {
-        manualTitleSessions.current.delete(sessionId);
-        titledSessions.current.delete(sessionId);
-      }
+      reconcileFailure();
       return false;
     }).catch((err) => {
       console.error("[SparkContext] conversation_sessions rename failed:", err);
-      if (titleVersionSessions.current.get(sessionId) === version) {
-        manualTitleSessions.current.delete(sessionId);
-        titledSessions.current.delete(sessionId);
-      }
+      reconcileFailure();
       return false;
     });
   };
@@ -710,11 +726,12 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // session eligible for the next prompt.
   const autoTitleSession = (scope: { ownerId: string; brandId: string; sessionId: string }, title: string): Promise<boolean> => {
     const { ownerId, brandId, sessionId } = scope;
-    if (manualTitleSessions.current.has(sessionId) || titledSessions.current.has(sessionId) || autoTitleInFlight.current.has(sessionId)) return Promise.resolve(false);
+    const markKey = titleMarkKey(scope);
+    if (manualTitleSessions.current.has(markKey) || titledSessions.current.has(markKey) || autoTitleInFlight.current.has(markKey)) return Promise.resolve(false);
     const current = sessionsRef.current.find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
     if (!canAutoTitle(current, scope, { titled: titledSessions.current, manual: manualTitleSessions.current, inFlight: autoTitleInFlight.current })) return Promise.resolve(false);
-    autoTitleInFlight.current.add(sessionId);
-    const versionAtStart = titleVersionSessions.current.get(sessionId) || 0;
+    autoTitleInFlight.current.add(markKey);
+    const versionAtStart = titleVersionSessions.current.get(markKey) || 0;
     let casMiss: { authoritativeTitle: string | null; fetchFailed: boolean } | null = null;
     return conversationSessionRepository.updateSession(sessionId, { title }, brandId, { ownerId, onlyIfTitleIn: DEFAULT_TITLE_VALUES, onCasMiss: (info) => { casMiss = info; } })
       .then((updated) => {
@@ -722,8 +739,8 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // write (version bump / manual mark) or an owner/brand switch
         // means this stale auto result must not touch React sessions.
         // The repository cache already holds the authoritative title.
-        const manualWon = manualTitleSessions.current.has(sessionId)
-          || (titleVersionSessions.current.get(sessionId) || 0) !== versionAtStart;
+        const manualWon = manualTitleSessions.current.has(markKey)
+          || (titleVersionSessions.current.get(markKey) || 0) !== versionAtStart;
         const scopeIntact = conversationOwnerBrand.current === JSON.stringify([ownerId, brandId]);
         if (!updated) {
           // Manual rename won: its own completion owns React sync; this
@@ -740,21 +757,21 @@ export const SparkProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const authoritative = conversationSessionRepository.getLocalSessions(brandId)
               .find((x) => x.id === sessionId && x.userId === ownerId && x.brandId === brandId);
             if (authoritative && authoritative.title !== title) {
-              titledSessions.current.add(sessionId);
+              titledSessions.current.add(markKey);
               setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId
                 ? { ...x, title: authoritative.title, updatedAt: authoritative.updatedAt } : x)));
             }
           }
           return false;
         }
-        titledSessions.current.add(sessionId);
+        titledSessions.current.add(markKey);
         if (manualWon || !scopeIntact) return true;
         setSessions((prev) => prev.map((x) => (x.id === sessionId && x.userId === ownerId && x.brandId === brandId
           ? { ...x, title: updated.title, updatedAt: updated.updatedAt } : x)));
         return true;
       })
       .catch((err) => { console.error("[SparkContext] auto-title failed:", err); return false; })
-      .finally(() => autoTitleInFlight.current.delete(sessionId));
+      .finally(() => autoTitleInFlight.current.delete(markKey));
   };
   // Detect User ID changes or explicit workspace reset signals
   const lastLoadedUserIdRef = useRef<string | null>(null);

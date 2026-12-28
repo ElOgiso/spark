@@ -17,7 +17,7 @@ const { control } = await import("./supabase-stub.mjs");
 const { conversationSessionRepository: repo } = await import(
   "../../src/app/backend/repositories/conversationSessionRepository.ts"
 );
-const { DEFAULT_TITLE_VALUES } = await import(
+const { DEFAULT_TITLE_VALUES, reconcileTitleAfterFailure, titleMarkKey, canAutoTitle } = await import(
   "../../src/app/services/chat/sessionTitle.ts"
 );
 
@@ -25,11 +25,12 @@ const { DEFAULT_TITLE_VALUES } = await import(
 function makeDb(rows) {
   const db = {
     rows: new Map(rows.map((r) => [r.id, { ...r }])),
-    failNextUpdate: false, updateDelay: 0, delayByTitle: {}, failSelect: false, payloads: [], queries: [],
+    failNextUpdate: false, updateDelay: 0, delayByTitle: {}, failSelect: false, payloads: [], queries: [], insertDelay: 0, failTitles: new Set(), ops: [],
     from() {
       const q = { op: null, payload: null, filters: [], orFilter: null, delay: 0 };
       const builder = {
         update(payload) { q.op = "update"; q.payload = payload; q.delay = db.delayByTitle[payload.title] ?? db.updateDelay; db.payloads.push(payload); return builder; },
+        insert(payload) { q.op = "insert"; q.payload = payload; q.delay = db.insertDelay; return builder; },
         select() { if (!q.op) q.op = "select"; return builder; },
         eq(col, val) { q.filters.push([col, val]); return builder; },
         or(expr) { q.orFilter = expr; return builder; },
@@ -37,7 +38,8 @@ function makeDb(rows) {
       };
       async function run() {
         db.queries.push({ ...q });
-        if (q.op === "update" && q.delay) await new Promise((r) => setTimeout(r, q.delay));
+        if (q.delay) await new Promise((r) => setTimeout(r, q.delay));
+        db.ops.push(q.op + ":" + (q.payload?.title ?? ""));
         const match = (row) => q.filters.every(([c, v]) => row[c] === v)
           && (!q.orFilter || q.orFilter.split(",").some((part) => {
             if (part === "title.is.null") return row.title === null;
@@ -46,10 +48,12 @@ function makeDb(rows) {
           }));
         if (q.op === "update") {
           if (db.failNextUpdate) { db.failNextUpdate = false; return { data: null, error: { message: "boom" } }; }
+          if (db.failTitles.has(q.payload.title)) return { data: null, error: { message: "boom " + q.payload.title } };
           const hit = [...db.rows.values()].filter(match);
           for (const row of hit) Object.assign(row, q.payload);
           return { data: hit.map((r) => ({ id: r.id })), error: null };
         }
+        if (q.op === "insert") { db.rows.set(q.payload.id, { ...q.payload }); return { data: null, error: null }; }
         if (db.failSelect) return { data: null, error: { message: "select boom" } };
         return { data: [...db.rows.values()].filter(match).map((r) => ({ ...r })), error: null };
       }
@@ -185,9 +189,72 @@ const ok = (name, cond) => { assert.ok(cond, name); pass++; console.log("PASS", 
   const payload = db.payloads.at(-1);
   ok("unrelated null subtitle preserved in payload", payload.subtitle === null);
   ok("unrelated null category preserved in payload", payload.category === null);
-  ok("unrelated absent title falls back", payload.title === "New Executive Session");
+  ok("unrelated absent title omitted from payload (no stale title)", !("title" in payload));
   ok("unrelated nulls merged into cache", repo.getLocalSessions("b1")[0].subtitle === null && repo.getLocalSessions("b1")[0].category === null);
   await repo.updateSession("s1", { subtitle: "new-sub" }, "b1", { ownerId: "u1" });
-  ok("unrelated absent category falls back to current", db.payloads.at(-1).category === null && db.payloads.at(-1).subtitle === "new-sub");
+  ok("unrelated absent category/title omitted, subtitle sent", !("category" in db.payloads.at(-1)) && !("title" in db.payloads.at(-1)) && db.payloads.at(-1).subtitle === "new-sub");
+  ok("unrelated update cache title preserved", cacheTitle() === "New Executive Session");
+}
+
+// 13. New session: remote insert pending when first message titled.
+// createSession joins the write queue; auto-title issued during the
+// pending insert must land after it, not CAS-miss/drop. A later manual
+// rename still wins.
+{
+  store.clear();
+  const db = makeDb([]); db.insertDelay = 40;
+  control.configured = true; control.client = db;
+  const createP = repo.createSession({ id: "s-new", brandId: "b1", userId: "u1", title: "New Executive Session" });
+  const autoP = repo.updateSession("s-new", { title: "First prompt title" }, "b1", { ownerId: "u1", onlyIfTitleIn: DEFAULT_TITLE_VALUES });
+  const manualP = repo.updateSession("s-new", { title: "Mine" }, "b1", { ownerId: "u1", titleOnly: true });
+  await createP;
+  ok("pending insert: auto-title not dropped", (await autoP)?.title === "First prompt title");
+  ok("pending insert: later manual rename wins", (await manualP)?.title === "Mine");
+  ok("pending insert: ops in call order insert,auto,manual", db.ops.join(",") === "insert:New Executive Session,update:First prompt title,update:Mine");
+  ok("pending insert: remote+cache hold manual title", db.rows.get("s-new").title === "Mine" && repo.getLocalSessions("b1").find((x) => x.id === "s-new").title === "Mine");
+}
+// 14. Auto success, superseding manual rename fails: persisted winning
+// (auto) title remains in cache/remote and reconcile decision syncs
+// React to it with titled+manual marks, not default.
+{
+  const db = seed();
+  await repo.updateSession("s1", { title: "Auto title" }, "b1", { ownerId: "u1", onlyIfTitleIn: DEFAULT_TITLE_VALUES });
+  db.failTitles.add("Mine");
+  await assert.rejects(repo.updateSession("s1", { title: "Mine" }, "b1", { ownerId: "u1", titleOnly: true }));
+  const d = reconcileTitleAfterFailure(cacheTitle());
+  ok("auto-then-manual-fail: cache keeps auto title", cacheTitle() === "Auto title" && db.rows.get("s1").title === "Auto title");
+  ok("auto-then-manual-fail: reconcile syncs auto, marks titled+manual", d.syncTitle === "Auto title" && d.titled && d.manual);
+}
+// 15. Two manual renames, newer fails: earlier persisted manual title
+// is the reconcile target, not default/stale.
+{
+  const db = seed();
+  await repo.updateSession("s1", { title: "First manual" }, "b1", { ownerId: "u1", titleOnly: true });
+  db.failTitles.add("Second manual");
+  await assert.rejects(repo.updateSession("s1", { title: "Second manual" }, "b1", { ownerId: "u1", titleOnly: true }));
+  const d = reconcileTitleAfterFailure(cacheTitle());
+  ok("newer manual fails: cache/remote keep first manual", cacheTitle() === "First manual" && db.rows.get("s1").title === "First manual");
+  ok("newer manual fails: reconcile syncs first manual, marks kept", d.syncTitle === "First manual" && d.titled && d.manual);
+  const dDefault = reconcileTitleAfterFailure("New Executive Session");
+  ok("failure with still-default persisted title clears marks for retry", dDefault.titled === false && dDefault.manual === false);
+}
+// 16. General non-title update cannot overwrite cross-device manual
+// title: payload has no title; remote manual title survives.
+{
+  const db = seed({ row: { title: "Manual elsewhere", subtitle: "remote-sub" } });
+  await repo.updateSession("s1", { subtitle: "new-sub" }, "b1", { ownerId: "u1" });
+  ok("non-title payload omits title", !("title" in db.payloads.at(-1)));
+  ok("cross-device manual title survives non-title update", db.rows.get("s1").title === "Manual elsewhere" && db.rows.get("s1").subtitle === "new-sub");
+  await repo.updateSession("s1", { subtitle: null, category: null }, "b1", { ownerId: "u1" });
+  ok("explicit null subtitle/category still sent, title omitted", db.payloads.at(-1).subtitle === null && db.payloads.at(-1).category === null && !("title" in db.payloads.at(-1)));
+}
+// 17. Marks scoped owner+brand+session: same session id under another
+// owner/brand is unmarked; old scope marks/data untouched.
+{
+  const marks = { titled: new Set([titleMarkKey({ ownerId: "u1", brandId: "b1", sessionId: "s1" })]), manual: new Set(), inFlight: new Set() };
+  const sess = { id: "s1", userId: "u2", brandId: "b2", title: "New Executive Session" };
+  ok("switched owner/brand scope unmarked, auto allowed", canAutoTitle(sess, { ownerId: "u2", brandId: "b2", sessionId: "s1" }, marks) === true);
+  ok("original scope still marked, auto blocked", canAutoTitle({ ...sess, userId: "u1", brandId: "b1" }, { ownerId: "u1", brandId: "b1", sessionId: "s1" }, marks) === false);
+  ok("mark keys differ by owner and by brand", titleMarkKey({ ownerId: "u1", brandId: "b1", sessionId: "s1" }) !== titleMarkKey({ ownerId: "u2", brandId: "b1", sessionId: "s1" }) && titleMarkKey({ ownerId: "u1", brandId: "b1", sessionId: "s1" }) !== titleMarkKey({ ownerId: "u1", brandId: "b2", sessionId: "s1" }));
 }
 console.log(`\n${pass}/${pass} repository tests pass`);

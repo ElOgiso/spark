@@ -26,6 +26,23 @@ export function isValidTitleScope(key: string, desiredKey: string, stateKey: str
   return Boolean(key && scope && desiredKey === key && stateKey === key);
 }
 
+/** Marks are scoped owner+brand+session: switching owner/brand never
+ * inherits or mutates another scope's titled/manual/in-flight state. */
+export function titleMarkKey(scope: TitleScope): string {
+  return `${scope.ownerId}:${scope.brandId}:${scope.sessionId}`;
+}
+
+/** After a superseding manual rename fails, React must reconcile to the
+ * persisted winning title (repository cache), not stay default/stale.
+ * A persisted non-default title stays titled+manual (auto must not
+ * overwrite it); a still-default title clears marks for retry. */
+export function reconcileTitleAfterFailure(cachedTitle: string | null | undefined): { syncTitle: string | null; titled: boolean; manual: boolean } {
+  if (cachedTitle && !isDefaultSessionTitle(cachedTitle)) {
+    return { syncTitle: cachedTitle, titled: true, manual: true };
+  }
+  return { syncTitle: cachedTitle ?? null, titled: false, manual: false };
+}
+
 /** Auto-title allowed only for the exact owner+brand+session, still default, unmarked. */
 export function canAutoTitle(
   session: { id: string; userId?: string; brandId: string; title?: string | null } | null | undefined,
@@ -37,9 +54,9 @@ export function canAutoTitle(
     && session.userId === scope.ownerId
     && session.brandId === scope.brandId
     && isDefaultSessionTitle(session.title)
-    && !marks.titled.has(scope.sessionId)
-    && !marks.manual.has(scope.sessionId)
-    && !marks.inFlight.has(scope.sessionId));
+    && !marks.titled.has(titleMarkKey(scope))
+    && !marks.manual.has(titleMarkKey(scope))
+    && !marks.inFlight.has(titleMarkKey(scope)));
 }
 
 /** Conditional persistence predicate: stored title must still be default. */

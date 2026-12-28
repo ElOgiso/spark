@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isDefaultSessionTitle, isValidTitleScope, provisionalSessionTitle, titleConditionHolds } from "./sessionTitle";
+import { isDefaultSessionTitle, isValidTitleScope, provisionalSessionTitle, reconcileTitleAfterFailure, titleConditionHolds, titleMarkKey } from "./sessionTitle";
 
 test("focused-card commands title the session from the prompt", () => {
   assert.equal(provisionalSessionTitle("Show my credits"), "Show my credits");
@@ -33,4 +33,16 @@ test("title condition holds only for default values", () => {
   assert.equal(titleConditionHolds(""), true);
   assert.equal(titleConditionHolds(null), true);
   assert.equal(titleConditionHolds("Mine"), false);
+});
+
+test("marks are scoped by owner, brand and session", () => {
+  const a = titleMarkKey({ ownerId: "u1", brandId: "b1", sessionId: "s1" });
+  assert.notEqual(a, titleMarkKey({ ownerId: "u2", brandId: "b1", sessionId: "s1" }));
+  assert.notEqual(a, titleMarkKey({ ownerId: "u1", brandId: "b2", sessionId: "s1" }));
+  assert.equal(a, titleMarkKey({ ownerId: "u1", brandId: "b1", sessionId: "s1" }));
+});
+test("failed superseding rename reconciles to persisted winning title", () => {
+  assert.deepEqual(reconcileTitleAfterFailure("Auto title"), { syncTitle: "Auto title", titled: true, manual: true });
+  assert.deepEqual(reconcileTitleAfterFailure("New Executive Session"), { syncTitle: "New Executive Session", titled: false, manual: false });
+  assert.deepEqual(reconcileTitleAfterFailure(undefined), { syncTitle: null, titled: false, manual: false });
 });
