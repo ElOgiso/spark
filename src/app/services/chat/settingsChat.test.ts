@@ -62,6 +62,23 @@ test("show / change-without-value opens the inline tab", () => {
     { type: "research", query: "trending formats" });
   assert.equal(parseSettingsCommand("show my research on comedy"), null);
   assert.equal(parseSettingsCommand("show my research results"), null);
+  // Models / voice named directly (signed-in QC 2026-12-29: "show my
+  // models" returned truncated plain text, "show my voice" a text
+  // summary, neither the focused card that already exists).
+  assert.deepEqual(parseSettingsCommand("show my models"), { type: "show", section: "AI models" });
+  assert.deepEqual(parseSettingsCommand("show my ai models please"), { type: "show", section: "AI models" });
+  assert.deepEqual(parseSettingsCommand("open my providers"), { type: "show", section: "AI models" });
+  const modelsLayout = settingsCardLayout({ section: "AI models" }) as any;
+  assert.equal(modelsLayout.mode, "section"); assert.equal(modelsLayout.rows.length, 4);
+  assert.deepEqual(parseSettingsCommand("show my voice"), { type: "show", section: "Character & voice" });
+  assert.deepEqual(parseSettingsCommand("show my voice model"),
+    { type: "show", section: "AI models", focusKey: "ai.routing.voice" });
+  const voiceLayout = settingsCardLayout({ section: "Character & voice" }) as any;
+  assert.equal(voiceLayout.mode, "section");
+  assert.ok(voiceLayout.rows.some((r: any) => r.label === "Narrator voice"));
+  // Not hijacked: prose naming a script or a market model stays prose.
+  assert.equal(parseSettingsCommand("show my voiceover script"), null);
+  assert.equal(parseSettingsCommand("show my model of the market"), null);
   assert.equal((settingsCardLayout({ section: "Notifications" }) as any).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Notifications" }).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Channels" }).section, "Channels");

@@ -240,6 +240,20 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?research(?:\s+(?:model|provider|settings?))?$/.test(p)) {
     return { type: "show", section: "AI models", focusKey: "ai.routing.research" };
   }
+  // "Show my models" / "show my voice" name those surfaces directly.
+  // Signed-in QC 2026-12-29: both fell through to the model — models
+  // came back as truncated plain text with no card, voice as a text
+  // summary — instead of the one focused card that already exists for
+  // each. Exact phrase only, so "show my voiceover script" and "show
+  // my model of the market" stay ordinary chat.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:ai\s+)?(?:models?|providers?)$/.test(p)) {
+    return { type: "show", section: "AI models" };
+  }
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?voice(?:\s+(?:model|provider))?$/.test(p)) {
+    return /\s(?:model|provider)$/.test(p)
+      ? { type: "show", section: "AI models", focusKey: "ai.routing.voice" }
+      : { type: "show", section: "Character & voice" };
+  }
 
   // Show the inline setting tab, including a section named before the
   // word settings: "open the provider settings" used to fall through to
