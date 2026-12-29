@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Send, Check, X, RotateCcw } from "lucide-react";
 import {
-  eligibleAccounts, platformLabel, publishingBlockedReceipt,
+  eligibleAccounts, noAccountPhrase, platformLabel, publishingBlockedReceipt,
   publishingReceipt, PUBLISHING_CANCELLED_RECEIPT,
   type PublishingAccount, type PublishingCardPayload,
 } from "../../services/chat/publishingChat";
@@ -83,7 +83,7 @@ export function SparkPublishingInlineCard({ payload, onCollapse }: {
       {accounts.length === 0 && stage === "gate" && (
         <div className="spark-settings-confirm" role="alert">
           <p>
-            No {platformLabel(payload.platform)} account is connected in this
+            No {noAccountPhrase(payload.platform)} is connected in this
             workspace yet, so there is nowhere to publish to. Nothing was uploaded.
             Connect the account first, then ask again.
           </p>

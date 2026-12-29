@@ -36,6 +36,31 @@ describe("connectRequest", () => {
     expect(connectRequest("Connect TikTok"))
       .toEqual({ action: "connect", platform: "tiktok" });
   });
+  test("detects music connect asks for the honest unavailable card", () => {
+    expect(connectRequest("connect my music"))
+      .toEqual({ action: "connect", platform: "music" });
+    expect(connectRequest("Connect my Spotify account"))
+      .toEqual({ action: "connect", platform: "spotify" });
+    expect(connectRequest("link Apple Music"))
+      .toEqual({ action: "connect", platform: "apple-music" });
+    expect(connectRequest("Disconnect SoundCloud"))
+      .toEqual({ action: "disconnect", platform: "soundcloud" });
+    expect(isConnectable("music")).toBe(false);
+    expect(isConnectable("spotify")).toBe(false);
+    expect(connectUnavailableReceipt("music"))
+      .toContain("Music connection is not available in Spark yet");
+  });
+  test("exact show-my-music phrases open the honest unavailable card", () => {
+    expect(connectRequest("show my music"))
+      .toEqual({ action: "connect", platform: "music" });
+    expect(connectRequest("Show my Spotify account"))
+      .toEqual({ action: "connect", platform: "spotify" });
+    expect(connectRequest("see my Apple Music"))
+      .toEqual({ action: "connect", platform: "apple-music" });
+    expect(connectRequest("show my music on comedy")).toBeNull();
+    expect(connectRequest("show my channels")).toBeNull();
+    expect(connectRequest("show my research")).toBeNull();
+  });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
       .toEqual({ action: "disconnect", platform: "youtube" });
@@ -57,6 +82,7 @@ describe("connectRequest", () => {
     expect(connectRequest("Connect with your audience through story")).toBeNull();
     expect(connectRequest("Remove this research source")).toBeNull();
     expect(connectRequest("Publish my latest video to YouTube")).toBeNull();
+    expect(connectRequest("Connect with your audience through music")).toBeNull();
   });
 });
 

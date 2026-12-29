@@ -59,6 +59,16 @@ const PLATFORM_PATTERNS: Array<[RegExp, string]> = [
   [/\bfacebook\b/, "facebook"],
   [/\blinkedin\b/, "linkedin"],
   [/\bthreads\b/, "threads"],
+  // Music connectors (checklist item 10): signed-in QC 2026-12-28 showed
+  // "connect my music" falling through to the model, which deflected to
+  // settings. Named music services parse anywhere; the generic music /
+  // audio target only next to the connection verb, so prose like
+  // "connect with your audience through music" never opens the card.
+  // None has a real OAuth exchange yet, so the card states that plainly.
+  [/\bspotify\b/, "spotify"],
+  [/\bapple music\b/, "apple-music"],
+  [/\bsoundcloud\b/, "soundcloud"],
+  [/\b(?:connect|reconnect|link|disconnect|unlink|remove|revoke)(?: my| the| our)? (?:music|audio)(?: account| accounts| service| services)?\b/, "music"],
 ];
 
 export function connectPlatformLabel(platform: string | null): string {
@@ -70,6 +80,10 @@ export function connectPlatformLabel(platform: string | null): string {
     case "facebook": return "Facebook";
     case "linkedin": return "LinkedIn";
     case "threads": return "Threads";
+    case "spotify": return "Spotify";
+    case "apple-music": return "Apple Music";
+    case "soundcloud": return "SoundCloud";
+    case "music": return "Music";
     default: return "an account";
   }
 }
@@ -92,6 +106,16 @@ export function connectRequest(
 ): { action: "connect" | "disconnect"; platform: string | null } | null {
   const lower = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!lower || /^(how|what|why|when|where|which|who|can you explain|explain)\b/.test(lower)) return null;
+  // Exact show phrases for music (checklist item 10): signed-in QC showed
+  // "show my music" falling through to the model with no card. There is
+  // no music connection to show yet, so the honest unavailable connect
+  // card is the focused answer. Exact phrase only: "show my music on
+  // comedy" and "show my channels" keep their existing routes.
+  const showMusic = /^(?:show|open|list|view|see)(?: my| our| the)? (music|spotify|apple music|soundcloud)(?: account| accounts| service| services| settings)?[.!?]?$/.exec(lower);
+  if (showMusic) {
+    const platform = showMusic[1] === "apple music" ? "apple-music" : showMusic[1];
+    return { action: "connect", platform };
+  }
   const disconnect = /\b(disconnect|unlink|remove|revoke)\b/.test(lower);
   const connect = /\b(connect|reconnect|link|authorise|authorize)\b/.test(lower);
   if (!disconnect && !connect) return null;

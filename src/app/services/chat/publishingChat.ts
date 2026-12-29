@@ -92,8 +92,17 @@ export function eligibleAccounts(payload: PublishingCardPayload): PublishingAcco
   return payload.accounts.filter((a) => a.platform === payload.platform);
 }
 
+/**
+ * "YouTube account" when a platform was named, plain "account" when not —
+ * platformLabel(null) is "your connected account", so appending "account"
+ * to it read "No your connected account account is connected".
+ */
+export function noAccountPhrase(platform: string | null): string {
+  return platform ? `${platformLabel(platform)} account` : "account";
+}
+
 export function publishingBlockedReceipt(payload: PublishingCardPayload): string {
-  return `Not published — no ${platformLabel(payload.platform)} account is connected in this workspace yet. Nothing was uploaded.`;
+  return `Not published — no ${noAccountPhrase(payload.platform)} is connected in this workspace yet. Nothing was uploaded.`;
 }
 
 export const PUBLISHING_CANCELLED_RECEIPT =

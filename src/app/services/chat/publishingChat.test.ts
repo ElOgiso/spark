@@ -54,6 +54,11 @@ describe("accounts and receipts", () => {
     expect(publishingBlockedReceipt(payload)).toContain("no YouTube account is connected");
     expect(publishingBlockedReceipt(payload)).toContain("Nothing was uploaded");
   });
+  test("platform-free blocked receipt never doubles the word account", () => {
+    const receipt = publishingBlockedReceipt({ ...payload, platform: null });
+    expect(receipt).toContain("no account is connected");
+    expect(receipt).not.toContain("account account");
+  });
   test("receipt names title, platform, account and link", () => {
     expect(publishingReceipt(payload, payload.accounts[0], "https://youtu.be/abc"))
       .toBe("Done — published “Lagos Sunrise” to YouTube (@draftbrand). https://youtu.be/abc");
