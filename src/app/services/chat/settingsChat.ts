@@ -231,6 +231,15 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?notifications?$/.test(p)) {
     return { type: "show", section: "Notifications" };
   }
+  // "Show my research" names the research surface directly. Signed-in QC
+  // 2026-12-28: it fell through to the model, which deflected with no
+  // card, instead of the one focused Research model row the user can
+  // show and change inline. Exact phrase only, so "research trending
+  // formats" still runs internet research and "show my research on
+  // comedy" stays ordinary chat.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?research(?:\s+(?:model|provider|settings?))?$/.test(p)) {
+    return { type: "show", section: "AI models", focusKey: "ai.routing.research" };
+  }
 
   // Show the inline setting tab, including a section named before the
   // word settings: "open the provider settings" used to fall through to
