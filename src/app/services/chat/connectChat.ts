@@ -116,6 +116,16 @@ export function connectRequest(
     const platform = showMusic[1] === "apple music" ? "apple-music" : showMusic[1];
     return { action: "connect", platform };
   }
+  // Exact show-my-connections phrases: signed-in QC 2026-12-29 showed
+  // "show my connections" falling through to the model, which deflected
+  // to settings with no card, while "show my accounts" opened the focused
+  // Channels card. The connect chooser card already shows the real stored
+  // accounts for this workspace, so it is the focused answer. Exact
+  // phrase only: "show my connections in Lagos" stays prose, and
+  // "show my connected accounts" keeps its existing diagnostics route.
+  if (/^(?:show|open|list|view|see)(?: my| our| the)? (?:account )?connections?[.!?]?$/.test(lower)) {
+    return { action: "connect", platform: null };
+  }
   const disconnect = /\b(disconnect|unlink|remove|revoke)\b/.test(lower);
   const connect = /\b(connect|reconnect|link|authorise|authorize)\b/.test(lower);
   if (!disconnect && !connect) return null;

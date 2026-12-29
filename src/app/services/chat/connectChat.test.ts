@@ -61,6 +61,16 @@ describe("connectRequest", () => {
     expect(connectRequest("show my channels")).toBeNull();
     expect(connectRequest("show my research")).toBeNull();
   });
+  test("exact show-my-connections phrases open the connect chooser card", () => {
+    expect(connectRequest("show my connections"))
+      .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("Show my connection"))
+      .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("list my account connections"))
+      .toEqual({ action: "connect", platform: null });
+    expect(connectRequest("show my connections in Lagos")).toBeNull();
+    expect(connectRequest("show my connected accounts")).toBeNull();
+  });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
       .toEqual({ action: "disconnect", platform: "youtube" });
