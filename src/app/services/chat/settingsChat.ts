@@ -254,6 +254,27 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
       ? { type: "show", section: "AI models", focusKey: "ai.routing.voice" }
       : { type: "show", section: "Character & voice" };
   }
+  // The remaining settings sections named directly, same defect class.
+  // Signed-in QC 2026-12-29: "show my brand / character / automation /
+  // format / theme / profile" all fell through to the model and came
+  // back as plain-text summaries (theme even answered about visual
+  // genre, not the theme) instead of the one focused card that already
+  // exists for each section. Exact phrase only, so "show my brand
+  // story", "show my format for shorts" and "show my credits" (the
+  // credits card) stay themselves. Billing is deliberately not routed
+  // here: no billing section or data exists, and the Credit controls
+  // card (thumbnail/keyframe counts) is not billing.
+  const directSection = p.match(
+    /^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(brands?|profile|character|automation|format|theme|appearance|credit controls?)$/);
+  if (directSection) {
+    const section = {
+      brand: "Brand", brands: "Brand", profile: "Brand",
+      character: "Character & voice", automation: "Automation",
+      format: "Format", theme: "Appearance", appearance: "Appearance",
+      "credit control": "Credit controls", "credit controls": "Credit controls",
+    }[directSection[1]];
+    return { type: "show", section };
+  }
 
   // Show the inline setting tab, including a section named before the
   // word settings: "open the provider settings" used to fall through to

@@ -79,6 +79,28 @@ test("show / change-without-value opens the inline tab", () => {
   // Not hijacked: prose naming a script or a market model stays prose.
   assert.equal(parseSettingsCommand("show my voiceover script"), null);
   assert.equal(parseSettingsCommand("show my model of the market"), null);
+  // Remaining sections named directly (signed-in QC 2026-12-29: brand /
+  // character / automation / format / theme / profile all returned
+  // plain-text summaries, theme answering about genre, not the theme).
+  assert.deepEqual(parseSettingsCommand("show my brand"), { type: "show", section: "Brand" });
+  assert.deepEqual(parseSettingsCommand("show my brands please"), { type: "show", section: "Brand" });
+  assert.deepEqual(parseSettingsCommand("show my profile"), { type: "show", section: "Brand" });
+  assert.deepEqual(parseSettingsCommand("show my character"), { type: "show", section: "Character & voice" });
+  assert.deepEqual(parseSettingsCommand("open my automation"), { type: "show", section: "Automation" });
+  assert.deepEqual(parseSettingsCommand("show my format"), { type: "show", section: "Format" });
+  assert.deepEqual(parseSettingsCommand("show my theme"), { type: "show", section: "Appearance" });
+  assert.deepEqual(parseSettingsCommand("show my appearance"), { type: "show", section: "Appearance" });
+  assert.deepEqual(parseSettingsCommand("show my credit controls"), { type: "show", section: "Credit controls" });
+  for (const section of ["Brand", "Character & voice", "Automation", "Format", "Appearance", "Credit controls"]) {
+    const layout = settingsCardLayout({ section }) as any;
+    assert.equal(layout.mode, "section"); assert.ok(layout.rows.length > 0);
+  }
+  // Not hijacked: prose, the credits card, and billing (no billing
+  // section/data exists; Credit controls is not billing) stay themselves.
+  assert.equal(parseSettingsCommand("show my brand story"), null);
+  assert.equal(parseSettingsCommand("show my format for shorts"), null);
+  assert.equal(parseSettingsCommand("show my credits"), null);
+  assert.equal(parseSettingsCommand("show my billing"), null);
   assert.equal((settingsCardLayout({ section: "Notifications" }) as any).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Notifications" }).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Channels" }).section, "Channels");
