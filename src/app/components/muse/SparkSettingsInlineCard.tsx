@@ -263,6 +263,29 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest posts/videos/publishing (signed-in QC 2026-12-30):
+  // asking fell through to plain text. No post, video or
+  // publishing list is carried in the chat payload, so each card
+  // says so plainly and invents nothing; asking publishes nothing.
+  const posts = (
+    <div>
+      <p>Your posts are not shown in chat yet, so there is no post list to show here.</p>
+      <p>Nothing was published or changed by asking.</p>
+    </div>
+  );
+  const videos = (
+    <div>
+      <p>Your videos are not shown in chat yet, so there is no video list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const publishing = (
+    <div>
+      <p>Your publishing is not shown in chat yet, so there is no publishing list to show here.</p>
+      <p>Nothing was published or changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -287,6 +310,9 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Drafts") return drafts;
     if (name === "Library") return library;
     if (name === "Queue") return queue;
+    if (name === "Posts") return posts;
+    if (name === "Videos") return videos;
+    if (name === "Publishing") return publishing;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
