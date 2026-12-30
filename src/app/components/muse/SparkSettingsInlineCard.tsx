@@ -217,6 +217,29 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest assets/ideas/scripts (signed-in QC 2026-12-30): asking
+  // fell through to plain text. No asset, idea or script list is
+  // carried in the chat payload, so each card says so plainly and
+  // invents nothing.
+  const assets = (
+    <div>
+      <p>Your assets are not shown in chat yet, so there is no asset list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const ideas = (
+    <div>
+      <p>Your ideas are not shown in chat yet, so there is no idea list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const scripts = (
+    <div>
+      <p>Your scripts are not shown in chat yet, so there is no script list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -235,6 +258,9 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Projects") return projects;
     if (name === "Followers") return followers;
     if (name === "Revenue") return revenue;
+    if (name === "Assets") return assets;
+    if (name === "Ideas") return ideas;
+    if (name === "Scripts") return scripts;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
