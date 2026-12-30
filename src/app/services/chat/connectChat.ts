@@ -59,6 +59,14 @@ const PLATFORM_PATTERNS: Array<[RegExp, string]> = [
   [/\bfacebook\b/, "facebook"],
   [/\blinkedin\b/, "linkedin"],
   [/\bthreads\b/, "threads"],
+  // Signed-in QC 2026-12-30: "show my snapchat/pinterest/twitch/discord"
+  // fell through to the model as plain text (Snapchat truncated), while
+  // facebook/linkedin/threads open their own honest unavailable card.
+  // None has a real OAuth exchange yet, so the card states that plainly.
+  [/\bsnapchat\b/, "snapchat"],
+  [/\bpinterest\b/, "pinterest"],
+  [/\btwitch\b/, "twitch"],
+  [/\bdiscord\b/, "discord"],
   // Music connectors (checklist item 10): signed-in QC 2026-12-28 showed
   // "connect my music" falling through to the model, which deflected to
   // settings. Named music services parse anywhere; the generic music /
@@ -80,6 +88,10 @@ export function connectPlatformLabel(platform: string | null): string {
     case "facebook": return "Facebook";
     case "linkedin": return "LinkedIn";
     case "threads": return "Threads";
+    case "snapchat": return "Snapchat";
+    case "pinterest": return "Pinterest";
+    case "twitch": return "Twitch";
+    case "discord": return "Discord";
     case "spotify": return "Spotify";
     case "apple-music": return "Apple Music";
     case "soundcloud": return "SoundCloud";
@@ -114,7 +126,7 @@ export function connectRequest(
   // action for YouTube/X, and the honest unavailable state otherwise.
   // Exact phrase only: "show my music on comedy", "show my youtube
   // videos" and "show my channels" keep their existing routes.
-  const showPlatform = /^(?:show|open|list|view|see)(?: my| our| the)? (youtube|yt|twitter|x|tiktok|tik tok|instagram|insta|facebook|linkedin|threads|music|spotify|apple music|soundcloud)(?: account| accounts| channel| channels| page| pages| profile| profiles| service| services| settings)?[.!?]?$/.exec(lower);
+  const showPlatform = /^(?:show|open|list|view|see)(?: my| our| the)? (youtube|yt|twitter|x|tiktok|tik tok|instagram|insta|facebook|linkedin|threads|snapchat|pinterest|twitch|discord|music|spotify|apple music|soundcloud)(?: account| accounts| channel| channels| page| pages| profile| profiles| service| services| settings)?[.!?]?$/.exec(lower);
   if (showPlatform) {
     const named = showPlatform[1];
     const platform = named === "apple music" ? "apple-music"

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   encodeConnectCard, decodeConnectCard, connectRequest, isConnectable,
   storedAccountFor, isConnectedStatus, connectReceipt, disconnectReceipt,
-  notConnectedReceipt, connectUnavailableReceipt,
+  notConnectedReceipt, connectUnavailableReceipt, connectPlatformLabel,
   type ConnectCardPayload,
 } from "./connectChat";
 
@@ -75,6 +75,23 @@ describe("connectRequest", () => {
     expect(connectRequest("show my youtube videos")).toBeNull();
     expect(connectRequest("show my instagram growth ideas")).toBeNull();
     expect(connectRequest("show my publishing")).toBeNull();
+  });
+  test("exact show phrases for snapchat/pinterest/twitch/discord open honest cards", () => {
+    for (const platform of ["snapchat", "pinterest", "twitch", "discord"]) {
+      expect(connectRequest(`show my ${platform}`))
+        .toEqual({ action: "connect", platform });
+      expect(isConnectable(platform)).toBe(false);
+    }
+    expect(connectPlatformLabel("snapchat")).toBe("Snapchat");
+    expect(connectPlatformLabel("pinterest")).toBe("Pinterest");
+    expect(connectPlatformLabel("twitch")).toBe("Twitch");
+    expect(connectPlatformLabel("discord")).toBe("Discord");
+    expect(connectUnavailableReceipt("twitch"))
+      .toContain("Twitch connection is not available in Spark yet");
+    expect(connectRequest("Connect my Discord account"))
+      .toEqual({ action: "connect", platform: "discord" });
+    expect(connectRequest("show my discord server ideas")).toBeNull();
+    expect(connectRequest("show my snapchat memories")).toBeNull();
   });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
