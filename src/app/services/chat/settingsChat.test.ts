@@ -33,6 +33,10 @@ test("show / change-without-value opens the inline tab", () => {
   // Connected accounts named directly (signed-in QC 2026-12-28: the same
   // phrase opened the generic index or fell through to the model).
   assert.deepEqual(parseSettingsCommand("show my channels"), { type: "show", section: "Channels" });
+  assert.deepEqual(parseSettingsCommand("show my connections"), { type: "show", section: "Channels" });
+  assert.deepEqual(parseSettingsCommand("list my account connections"), { type: "show", section: "Channels" });
+  assert.equal(parseSettingsCommand("show my connections in Lagos"), null);
+  assert.equal(parseSettingsCommand("show my connected accounts"), null);
   assert.deepEqual(parseSettingsCommand("show my account"), { type: "show", section: "Channels" });
   assert.deepEqual(parseSettingsCommand("open my accounts please"), { type: "show", section: "Channels" });
   assert.deepEqual(parseSettingsCommand("show my channel settings"), { type: "show", section: "Channels" });

@@ -221,7 +221,13 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // index or fell through to the model, never the focused Channels card
   // that already exists. Parse it deterministically; exact phrase only,
   // so "show my account balance" still belongs to the credits card.
-  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:channels?|accounts?)$/.test(p)) {
+  // "Show my connections" names the same surface. Signed-in QC
+  // 2026-12-29: it fell through to the model, then briefly to the
+  // connect chooser, which asks which account to connect instead of
+  // showing existing connections and their status. Exact phrase only,
+  // so "show my connections in Lagos" stays prose and "show my
+  // connected accounts" keeps its diagnostics route.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:channels?|accounts?|(?:account\s+)?connections?)$/.test(p)) {
     return { type: "show", section: "Channels" };
   }
   // "Show my notifications" names the notifications surface directly.
