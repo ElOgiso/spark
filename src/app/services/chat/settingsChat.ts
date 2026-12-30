@@ -286,11 +286,18 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // story", "show my format for shorts" and "show my credits" (the
   // credits card) stay themselves. Billing routes to its own honest
   // card above, never to Credit controls (thumbnail/keyframe counts).
+  // "Show my workspace" is the same surface: signed-in QC 2026-12-30
+  // showed it falling through to the model as plain text with no card,
+  // while "show my brand / profile" opened the focused Brand card that
+  // holds the workspace name, niche, archetype, purpose and audience.
+  // Exact phrase only, so "show my workspace ideas" stays prose and
+  // "show my workspace name" keeps its one focused row below.
   const directSection = p.match(
-    /^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(brands?|profile|character|automation|format|theme|appearance|credit controls?)$/);
+    /^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(brands?|profile|workspaces?|character|automation|format|theme|appearance|credit controls?)$/);
   if (directSection) {
     const section = {
       brand: "Brand", brands: "Brand", profile: "Brand",
+      workspace: "Brand", workspaces: "Brand",
       character: "Character & voice", automation: "Automation",
       format: "Format", theme: "Appearance", appearance: "Appearance",
       "credit control": "Credit controls", "credit controls": "Credit controls",

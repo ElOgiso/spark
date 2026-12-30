@@ -89,6 +89,11 @@ test("show / change-without-value opens the inline tab", () => {
   assert.deepEqual(parseSettingsCommand("show my brand"), { type: "show", section: "Brand" });
   assert.deepEqual(parseSettingsCommand("show my brands please"), { type: "show", section: "Brand" });
   assert.deepEqual(parseSettingsCommand("show my profile"), { type: "show", section: "Brand" });
+  // Workspace named directly (signed-in QC 2026-12-30: plain text, no
+  // card) opens the same focused Brand card as brand/profile.
+  assert.deepEqual(parseSettingsCommand("show my workspace"), { type: "show", section: "Brand" });
+  assert.deepEqual(parseSettingsCommand("open my workspace please"), { type: "show", section: "Brand" });
+  assert.equal(parseSettingsCommand("show my workspace ideas"), null);
   assert.deepEqual(parseSettingsCommand("show my character"), { type: "show", section: "Character & voice" });
   assert.deepEqual(parseSettingsCommand("open my automation"), { type: "show", section: "Automation" });
   assert.deepEqual(parseSettingsCommand("show my format"), { type: "show", section: "Format" });
