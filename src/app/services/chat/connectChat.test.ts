@@ -93,6 +93,22 @@ describe("connectRequest", () => {
     expect(connectRequest("show my discord server ideas")).toBeNull();
     expect(connectRequest("show my snapchat memories")).toBeNull();
   });
+  test("exact show phrases for whatsapp/telegram/reddit open honest cards", () => {
+    for (const platform of ["whatsapp", "telegram", "reddit"]) {
+      expect(connectRequest(`show my ${platform}`))
+        .toEqual({ action: "connect", platform });
+      expect(isConnectable(platform)).toBe(false);
+    }
+    expect(connectPlatformLabel("whatsapp")).toBe("WhatsApp");
+    expect(connectPlatformLabel("telegram")).toBe("Telegram");
+    expect(connectPlatformLabel("reddit")).toBe("Reddit");
+    expect(connectUnavailableReceipt("whatsapp"))
+      .toContain("WhatsApp connection is not available in Spark yet");
+    expect(connectRequest("Connect my Telegram account"))
+      .toEqual({ action: "connect", platform: "telegram" });
+    expect(connectRequest("show my reddit posts ideas")).toBeNull();
+    expect(connectRequest("show my whatsapp messages")).toBeNull();
+  });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
       .toEqual({ action: "disconnect", platform: "youtube" });
