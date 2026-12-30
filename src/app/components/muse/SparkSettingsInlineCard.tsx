@@ -194,6 +194,29 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest projects/followers/revenue (signed-in QC 2026-12-30):
+  // asking fell through to plain text. No project list, follower
+  // count or revenue figure is carried in the chat payload, so each
+  // card says so plainly and invents nothing.
+  const projects = (
+    <div>
+      <p>Your projects are not shown in chat yet, so there is no project list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const followers = (
+    <div>
+      <p>Your followers are not shown in chat yet, so there is no follower count to show here.</p>
+      <p>Nothing was changed by asking.</p>
+    </div>
+  );
+  const revenue = (
+    <div>
+      <p>Your revenue is not shown in chat yet, so there are no revenue figures to show here.</p>
+      <p>Nothing was changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -209,6 +232,9 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Approvals") return approvals;
     if (name === "Calendar") return calendar;
     if (name === "Insights") return insights;
+    if (name === "Projects") return projects;
+    if (name === "Followers") return followers;
+    if (name === "Revenue") return revenue;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (

@@ -159,6 +159,21 @@ test("show / change-without-value opens the inline tab", () => {
       { mode: "section", section, rows: [], moreRows: [] });
     assert.equal(settingsCardViewState({ section }).section, section);
   }
+  // Projects/followers/revenue named directly (signed-in QC
+  // 2026-12-30: all three fell through to plain text, no
+  // card/receipt/Show). Each exact phrase opens its own titled
+  // honest card; longer phrases stay prose.
+  assert.deepEqual(parseSettingsCommand("show my projects"), { type: "show", section: "Projects" });
+  assert.deepEqual(parseSettingsCommand("show my followers"), { type: "show", section: "Followers" });
+  assert.deepEqual(parseSettingsCommand("open my revenue please"), { type: "show", section: "Revenue" });
+  assert.equal(parseSettingsCommand("show my projects plan"), null);
+  assert.equal(parseSettingsCommand("show my followers growth ideas"), null);
+  assert.equal(parseSettingsCommand("show my revenue forecast"), null);
+  for (const section of ["Projects", "Followers", "Revenue"]) {
+    assert.deepEqual(settingsCardLayout({ section }),
+      { mode: "section", section, rows: [], moreRows: [] });
+    assert.equal(settingsCardViewState({ section }).section, section);
+  }
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {

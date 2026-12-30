@@ -162,6 +162,8 @@ const SECTION_ALIASES: Record<string, string> = {
   agreement: "Agreements", agreements: "Agreements",
   approval: "Approvals", approvals: "Approvals",
   calendar: "Calendar", insight: "Insights", insights: "Insights",
+  project: "Projects", projects: "Projects",
+  follower: "Followers", followers: "Followers", revenue: "Revenue",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -301,6 +303,17 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   const workspaceAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(agreements|approvals|calendar|insights)$/);
   if (workspaceAsk) {
     return { type: "show", section: workspaceAsk[1][0].toUpperCase() + workspaceAsk[1].slice(1) };
+  }
+  // "Show my projects / followers / revenue" likewise (signed-in QC
+  // 2026-12-30: all three fell through to plain text, no card,
+  // receipt or Show; projects even listed a generating project in
+  // prose). Exact phrase opens its own titled honest card; no
+  // project list, follower count or revenue figure is invented.
+  // Exact phrase only, so "show my projects plan", "show my
+  // followers growth ideas" and "show my revenue forecast" stay prose.
+  const metricsAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(projects|followers|revenue)$/);
+  if (metricsAsk) {
+    return { type: "show", section: metricsAsk[1][0].toUpperCase() + metricsAsk[1].slice(1) };
   }
   // "Show my research" names the research surface directly. Signed-in QC
   // 2026-12-28: it fell through to the model, which deflected with no
@@ -609,12 +622,12 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   // Billing likewise: no switchable settings and no subscription or
   // payment data behind it, but its own focused section with honest
   // copy and the real balance, never the generic index or empty card.
-  if (payload.section && ["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights"].includes(
+  if (payload.section && ["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue"].includes(
       SECTION_ALIASES[payload.section.trim().toLowerCase()] || "")) {
     const name = SECTION_ALIASES[payload.section.trim().toLowerCase()];
     return { mode: "section", section: name, rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights"].includes(payload.section)) {
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue"].includes(payload.section)) {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
     // an unknown section opened an empty card) must never render an
@@ -630,7 +643,7 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
-  if (["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights"].includes(payload.section)) {
+  if (["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue"].includes(payload.section)) {
     return { mode: "section", section: payload.section, rows: [], moreRows: [] };
   }
   return { mode: "index", sections: SETTING_SECTIONS };
