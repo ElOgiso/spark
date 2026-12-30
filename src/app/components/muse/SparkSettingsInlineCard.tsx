@@ -147,6 +147,23 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest security/help (signed-in QC 2026-12-30): asking fell
+  // through to plain-text deflections. No security controls or help
+  // guides are carried in the chat payload, so each card says so
+  // plainly and invents nothing.
+  const security = (
+    <div>
+      <p>Your security settings are not shown in chat yet, so there are no security controls to show here.</p>
+      <p>Nothing was changed by asking.</p>
+    </div>
+  );
+  const help = (
+    <div>
+      <p>Help guides are not shown in chat yet, so there is no guide list to show here.</p>
+      <p>Ask Spark here what you are trying to do and it will help in this chat.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -156,6 +173,8 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Team") return team;
     if (name === "Privacy") return privacy;
     if (name === "Data") return data;
+    if (name === "Security") return security;
+    if (name === "Help") return help;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (

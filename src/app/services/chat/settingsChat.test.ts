@@ -129,6 +129,18 @@ test("show / change-without-value opens the inline tab", () => {
     { mode: "section", section: "Privacy", rows: [], moreRows: [] });
   assert.deepEqual(settingsCardLayout({ section: "Data" }),
     { mode: "section", section: "Data", rows: [], moreRows: [] });
+  // Security/help named directly (signed-in QC 2026-12-30: both fell
+  // through to plain-text deflections, no card/receipt/Show). Each
+  // exact phrase opens its own titled honest card; longer phrases
+  // stay prose.
+  assert.deepEqual(parseSettingsCommand("show my security"), { type: "show", section: "Security" });
+  assert.deepEqual(parseSettingsCommand("open my help please"), { type: "show", section: "Help" });
+  assert.equal(parseSettingsCommand("show my security plan"), null);
+  assert.equal(parseSettingsCommand("show my help desk ideas"), null);
+  assert.deepEqual(settingsCardLayout({ section: "Security" }),
+    { mode: "section", section: "Security", rows: [], moreRows: [] });
+  assert.deepEqual(settingsCardLayout({ section: "Help" }),
+    { mode: "section", section: "Help", rows: [], moreRows: [] });
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {
