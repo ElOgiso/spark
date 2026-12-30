@@ -99,12 +99,22 @@ test("show / change-without-value opens the inline tab", () => {
     const layout = settingsCardLayout({ section }) as any;
     assert.equal(layout.mode, "section"); assert.ok(layout.rows.length > 0);
   }
-  // Not hijacked: prose, the credits card, and billing (no billing
-  // section/data exists; Credit controls is not billing) stay themselves.
+  // Billing named directly (signed-in QC 2026-12-30: billing,
+  // subscription and usage all fell through to plain-text deflections
+  // with no card). One focused honest Billing section; Credit controls
+  // is not billing.
+  assert.deepEqual(parseSettingsCommand("show my billing"), { type: "show", section: "Billing" });
+  assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Billing" });
+  assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Billing" });
+  assert.equal((settingsCardLayout({ section: "Billing" }) as any).section, "Billing");
+  assert.equal(settingsCardViewState({ section: "Billing" }).section, "Billing");
+  // Not hijacked: prose, the credits card and the production-plan
+  // phrase stay themselves.
   assert.equal(parseSettingsCommand("show my brand story"), null);
   assert.equal(parseSettingsCommand("show my format for shorts"), null);
   assert.equal(parseSettingsCommand("show my credits"), null);
-  assert.equal(parseSettingsCommand("show my billing"), null);
+  assert.equal(parseSettingsCommand("show my subscription ideas"), null);
+  assert.equal(parseSettingsCommand("show my usage history report"), null);
   // One single setting named directly (signed-in QC 2026-12-29: brand
   // name / niche / aspect ratio / thumbnail variants all returned plain
   // text with no card). Exact alias only, one focused row alone.

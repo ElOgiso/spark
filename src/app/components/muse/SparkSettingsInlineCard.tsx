@@ -91,9 +91,24 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest billing (signed-in QC 2026-12-30): no subscription, payment
+  // method, invoice or usage history exists in Spark yet, and checkout
+  // is unavailable, so this card states that plainly with the real
+  // balance instead of inventing a plan or deflecting in plain text.
+  const billing = (
+    <div>
+      {typeof payload.creditBalance === "number"
+        ? <p>{payload.creditBalance.toLocaleString()} credits available. That is your account balance, not a subscription allowance.</p>
+        : <p>Ask “show my credits” for your account balance, plans and refill.</p>}
+      <p>No subscription, payment method or billing history is set up in Spark yet, so there is no bill or usage record to show.</p>
+      <p>Checkout is unavailable in Spark right now: nothing can be bought here and nothing will be charged.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
+    if (name === "Billing") return billing;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
@@ -144,7 +159,7 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
       ) : showAll ? (
         <div>
           <div className="spark-settings-sections" role="tablist" aria-label="Setting sections">
-            {[...SETTING_SECTIONS, "Channels", "Notifications"].map((s) => (
+            {[...SETTING_SECTIONS, "Channels", "Notifications", "Billing"].map((s) => (
               <button key={s} role="tab" aria-selected={s === (section || SETTING_SECTIONS[0])}
                 className={s === (section || SETTING_SECTIONS[0]) ? "is-active" : ""}
                 onClick={() => { setSection(s); setFocusKey(undefined); setMoreOpen(true); }}>{s}</button>
@@ -158,11 +173,11 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
         sectionBody(section)
       ) : (
         <div>
-          {[...SETTING_SECTIONS, "Channels", "Notifications"].map((s) => (
+          {[...SETTING_SECTIONS, "Channels", "Notifications", "Billing"].map((s) => (
             <button key={s} className="spark-settings-rowhead" style={{ minHeight: 44, width: "100%" }}
               onClick={() => { setSection(s); setMoreOpen(false); }}>
               <b>{s}</b>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", flexShrink: 0 }}>{s === "Channels" || s === "Notifications" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()}<ChevronRight size={14} aria-hidden /></span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", flexShrink: 0 }}>{s === "Channels" || s === "Notifications" || s === "Billing" ? "" : (() => { const n = SETTING_DEFS.filter((d) => d.section === s).length; return n + (n === 1 ? " setting" : " settings"); })()}<ChevronRight size={14} aria-hidden /></span>
             </button>
           ))}
         </div>

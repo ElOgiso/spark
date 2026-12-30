@@ -156,6 +156,7 @@ const SECTION_ALIASES: Record<string, string> = {
   channel: "Channels", channels: "Channels",
   account: "Channels", accounts: "Channels",
   notification: "Notifications", notifications: "Notifications",
+  billing: "Billing", subscription: "Billing", usage: "Billing",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -237,6 +238,18 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?notifications?$/.test(p)) {
     return { type: "show", section: "Notifications" };
   }
+  // "Show my billing / subscription / usage" name the billing surface
+  // directly. Signed-in QC 2026-12-30: all three fell through to the
+  // model and came back as plain-text deflections with no card, even
+  // though the honest facts are known (real credit balance, no
+  // subscription, payment method or checkout in Spark yet). One
+  // focused Billing card states exactly that; it invents no plan,
+  // price, invoice or usage history. Exact phrase only, so "show my
+  // subscription ideas" stays prose, "show my plan" keeps its
+  // production-plan route, and "show my credits" stays the credits card.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:billing|subscription|usage)$/.test(p)) {
+    return { type: "show", section: "Billing" };
+  }
   // "Show my research" names the research surface directly. Signed-in QC
   // 2026-12-28: it fell through to the model, which deflected with no
   // card, instead of the one focused Research model row the user can
@@ -267,9 +280,8 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // genre, not the theme) instead of the one focused card that already
   // exists for each section. Exact phrase only, so "show my brand
   // story", "show my format for shorts" and "show my credits" (the
-  // credits card) stay themselves. Billing is deliberately not routed
-  // here: no billing section or data exists, and the Credit controls
-  // card (thumbnail/keyframe counts) is not billing.
+  // credits card) stay themselves. Billing routes to its own honest
+  // card above, never to Credit controls (thumbnail/keyframe counts).
   const directSection = p.match(
     /^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(brands?|profile|character|automation|format|theme|appearance|credit controls?)$/);
   if (directSection) {
@@ -535,7 +547,13 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Notifications") {
     return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications") {
+  // Billing likewise: no switchable settings and no subscription or
+  // payment data behind it, but its own focused section with honest
+  // copy and the real balance, never the generic index or empty card.
+  if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Billing") {
+    return { mode: "section", section: "Billing", rows: [], moreRows: [] };
+  }
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && payload.section !== "Billing") {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
     // "show my team" opened an empty "Team" card) must never render an
@@ -551,6 +569,7 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
+  if (payload.section === "Billing") return { mode: "section", section: "Billing", rows: [], moreRows: [] };
   return { mode: "index", sections: SETTING_SECTIONS };
 }
 
