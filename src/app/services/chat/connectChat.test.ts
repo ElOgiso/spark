@@ -109,6 +109,22 @@ describe("connectRequest", () => {
     expect(connectRequest("show my reddit posts ideas")).toBeNull();
     expect(connectRequest("show my whatsapp messages")).toBeNull();
   });
+  test("exact show phrases for bluesky/mastodon/substack open honest cards", () => {
+    for (const platform of ["bluesky", "mastodon", "substack"]) {
+      expect(connectRequest(`show my ${platform}`))
+        .toEqual({ action: "connect", platform });
+      expect(isConnectable(platform)).toBe(false);
+    }
+    expect(connectPlatformLabel("bluesky")).toBe("Bluesky");
+    expect(connectPlatformLabel("mastodon")).toBe("Mastodon");
+    expect(connectPlatformLabel("substack")).toBe("Substack");
+    expect(connectUnavailableReceipt("bluesky"))
+      .toContain("Bluesky connection is not available in Spark yet");
+    expect(connectRequest("Connect my Substack account"))
+      .toEqual({ action: "connect", platform: "substack" });
+    expect(connectRequest("show my bluesky posts ideas")).toBeNull();
+    expect(connectRequest("show my substack subscribers")).toBeNull();
+  });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
       .toEqual({ action: "disconnect", platform: "youtube" });

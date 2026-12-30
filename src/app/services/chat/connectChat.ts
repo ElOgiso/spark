@@ -73,6 +73,12 @@ const PLATFORM_PATTERNS: Array<[RegExp, string]> = [
   [/\bwhatsapp\b/, "whatsapp"],
   [/\btelegram\b/, "telegram"],
   [/\breddit\b/, "reddit"],
+  // Signed-in QC 2026-12-30 16:47 WAT: "show my bluesky/mastodon/substack"
+  // fell through to the model as plain text, no card/buttons/receipt.
+  // None has a real OAuth exchange yet, so the card states that plainly.
+  [/\bbluesky\b/, "bluesky"],
+  [/\bmastodon\b/, "mastodon"],
+  [/\bsubstack\b/, "substack"],
   // Music connectors (checklist item 10): signed-in QC 2026-12-28 showed
   // "connect my music" falling through to the model, which deflected to
   // settings. Named music services parse anywhere; the generic music /
@@ -101,6 +107,9 @@ export function connectPlatformLabel(platform: string | null): string {
     case "whatsapp": return "WhatsApp";
     case "telegram": return "Telegram";
     case "reddit": return "Reddit";
+    case "bluesky": return "Bluesky";
+    case "mastodon": return "Mastodon";
+    case "substack": return "Substack";
     case "spotify": return "Spotify";
     case "apple-music": return "Apple Music";
     case "soundcloud": return "SoundCloud";
@@ -135,7 +144,7 @@ export function connectRequest(
   // action for YouTube/X, and the honest unavailable state otherwise.
   // Exact phrase only: "show my music on comedy", "show my youtube
   // videos" and "show my channels" keep their existing routes.
-  const showPlatform = /^(?:show|open|list|view|see)(?: my| our| the)? (youtube|yt|twitter|x|tiktok|tik tok|instagram|insta|facebook|linkedin|threads|snapchat|pinterest|twitch|discord|whatsapp|telegram|reddit|music|spotify|apple music|soundcloud)(?: account| accounts| channel| channels| page| pages| profile| profiles| service| services| settings)?[.!?]?$/.exec(lower);
+  const showPlatform = /^(?:show|open|list|view|see)(?: my| our| the)? (youtube|yt|twitter|x|tiktok|tik tok|instagram|insta|facebook|linkedin|threads|snapchat|pinterest|twitch|discord|whatsapp|telegram|reddit|bluesky|mastodon|substack|music|spotify|apple music|soundcloud)(?: account| accounts| channel| channels| page| pages| profile| profiles| service| services| settings)?[.!?]?$/.exec(lower);
   if (showPlatform) {
     const named = showPlatform[1];
     const platform = named === "apple music" ? "apple-music"
