@@ -189,6 +189,21 @@ test("show / change-without-value opens the inline tab", () => {
       { mode: "section", section, rows: [], moreRows: [] });
     assert.equal(settingsCardViewState({ section }).section, section);
   }
+  // Drafts/library/queue named directly (signed-in QC 2026-12-30:
+  // all three fell through to plain text, no card/receipt/Show).
+  // Each exact phrase opens its own titled honest card; longer
+  // phrases stay prose.
+  assert.deepEqual(parseSettingsCommand("show my drafts"), { type: "show", section: "Drafts" });
+  assert.deepEqual(parseSettingsCommand("show my library"), { type: "show", section: "Library" });
+  assert.deepEqual(parseSettingsCommand("open my queue please"), { type: "show", section: "Queue" });
+  assert.equal(parseSettingsCommand("show my drafts folder"), null);
+  assert.equal(parseSettingsCommand("show my library books"), null);
+  assert.equal(parseSettingsCommand("show my queue position"), null);
+  for (const section of ["Drafts", "Library", "Queue"]) {
+    assert.deepEqual(settingsCardLayout({ section }),
+      { mode: "section", section, rows: [], moreRows: [] });
+    assert.equal(settingsCardViewState({ section }).section, section);
+  }
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {

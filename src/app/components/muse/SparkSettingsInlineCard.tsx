@@ -240,6 +240,29 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest drafts/library/queue (signed-in QC 2026-12-30): asking
+  // fell through to plain text. No draft, library or queue list is
+  // carried in the chat payload, so each card says so plainly and
+  // invents nothing.
+  const drafts = (
+    <div>
+      <p>Your drafts are not shown in chat yet, so there is no draft list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const library = (
+    <div>
+      <p>Your library is not shown in chat yet, so there is no library list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+  const queue = (
+    <div>
+      <p>Your queue is not shown in chat yet, so there is no queue list to show here.</p>
+      <p>Nothing was created or changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -261,6 +284,9 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Assets") return assets;
     if (name === "Ideas") return ideas;
     if (name === "Scripts") return scripts;
+    if (name === "Drafts") return drafts;
+    if (name === "Library") return library;
+    if (name === "Queue") return queue;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (

@@ -166,6 +166,7 @@ const SECTION_ALIASES: Record<string, string> = {
   follower: "Followers", followers: "Followers", revenue: "Revenue",
   asset: "Assets", assets: "Assets", idea: "Ideas", ideas: "Ideas",
   script: "Scripts", scripts: "Scripts",
+  draft: "Drafts", drafts: "Drafts", library: "Library", queue: "Queue",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -326,6 +327,17 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   const libraryAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(assets|ideas|scripts)$/);
   if (libraryAsk) {
     return { type: "show", section: libraryAsk[1][0].toUpperCase() + libraryAsk[1].slice(1) };
+  }
+  // "Show my drafts / library / queue" likewise (signed-in QC
+  // 2026-12-30: all three fell through to plain text, no card,
+  // receipt or Show; drafts even named a generating production in
+  // prose). Exact phrase opens its own titled honest card; no
+  // draft, library or queue list is invented. Exact phrase only,
+  // so "show my drafts folder", "show my library books" and
+  // "show my queue position" stay prose.
+  const draftsAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(drafts|library|queue)$/);
+  if (draftsAsk) {
+    return { type: "show", section: draftsAsk[1][0].toUpperCase() + draftsAsk[1].slice(1) };
   }
   // "Show my research" names the research surface directly. Signed-in QC
   // 2026-12-28: it fell through to the model, which deflected with no
@@ -634,12 +646,12 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   // Billing likewise: no switchable settings and no subscription or
   // payment data behind it, but its own focused section with honest
   // copy and the real balance, never the generic index or empty card.
-  if (payload.section && ["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts"].includes(
+  if (payload.section && ["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts", "Drafts", "Library", "Queue"].includes(
       SECTION_ALIASES[payload.section.trim().toLowerCase()] || "")) {
     const name = SECTION_ALIASES[payload.section.trim().toLowerCase()];
     return { mode: "section", section: name, rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts"].includes(payload.section)) {
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts", "Drafts", "Library", "Queue"].includes(payload.section)) {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
     // an unknown section opened an empty card) must never render an
@@ -655,7 +667,7 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
-  if (["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts"].includes(payload.section)) {
+  if (["Billing", "Subscription", "Usage", "Team", "Privacy", "Data", "Security", "Help", "Agreements", "Approvals", "Calendar", "Insights", "Projects", "Followers", "Revenue", "Assets", "Ideas", "Scripts", "Drafts", "Library", "Queue"].includes(payload.section)) {
     return { mode: "section", section: payload.section, rows: [], moreRows: [] };
   }
   return { mode: "index", sections: SETTING_SECTIONS };
