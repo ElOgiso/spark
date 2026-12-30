@@ -117,6 +117,18 @@ test("show / change-without-value opens the inline tab", () => {
   assert.equal(parseSettingsCommand("show my team building ideas"), null);
   assert.deepEqual(settingsCardLayout({ section: "Team" }),
     { mode: "section", section: "Team", rows: [], moreRows: [] });
+  // Privacy/data named directly (signed-in QC 2026-12-30: both fell
+  // through to the model, which printed the raw settings payload as
+  // JSON in chat, no card/receipt/Show). Each exact phrase opens its
+  // own titled honest card; longer phrases stay prose.
+  assert.deepEqual(parseSettingsCommand("show my privacy"), { type: "show", section: "Privacy" });
+  assert.deepEqual(parseSettingsCommand("open my data please"), { type: "show", section: "Data" });
+  assert.equal(parseSettingsCommand("show my privacy policy draft"), null);
+  assert.equal(parseSettingsCommand("show my data analysis"), null);
+  assert.deepEqual(settingsCardLayout({ section: "Privacy" }),
+    { mode: "section", section: "Privacy", rows: [], moreRows: [] });
+  assert.deepEqual(settingsCardLayout({ section: "Data" }),
+    { mode: "section", section: "Data", rows: [], moreRows: [] });
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {

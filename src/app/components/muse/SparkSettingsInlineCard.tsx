@@ -130,6 +130,23 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest privacy/data (signed-in QC 2026-12-30): asking used to
+  // print the raw settings payload as JSON in chat. No privacy
+  // controls or data inventory are carried in the chat payload, so
+  // each card says so plainly and invents nothing.
+  const privacy = (
+    <div>
+      <p>Your privacy settings are not shown in chat yet, so there are no privacy controls to show here.</p>
+      <p>Nothing was changed by asking.</p>
+    </div>
+  );
+  const data = (
+    <div>
+      <p>Your data is not listed in chat yet, so there is no data inventory to show here.</p>
+      <p>Nothing was exported, deleted or changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -137,6 +154,8 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Subscription") return subscription;
     if (name === "Usage") return usage;
     if (name === "Team") return team;
+    if (name === "Privacy") return privacy;
+    if (name === "Data") return data;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
