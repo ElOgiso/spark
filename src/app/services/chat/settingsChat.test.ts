@@ -109,6 +109,14 @@ test("show / change-without-value opens the inline tab", () => {
   // with no card). One focused honest Billing section; Credit controls
   // is not billing.
   assert.deepEqual(parseSettingsCommand("show my billing"), { type: "show", section: "Billing" });
+  // Team named directly (signed-in QC 2026-12-30: plain-text stall,
+  // no card). Exact phrase only; prose stays prose, and the layout is
+  // its own focused section, never the generic index or an empty card.
+  assert.deepEqual(parseSettingsCommand("show my team"), { type: "show", section: "Team" });
+  assert.deepEqual(parseSettingsCommand("open our team please"), { type: "show", section: "Team" });
+  assert.equal(parseSettingsCommand("show my team building ideas"), null);
+  assert.deepEqual(settingsCardLayout({ section: "Team" }),
+    { mode: "section", section: "Team", rows: [], moreRows: [] });
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {
@@ -247,10 +255,12 @@ test("focused inline: one request shows only what was asked for", () => {
     ["Chat model", "Storyboard image model", "Video generation model", "Voice model"]);
   assert.equal(models.rows.length + models.moreRows.length, 14);
   assert.equal((settingsCardLayout({}) as any).mode, "index");
-  // Unknown/empty section ("show my team") falls back to the index,
-  // never an empty focused card.
-  assert.equal((settingsCardLayout({ section: "Team" }) as any).mode, "index");
-  assert.equal(settingsCardViewState({ section: "Team" }).section, undefined);
+  // Unknown/empty section falls back to the index, never an empty
+  // focused card. Team is now its own honest section (2026-12-30),
+  // so the guard is checked with a genuinely unknown name.
+  assert.equal((settingsCardLayout({ section: "Nowhere" }) as any).mode, "index");
+  assert.equal(settingsCardViewState({ section: "Nowhere" }).section, undefined);
+  assert.equal(settingsCardViewState({ section: "Team" }).section, "Team");
   assert.equal((settingsCardLayout({ section: "All" }) as any).mode, "all");
   assert.deepEqual(parseSettingsCommand("show all settings"), { type: "show", section: "All" });
   assert.deepEqual(parseSettingsCommand("open the provider settings"), { type: "show", section: "AI models" });

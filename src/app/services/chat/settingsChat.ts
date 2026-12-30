@@ -157,6 +157,7 @@ const SECTION_ALIASES: Record<string, string> = {
   account: "Channels", accounts: "Channels",
   notification: "Notifications", notifications: "Notifications",
   billing: "Billing", subscription: "Subscription", usage: "Usage",
+  team: "Team",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -253,6 +254,15 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   const billingAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(billing|subscription|usage)$/);
   if (billingAsk) {
     return { type: "show", section: billingAsk[1][0].toUpperCase() + billingAsk[1].slice(1) };
+  }
+  // "Show my team" names the team surface directly. Signed-in QC
+  // 2026-12-30: it fell through to the model and stalled as truncated
+  // plain text with no card. The chat payload carries no member list,
+  // so the focused Team card states that plainly and invents no
+  // members, roles or invites. Exact phrase only, so "show my team
+  // building ideas" stays prose.
+  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?team$/.test(p)) {
+    return { type: "show", section: "Team" };
   }
   // "Show my research" names the research surface directly. Signed-in QC
   // 2026-12-28: it fell through to the model, which deflected with no
@@ -561,15 +571,15 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   // Billing likewise: no switchable settings and no subscription or
   // payment data behind it, but its own focused section with honest
   // copy and the real balance, never the generic index or empty card.
-  if (payload.section && ["Billing", "Subscription", "Usage"].includes(
+  if (payload.section && ["Billing", "Subscription", "Usage", "Team"].includes(
       SECTION_ALIASES[payload.section.trim().toLowerCase()] || "")) {
     const name = SECTION_ALIASES[payload.section.trim().toLowerCase()];
     return { mode: "section", section: name, rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage"].includes(payload.section)) {
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage", "Team"].includes(payload.section)) {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
-    // "show my team" opened an empty "Team" card) must never render an
+    // an unknown section opened an empty card) must never render an
     // empty focused card; fall back to the section index so the user can
     // pick a real section instead.
     if (rows.length === 0) return { mode: "index", sections: SETTING_SECTIONS };
@@ -582,7 +592,7 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
-  if (["Billing", "Subscription", "Usage"].includes(payload.section)) {
+  if (["Billing", "Subscription", "Usage", "Team"].includes(payload.section)) {
     return { mode: "section", section: payload.section, rows: [], moreRows: [] };
   }
   return { mode: "index", sections: SETTING_SECTIONS };

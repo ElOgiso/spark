@@ -120,12 +120,23 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest team (signed-in QC 2026-12-30): the chat payload carries
+  // no member list, so this card says so plainly instead of inventing
+  // members, roles or invites, or deflecting in plain text.
+  const team = (
+    <div>
+      <p>Your team members are not shown in chat yet, so there is no member list to show here.</p>
+      <p>Nothing was invited or changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
     if (name === "Billing") return billing;
     if (name === "Subscription") return subscription;
     if (name === "Usage") return usage;
+    if (name === "Team") return team;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
