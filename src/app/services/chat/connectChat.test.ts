@@ -61,6 +61,21 @@ describe("connectRequest", () => {
     expect(connectRequest("show my channels")).toBeNull();
     expect(connectRequest("show my research")).toBeNull();
   });
+  test("exact show-my-platform phrases open that platform's status card", () => {
+    expect(connectRequest("show my youtube"))
+      .toEqual({ action: "connect", platform: "youtube" });
+    expect(connectRequest("show my tiktok"))
+      .toEqual({ action: "connect", platform: "tiktok" });
+    expect(connectRequest("show my instagram"))
+      .toEqual({ action: "connect", platform: "instagram" });
+    expect(connectRequest("Show my X account"))
+      .toEqual({ action: "connect", platform: "x" });
+    expect(connectRequest("see my LinkedIn page"))
+      .toEqual({ action: "connect", platform: "linkedin" });
+    expect(connectRequest("show my youtube videos")).toBeNull();
+    expect(connectRequest("show my instagram growth ideas")).toBeNull();
+    expect(connectRequest("show my publishing")).toBeNull();
+  });
   test("detects disconnect asks", () => {
     expect(connectRequest("Disconnect my YouTube channel"))
       .toEqual({ action: "disconnect", platform: "youtube" });

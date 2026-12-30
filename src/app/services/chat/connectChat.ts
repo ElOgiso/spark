@@ -106,14 +106,23 @@ export function connectRequest(
 ): { action: "connect" | "disconnect"; platform: string | null } | null {
   const lower = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!lower || /^(how|what|why|when|where|which|who|can you explain|explain)\b/.test(lower)) return null;
-  // Exact show phrases for music (checklist item 10): signed-in QC showed
-  // "show my music" falling through to the model with no card. There is
-  // no music connection to show yet, so the honest unavailable connect
-  // card is the focused answer. Exact phrase only: "show my music on
-  // comedy" and "show my channels" keep their existing routes.
-  const showMusic = /^(?:show|open|list|view|see)(?: my| our| the)? (music|spotify|apple music|soundcloud)(?: account| accounts| service| services| settings)?[.!?]?$/.exec(lower);
-  if (showMusic) {
-    const platform = showMusic[1] === "apple music" ? "apple-music" : showMusic[1];
+  // Exact show phrases for a named platform: signed-in QC showed
+  // "show my music" (checklist item 10) and "show my youtube/tiktok/
+  // instagram" (2026-12-30) falling through to the model with no card.
+  // The connect card is the focused status answer for one platform: it
+  // shows the real stored account when one exists, the real connect
+  // action for YouTube/X, and the honest unavailable state otherwise.
+  // Exact phrase only: "show my music on comedy", "show my youtube
+  // videos" and "show my channels" keep their existing routes.
+  const showPlatform = /^(?:show|open|list|view|see)(?: my| our| the)? (youtube|yt|twitter|x|tiktok|tik tok|instagram|insta|facebook|linkedin|threads|music|spotify|apple music|soundcloud)(?: account| accounts| channel| channels| page| pages| profile| profiles| service| services| settings)?[.!?]?$/.exec(lower);
+  if (showPlatform) {
+    const named = showPlatform[1];
+    const platform = named === "apple music" ? "apple-music"
+      : named === "yt" ? "youtube"
+      : named === "twitter" ? "x"
+      : named === "tik tok" ? "tiktok"
+      : named === "insta" ? "instagram"
+      : named;
     return { action: "connect", platform };
   }
   const disconnect = /\b(disconnect|unlink|remove|revoke)\b/.test(lower);
