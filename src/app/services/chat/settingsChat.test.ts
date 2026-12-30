@@ -141,6 +141,24 @@ test("show / change-without-value opens the inline tab", () => {
     { mode: "section", section: "Security", rows: [], moreRows: [] });
   assert.deepEqual(settingsCardLayout({ section: "Help" }),
     { mode: "section", section: "Help", rows: [], moreRows: [] });
+  // Agreements/approvals/calendar/insights named directly (signed-in
+  // QC 2026-12-30: all four fell through to plain text, no
+  // card/receipt/Show, and approvals claimed nothing was waiting).
+  // Each exact phrase opens its own titled honest card; longer
+  // phrases stay prose.
+  assert.deepEqual(parseSettingsCommand("show my agreements"), { type: "show", section: "Agreements" });
+  assert.deepEqual(parseSettingsCommand("show my approvals"), { type: "show", section: "Approvals" });
+  assert.deepEqual(parseSettingsCommand("open my calendar please"), { type: "show", section: "Calendar" });
+  assert.deepEqual(parseSettingsCommand("show my insights"), { type: "show", section: "Insights" });
+  assert.equal(parseSettingsCommand("show my agreements draft"), null);
+  assert.equal(parseSettingsCommand("show my approvals workflow ideas"), null);
+  assert.equal(parseSettingsCommand("show my calendar ideas"), null);
+  assert.equal(parseSettingsCommand("show my insights report"), null);
+  for (const section of ["Agreements", "Approvals", "Calendar", "Insights"]) {
+    assert.deepEqual(settingsCardLayout({ section }),
+      { mode: "section", section, rows: [], moreRows: [] });
+    assert.equal(settingsCardViewState({ section }).section, section);
+  }
   assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
   assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
   for (const section of ["Billing", "Subscription", "Usage"]) {

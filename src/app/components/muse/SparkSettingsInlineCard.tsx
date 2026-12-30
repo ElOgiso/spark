@@ -164,6 +164,36 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     </div>
   );
 
+  // Honest agreements/approvals/calendar/insights (signed-in QC
+  // 2026-12-30): asking fell through to plain text, and approvals
+  // claimed nothing was waiting, which chat cannot prove. None of
+  // these are carried in the chat payload, so each card says so
+  // plainly and invents no counts, entries or figures.
+  const agreements = (
+    <div>
+      <p>Your agreements are not shown in chat yet, so there is no agreement list to show here.</p>
+      <p>Nothing was signed or changed by asking.</p>
+    </div>
+  );
+  const approvals = (
+    <div>
+      <p>Items waiting for your approval are not shown in chat yet, so I cannot confirm here whether anything is waiting.</p>
+      <p>Nothing was approved or changed by asking.</p>
+    </div>
+  );
+  const calendar = (
+    <div>
+      <p>Your calendar is not shown in chat yet, so there are no calendar entries to show here.</p>
+      <p>Nothing was scheduled or changed by asking.</p>
+    </div>
+  );
+  const insights = (
+    <div>
+      <p>Your insights are not shown in chat yet, so there are no performance figures to show here.</p>
+      <p>Nothing was changed by asking.</p>
+    </div>
+  );
+
   const sectionBody = (name: string) => {
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
@@ -175,6 +205,10 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Data") return data;
     if (name === "Security") return security;
     if (name === "Help") return help;
+    if (name === "Agreements") return agreements;
+    if (name === "Approvals") return approvals;
+    if (name === "Calendar") return calendar;
+    if (name === "Insights") return insights;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
