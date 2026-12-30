@@ -101,6 +101,27 @@ test("show / change-without-value opens the inline tab", () => {
   assert.equal(parseSettingsCommand("show my format for shorts"), null);
   assert.equal(parseSettingsCommand("show my credits"), null);
   assert.equal(parseSettingsCommand("show my billing"), null);
+  // One single setting named directly (signed-in QC 2026-12-29: brand
+  // name / niche / aspect ratio / thumbnail variants all returned plain
+  // text with no card). Exact alias only, one focused row alone.
+  assert.deepEqual(parseSettingsCommand("show my brand name"),
+    { type: "show", section: "Brand", focusKey: "brand.name" });
+  assert.deepEqual(parseSettingsCommand("show my niche please"),
+    { type: "show", section: "Brand", focusKey: "brand.niche" });
+  assert.deepEqual(parseSettingsCommand("show my aspect ratio"),
+    { type: "show", section: "Format", focusKey: "format.aspectMode" });
+  assert.deepEqual(parseSettingsCommand("show my thumbnail variants"),
+    { type: "show", section: "Credit controls", focusKey: "credit.thumbnailCount" });
+  assert.deepEqual(parseSettingsCommand("open my narrator voice"),
+    { type: "show", section: "Character & voice", focusKey: "character.voiceName" });
+  const singleLayout = settingsCardLayout({ section: "Brand", focusKey: "brand.name" }) as any;
+  assert.equal(singleLayout.mode, "single"); assert.equal(singleLayout.rows.length, 1);
+  assert.equal(singleLayout.rows[0].label, "Brand name");
+  // Section names still win over a same-word setting alias, and prose
+  // naming a setting plus more stays prose.
+  assert.deepEqual(parseSettingsCommand("show my automation"), { type: "show", section: "Automation" });
+  assert.equal(parseSettingsCommand("show my brand name ideas"), null);
+  assert.equal(parseSettingsCommand("show my niche audience"), null);
   assert.equal((settingsCardLayout({ section: "Notifications" }) as any).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Notifications" }).section, "Notifications");
   assert.equal(settingsCardViewState({ section: "Channels" }).section, "Channels");

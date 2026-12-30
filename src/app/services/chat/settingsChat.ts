@@ -275,6 +275,23 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
     }[directSection[1]];
     return { type: "show", section };
   }
+  // One single setting named directly. Signed-in QC 2026-12-29: "show
+  // my brand name / niche / aspect ratio / thumbnail variants" all fell
+  // through to the model and came back as plain text with no card (the
+  // thumbnail reply even talked about production being off), instead of
+  // the one focused row that already exists for each setting. Exact
+  // alias only, longest first, so "show my brand name ideas" and "show
+  // my credits" (the credits card) stay themselves; section names above
+  // keep winning over a same-word setting alias ("show my automation"
+  // is the Automation section, not only the mode row).
+  const singleShow = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(.+)$/);
+  if (singleShow) {
+    const name = singleShow[1];
+    const def = [...SETTING_DEFS]
+      .sort((a, b) => Math.max(...b.aliases.map((x) => x.length)) - Math.max(...a.aliases.map((x) => x.length)))
+      .find((d) => d.aliases.some((a) => name === a));
+    if (def) return { type: "show", section: def.section, focusKey: def.key };
+  }
 
   // Show the inline setting tab, including a section named before the
   // word settings: "open the provider settings" used to fall through to
