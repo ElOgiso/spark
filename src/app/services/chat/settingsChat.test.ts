@@ -104,10 +104,12 @@ test("show / change-without-value opens the inline tab", () => {
   // with no card). One focused honest Billing section; Credit controls
   // is not billing.
   assert.deepEqual(parseSettingsCommand("show my billing"), { type: "show", section: "Billing" });
-  assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Billing" });
-  assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Billing" });
-  assert.equal((settingsCardLayout({ section: "Billing" }) as any).section, "Billing");
-  assert.equal(settingsCardViewState({ section: "Billing" }).section, "Billing");
+  assert.deepEqual(parseSettingsCommand("show my subscription please"), { type: "show", section: "Subscription" });
+  assert.deepEqual(parseSettingsCommand("open my usage"), { type: "show", section: "Usage" });
+  for (const section of ["Billing", "Subscription", "Usage"]) {
+    assert.equal((settingsCardLayout({ section }) as any).section, section);
+    assert.equal(settingsCardViewState({ section }).section, section);
+  }
   // Not hijacked: prose, the credits card and the production-plan
   // phrase stay themselves.
   assert.equal(parseSettingsCommand("show my brand story"), null);

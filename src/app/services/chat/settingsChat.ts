@@ -156,7 +156,7 @@ const SECTION_ALIASES: Record<string, string> = {
   channel: "Channels", channels: "Channels",
   account: "Channels", accounts: "Channels",
   notification: "Notifications", notifications: "Notifications",
-  billing: "Billing", subscription: "Billing", usage: "Billing",
+  billing: "Billing", subscription: "Subscription", usage: "Usage",
 };
 
 export function parseSettingsCommand(raw: string): SettingsAction | null {
@@ -243,12 +243,16 @@ export function parseSettingsCommand(raw: string): SettingsAction | null {
   // model and came back as plain-text deflections with no card, even
   // though the honest facts are known (real credit balance, no
   // subscription, payment method or checkout in Spark yet). One
-  // focused Billing card states exactly that; it invents no plan,
-  // price, invoice or usage history. Exact phrase only, so "show my
+  // focused card states exactly that; it invents no plan, price,
+  // invoice or usage history. Each phrase opens its own titled card
+  // (Billing / Subscription / Usage) — signed-in re-QC 2026-12-30
+  // judged one combined Billing card not focused enough for the
+  // subscription and usage asks. Exact phrase only, so "show my
   // subscription ideas" stays prose, "show my plan" keeps its
   // production-plan route, and "show my credits" stays the credits card.
-  if (/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(?:billing|subscription|usage)$/.test(p)) {
-    return { type: "show", section: "Billing" };
+  const billingAsk = p.match(/^(?:show|open|list|view|see)\s+(?:my\s+|our\s+|the\s+)?(billing|subscription|usage)$/);
+  if (billingAsk) {
+    return { type: "show", section: billingAsk[1][0].toUpperCase() + billingAsk[1].slice(1) };
   }
   // "Show my research" names the research surface directly. Signed-in QC
   // 2026-12-28: it fell through to the model, which deflected with no
@@ -550,10 +554,12 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   // Billing likewise: no switchable settings and no subscription or
   // payment data behind it, but its own focused section with honest
   // copy and the real balance, never the generic index or empty card.
-  if (payload.section && SECTION_ALIASES[payload.section.trim().toLowerCase()] === "Billing") {
-    return { mode: "section", section: "Billing", rows: [], moreRows: [] };
+  if (payload.section && ["Billing", "Subscription", "Usage"].includes(
+      SECTION_ALIASES[payload.section.trim().toLowerCase()] || "")) {
+    const name = SECTION_ALIASES[payload.section.trim().toLowerCase()];
+    return { mode: "section", section: name, rows: [], moreRows: [] };
   }
-  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && payload.section !== "Billing") {
+  if (payload.section && payload.section !== "Channels" && payload.section !== "Notifications" && !["Billing", "Subscription", "Usage"].includes(payload.section)) {
     const rows = SETTING_DEFS.filter((d) => d.section === payload.section);
     // A section name with no settings behind it (signed-in QC 2026-12-28:
     // "show my team" opened an empty "Team" card) must never render an
@@ -569,7 +575,9 @@ export function settingsCardLayout(payload: { section?: string; focusKey?: strin
   }
   if (payload.section === "Channels") return { mode: "section", section: "Channels", rows: [], moreRows: [] };
   if (payload.section === "Notifications") return { mode: "section", section: "Notifications", rows: [], moreRows: [] };
-  if (payload.section === "Billing") return { mode: "section", section: "Billing", rows: [], moreRows: [] };
+  if (["Billing", "Subscription", "Usage"].includes(payload.section)) {
+    return { mode: "section", section: payload.section, rows: [], moreRows: [] };
+  }
   return { mode: "index", sections: SETTING_SECTIONS };
 }
 

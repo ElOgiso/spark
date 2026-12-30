@@ -95,13 +95,28 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
   // method, invoice or usage history exists in Spark yet, and checkout
   // is unavailable, so this card states that plainly with the real
   // balance instead of inventing a plan or deflecting in plain text.
+  const balanceLine = typeof payload.creditBalance === "number"
+    ? <p>{payload.creditBalance.toLocaleString()} credits available. That is your account balance, not a subscription allowance.</p>
+    : <p>Ask “show my credits” for your account balance, plans and refill.</p>;
   const billing = (
     <div>
-      {typeof payload.creditBalance === "number"
-        ? <p>{payload.creditBalance.toLocaleString()} credits available. That is your account balance, not a subscription allowance.</p>
-        : <p>Ask “show my credits” for your account balance, plans and refill.</p>}
-      <p>No subscription, payment method or billing history is set up in Spark yet, so there is no bill or usage record to show.</p>
+      {balanceLine}
+      <p>No payment method or billing history is set up in Spark yet, so there is no bill to show.</p>
       <p>Checkout is unavailable in Spark right now: nothing can be bought here and nothing will be charged.</p>
+    </div>
+  );
+  const subscription = (
+    <div>
+      {balanceLine}
+      <p>No subscription is set up in Spark yet, so there is no plan, renewal or expiry to show.</p>
+      <p>Checkout is unavailable in Spark right now: nothing can be bought here and nothing will be charged.</p>
+    </div>
+  );
+  const usage = (
+    <div>
+      {balanceLine}
+      <p>No usage history is recorded in Spark yet, so there is no usage total to show.</p>
+      <p>Ask “show my credits” any time for the balance itself.</p>
     </div>
   );
 
@@ -109,6 +124,8 @@ export function SparkSettingsInlineCard({ payload, onPrompt, onCollapse, onExpan
     if (name === "Channels") return channels;
     if (name === "Notifications") return notifications;
     if (name === "Billing") return billing;
+    if (name === "Subscription") return subscription;
+    if (name === "Usage") return usage;
     const l = settingsCardLayout({ section: name });
     if (l.mode !== "section") return null;
     return (
